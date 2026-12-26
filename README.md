@@ -39,13 +39,27 @@ No client secret is needed. The first run opens your browser to log in to Spotif
 uv run spotify-playlist <playlist>
 ```
 
-`<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. The track list goes to stdout, one line per track in playlist order:
+`<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. Put a URL in quotes: in zsh, the `?` in a share link like `https://open.spotify.com/playlist/<id>?si=…` is a wildcard, so unquoted it fails with `zsh: no matches found` before the app runs.
+
+```sh
+uv run spotify-playlist 'https://open.spotify.com/playlist/3ZW4T5mWZdfY39UlzTrc6g?si=2e980858fece4a42'
+```
+
+The track list goes to stdout, one line per track in playlist order:
 
 ```
 <sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • <color=#D47FAA><noparse>Daft Punk — One More Time</noparse></color>
 ```
 
 Podcast episodes and unavailable items are left out. Write the list to a file with `uv run spotify-playlist <playlist> > track-list.txt`.
+
+## Troubleshooting
+
+**Spotify's login page says `redirect_uri: Not matching configuration`.** The redirect URI the app sends, `SPOTIPY_REDIRECT_URI`, isn't one saved for that client ID. In the Dashboard, open the app's Settings and check that:
+
+- `http://127.0.0.1:8888/callback` is in the redirect URIs exactly: `http`, `127.0.0.1` rather than `localhost`, and no trailing `/`;
+- you clicked **Save** at the bottom of the settings after adding it;
+- the app's Client ID is the one in `SPOTIPY_CLIENT_ID`.
 
 ## Development
 
