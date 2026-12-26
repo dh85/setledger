@@ -11,7 +11,7 @@ import pytest
 import responses
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from spotify_json import API, page, track
+from spotify_json import FakeSpotify, track
 from support import FakePlaylistSource
 
 from spotify_playlist import InvalidPlaylist, SourceError, Track, main
@@ -95,7 +95,7 @@ def test_reads_the_playlist_from_spotify_as_the_signed_in_user(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], isolated_environment: Path
 ) -> None:
     cache = sign_in(monkeypatch)
-    responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", json=page(PLAYLIST_ID, [track("One More Time", "Daft Punk")]))
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
 
     main([f"https://open.spotify.com/playlist/{PLAYLIST_ID}"])
 
@@ -130,7 +130,7 @@ def test_first_login_keeps_the_token_for_next_time(
     monkeypatch.setattr(sys, "stdin", io.StringIO("https://example.com/callback?code=test-code\n"))
     token = {"access_token": "new-token", "token_type": "Bearer", "expires_in": 3600, "scope": SCOPE}
     responses.post("https://accounts.spotify.com/api/token", json=token | {"refresh_token": "refresh"})
-    responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", json=page(PLAYLIST_ID, [track("One More Time", "Daft Punk")]))
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
 
     main([PLAYLIST_ID])
 
