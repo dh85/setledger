@@ -7,12 +7,12 @@ import pytest
 import responses
 import spotipy
 from spotify_json import FakeSpotify, track
-from support import FakePlaylistSource
+from support import PLAYLIST_ID, FakePlaylistSource
 
 from spotify_playlist import PlaylistSource, SourceError, Track
 from spotify_playlist.spotify import SpotifyPlaylistSource
 
-KNOWN = "37i9dQZF1DXcBWIGoYBM5M"
+KNOWN = PLAYLIST_ID
 EMPTY = "0JQ5DAqbMKFQ00XGBls6ym"
 MISSING = "4uLU6hMCjMI75M1A2tKUQC"
 

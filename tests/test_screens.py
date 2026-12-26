@@ -1,10 +1,6 @@
-import io
-import sys
-import webbrowser
-
 import pytest
 import responses
-from support import FakePlaylistSource
+from support import PLAYLIST_ID, FakePlaylistSource, SpotifyLogin
 
 from spotify_playlist import InvalidPlaylist, SourceError, Track, main
 
@@ -83,29 +79,26 @@ def test_source_error(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 @responses.activate
-def test_failed_login_error(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setenv("SPOTIPY_CLIENT_ID", "test-client-id")
-    monkeypatch.setenv("SPOTIPY_REDIRECT_URI", "https://example.com/callback")
-    monkeypatch.setattr(webbrowser, "open", lambda *_, **__: True)
-    monkeypatch.setattr(sys, "stdin", io.StringIO("https://example.com/callback?code=stale-code\n"))
-    responses.post(
-        "https://accounts.spotify.com/api/token",
-        status=400,
-        json={"error": "invalid_grant", "error_description": "Invalid authorization code"},
-    )
+def test_failed_login_error(login: SpotifyLogin, capsys: pytest.CaptureFixture[str]) -> None:
+    login.app_details()
+    login.logs_in_with_browser(code="stale-code")
+    login.spotify_refuses_login("Invalid authorization code")
 
     with pytest.raises(SystemExit):
-        main(["37i9dQZF1DXcBWIGoYBM5M"])
+        main([PLAYLIST_ID])
 
     assert (
         capsys.readouterr().err == "spotify-playlist: error: could not log in to Spotify: Invalid authorization code\n"
     )
 
 
-def test_missing_app_details_error(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setenv("SPOTIPY_REDIRECT_URI", "https://example.com/callback")
+def test_missing_app_details_error(
+    login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    login.app_details()
+    monkeypatch.delenv("SPOTIPY_CLIENT_ID")
 
     with pytest.raises(SystemExit):
-        main(["37i9dQZF1DXcBWIGoYBM5M"])
+        main([PLAYLIST_ID])
 
     assert capsys.readouterr().err == "spotify-playlist: error: set SPOTIPY_CLIENT_ID to your Spotify app's details\n"
