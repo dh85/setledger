@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Weekly, so a new advisory against a locked dependency fails a run without waiting for a PR.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,3 +28,6 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run ty check
       - run: uv run pytest --cov
+      # Known vulnerabilities in uv.lock, from OSV. Experimental in uv 0.14, which is pinned above.
+      # For an advisory with no fixed version yet, add --ignore-until-fixed <ID> with the reason.
+      - run: uv audit --locked --preview-features audit-command
