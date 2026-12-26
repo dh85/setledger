@@ -1,15 +1,12 @@
 """The playlist source interface, checked against every adapter: what the command line may rely on."""
 
-import json
-import re
 from collections.abc import Iterator
 from typing import Protocol
 
 import pytest
-import requests
 import responses
 import spotipy
-from spotify_json import API, page, track
+from spotify_json import FakeSpotify, track
 from support import FakePlaylistSource
 
 from spotify_playlist import PlaylistSource, SourceError, Track
@@ -38,21 +35,14 @@ class FakePlaylists:
 
 
 class SpotifyPlaylists:
-    """Spotify over HTTP, serving the playlists added and a 404 for any other."""
+    """Spotify over HTTP, with the fake Spotify Web API."""
 
-    def __init__(self, http: responses.RequestsMock) -> None:
-        self.pages: dict[str, dict[str, object]] = {}
+    def __init__(self) -> None:
+        self.spotify = FakeSpotify()
         self.source = SpotifyPlaylistSource(spotipy.Spotify(auth="test-token", retries=0))
-        http.add_callback(responses.GET, re.compile(rf"{API}/playlists/(\w+)/items"), callback=self.serve)
 
     def add(self, playlist: str, tracks: list[Track]) -> None:
-        self.pages[playlist] = page(playlist, [track(found.title, *found.artists) for found in tracks])
-
-    def serve(self, request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
-        playlist = str(request.path_url).split("/")[3]
-        if playlist not in self.pages:
-            return 404, {}, json.dumps({"error": {"status": 404, "message": "Resource not found"}})
-        return 200, {}, json.dumps(self.pages[playlist])
+        self.spotify.add(playlist, [track(found.title, *found.artists) for found in tracks])
 
 
 @pytest.fixture(params=["fake", "spotify"])
@@ -60,8 +50,12 @@ def playlists(request: pytest.FixtureRequest) -> Iterator[Playlists]:
     if request.param == "fake":
         yield FakePlaylists()
         return
-    with responses.RequestsMock(assert_all_requests_are_fired=False) as http:
-        yield SpotifyPlaylists(http)
+    responses.start()
+    try:
+        yield SpotifyPlaylists()
+    finally:
+        responses.stop()
+        responses.reset()
 
 
 def test_gives_a_playlists_tracks_in_playlist_order(playlists: Playlists) -> None:

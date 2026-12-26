@@ -4,8 +4,7 @@ import pytest
 import requests
 import responses
 import spotipy
-from responses import matchers
-from spotify_json import API, episode, page, track
+from spotify_json import API, FakeSpotify, episode, track
 
 from spotify_playlist import InvalidPlaylist, SourceError, Track
 from spotify_playlist.spotify import SpotifyPlaylistSource
@@ -17,18 +16,13 @@ def source() -> SpotifyPlaylistSource:
     return SpotifyPlaylistSource(spotipy.Spotify(auth="test-token", retries=0))
 
 
-def serve(*pages: dict[str, object]) -> None:
-    for served in pages:
-        responses.get(
-            f"{API}/playlists/{PLAYLIST_ID}/items",
-            json=served,
-            match=[matchers.query_param_matcher({"offset": str(served["offset"])}, strict_match=False)],
-        )
+def serve(*items: dict[str, object] | None) -> None:
+    FakeSpotify().add(PLAYLIST_ID, items)
 
 
 @responses.activate
 def test_reads_a_playlists_tracks() -> None:
-    serve(page(PLAYLIST_ID, [track("One More Time", "Daft Punk"), track("D.A.N.C.E.", "Justice")]))
+    serve(track("One More Time", "Daft Punk"), track("D.A.N.C.E.", "Justice"))
 
     assert source().tracks(PLAYLIST_ID) == [
         Track(artists=("Daft Punk",), title="One More Time"),
@@ -38,8 +32,7 @@ def test_reads_a_playlists_tracks() -> None:
 
 @responses.activate
 def test_reads_every_page() -> None:
-    first = [track(f"Song {number}", "Artist") for number in range(50)]
-    serve(page(PLAYLIST_ID, first, total=51), page(PLAYLIST_ID, [track("Last Song", "Artist")], offset=50, total=51))
+    serve(*[track(f"Song {number}", "Artist") for number in range(50)], track("Last Song", "Artist"))
 
     tracks = source().tracks(PLAYLIST_ID)
 
@@ -49,35 +42,35 @@ def test_reads_every_page() -> None:
 
 @responses.activate
 def test_leaves_out_episodes() -> None:
-    serve(page(PLAYLIST_ID, [episode("Episode 1"), track("One More Time", "Daft Punk")]))
+    serve(episode("Episode 1"), track("One More Time", "Daft Punk"))
 
     assert [found.title for found in source().tracks(PLAYLIST_ID)] == ["One More Time"]
 
 
 @responses.activate
 def test_leaves_out_unavailable_items() -> None:
-    serve(page(PLAYLIST_ID, [None, track("One More Time", "Daft Punk")]))
+    serve(None, track("One More Time", "Daft Punk"))
 
     assert [found.title for found in source().tracks(PLAYLIST_ID)] == ["One More Time"]
 
 
 @responses.activate
 def test_keeps_local_files() -> None:
-    serve(page(PLAYLIST_ID, [track("Demo Take 3", "My Band", is_local=True)]))
+    serve(track("Demo Take 3", "My Band", is_local=True))
 
     assert source().tracks(PLAYLIST_ID) == [Track(artists=("My Band",), title="Demo Take 3")]
 
 
 @responses.activate
 def test_leaves_out_artists_with_no_name() -> None:
-    serve(page(PLAYLIST_ID, [track("Demo Take 3", None, is_local=True), track("Duet", None, "Singer", is_local=True)]))
+    serve(track("Demo Take 3", None, is_local=True), track("Duet", None, "Singer", is_local=True))
 
     assert [found.artists for found in source().tracks(PLAYLIST_ID)] == [(), ("Singer",)]
 
 
 @responses.activate
 def test_keeps_every_artist_in_spotifys_order() -> None:
-    serve(page(PLAYLIST_ID, [track("Get Lucky", "Daft Punk", "Pharrell Williams", "Nile Rodgers")]))
+    serve(track("Get Lucky", "Daft Punk", "Pharrell Williams", "Nile Rodgers"))
 
     assert source().tracks(PLAYLIST_ID)[0].artists == ("Daft Punk", "Pharrell Williams", "Nile Rodgers")
 
@@ -94,7 +87,7 @@ def test_keeps_every_artist_in_spotifys_order() -> None:
 )
 @responses.activate
 def test_names_a_playlist_by_url_uri_or_id(playlist: str) -> None:
-    serve(page(PLAYLIST_ID, [track("One More Time", "Daft Punk")]))
+    serve(track("One More Time", "Daft Punk"))
 
     assert [found.title for found in source().tracks(playlist)] == ["One More Time"]
 
