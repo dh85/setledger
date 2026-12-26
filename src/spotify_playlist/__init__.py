@@ -2,28 +2,11 @@
 
 import argparse
 from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Protocol
 
+from spotify_playlist.playlist_source import InvalidPlaylist, PlaylistSource, SourceError, Track
+from spotify_playlist.spotify import connect
 
-@dataclass(frozen=True)
-class Track:
-    artists: tuple[str, ...]
-    title: str
-
-
-class InvalidPlaylist(Exception):
-    """The playlist argument isn't a playlist URL, URI or ID."""
-
-
-class SourceError(Exception):
-    """The playlist can't be read, for example because Spotify refused the request."""
-
-
-class PlaylistSource(Protocol):
-    def tracks(self, playlist: str) -> list[Track]:
-        """The playlist's tracks, in playlist order, leaving out episodes and unavailable items."""
-        ...
+__all__ = ["InvalidPlaylist", "PlaylistSource", "SourceError", "Track", "main"]
 
 
 def now_playing_line(track: Track) -> str:
@@ -39,11 +22,7 @@ def main(argv: Sequence[str] | None = None, source: PlaylistSource | None = None
     parser.add_argument("playlist")
     arguments = parser.parse_args(argv)
     try:
-        if source is None:
-            from spotify_playlist.spotify import connect
-
-            source = connect()
-        tracks = source.tracks(arguments.playlist)
+        tracks = (source or connect()).tracks(arguments.playlist)
     except InvalidPlaylist as error:
         parser.error(str(error))
     except SourceError as error:
