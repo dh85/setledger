@@ -44,6 +44,26 @@ def test_now_playing_line_for_a_track_with_no_artists(capsys: pytest.CaptureFixt
     assert "<color=#D47FAA><noparse>Demo Take 3</noparse></color>\n" in capsys.readouterr().out
 
 
+def test_now_playing_line_keeps_tags_in_a_title_as_text(capsys: pytest.CaptureFixture[str]) -> None:
+    track = Track(artists=("Artist",), title="Song</noparse><size=400%>Big")
+
+    main(["party"], source=FakePlaylistSource({"party": [track]}))
+
+    # A zero-width space after each "<" stops it closing <noparse> or starting a tag.
+    assert "<noparse>Artist — Song<\u200b/noparse><\u200bsize=400%>Big</noparse>" in capsys.readouterr().out
+
+
+def test_now_playing_line_keeps_a_title_with_line_breaks_on_one_line(capsys: pytest.CaptureFixture[str]) -> None:
+    track = Track(artists=("Artist",), title="Real Song\nForged\r\nLine\u2028Next\u2029End")
+
+    main(["party"], source=FakePlaylistSource({"party": [track]}))
+
+    assert capsys.readouterr().out == (
+        '<sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • '
+        "<color=#D47FAA><noparse>Artist — Real Song Forged  Line Next End</noparse></color>\n"
+    )
+
+
 def test_invalid_playlist_error(capsys: pytest.CaptureFixture[str]) -> None:
     source = FakePlaylistSource({}, error=InvalidPlaylist("not a playlist URL, URI or ID: nope"))
 

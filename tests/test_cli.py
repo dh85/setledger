@@ -16,8 +16,8 @@ from support import FakePlaylistSource
 
 from spotify_playlist import InvalidPlaylist, SourceError, Track, main
 
-# Spotify names are one line of text.
-names = st.text(st.characters(exclude_categories=("Cc", "Cs", "Zl", "Zp")), min_size=1)
+# Any text at all: Spotify titles and local-file names aren't checked, and can hold line breaks or tags.
+names = st.text(min_size=1) | st.sampled_from(["</noparse>", "</NOPARSE >", "\n", "\r\n", "\u2028", "<b>"])
 tracks = st.builds(Track, artists=st.lists(names, max_size=3).map(tuple), title=names)
 
 
@@ -37,12 +37,16 @@ def test_track_list_has_one_line_per_track_in_playlist_order(
 ) -> None:
     capsys.readouterr()
 
-    main(["party"], source=FakePlaylistSource({"party": playlist}))
+    # Number the titles, to check the order without depending on how they're shown.
+    numbered = [Track(found.artists, f"#{index} {found.title}") for index, found in enumerate(playlist)]
+
+    main(["party"], source=FakePlaylistSource({"party": numbered}))
 
     printed = capsys.readouterr().out.splitlines()
     assert len(printed) == len(playlist)
-    for line, expected in zip(printed, playlist, strict=True):
-        assert line.endswith(f"{expected.title}</noparse></color>")
+    for index, line in enumerate(printed):
+        assert f"#{index} " in line
+        assert line.count("</noparse>") == 1
 
 
 def test_empty_playlist_prints_nothing(capsys: pytest.CaptureFixture[str]) -> None:
