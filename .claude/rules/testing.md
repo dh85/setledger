@@ -26,6 +26,7 @@ paths:
 Spotify sits behind our own playlist source (`docs/adr/0002-spotify-behind-our-own-playlist-source.md`).
 
 - Only the playlist source module imports `spotipy`. Everything else, and every test of it, uses `FakePlaylistSource` from `tests/support.py`.
+- `tests/test_playlist_source_contract.py` runs the same tests against both adapters, the Spotify one over HTTP and the fake. A rule the command line relies on goes there, so the fake can't drift from Spotify. A rule only the Spotify adapter has, such as parsing a URL, URI or ID, goes in `tests/test_spotify_module.py`.
 - Test the playlist source itself at the HTTP level with `responses`, building Spotify's JSON with `tests/spotify_json.py`. Give it `spotipy.Spotify(auth="test-token", retries=0)`. Never mock `spotipy` objects.
 - Test the wiring to Spotify (`main(argv)` with no source) end to end in `tests/test_cli.py`: store a token in the cache first, or for a first login feed the redirect URL in on `sys.stdin` and serve the token endpoint.
 - No test touches the network, opens a browser, needs Spotify credentials or reads the real token cache.
