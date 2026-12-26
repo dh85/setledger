@@ -3,6 +3,7 @@ import webbrowser
 from pathlib import Path
 
 import pytest
+from support import SpotifyLogin
 
 
 @pytest.fixture(autouse=True)
@@ -18,3 +19,8 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pat
 
     monkeypatch.setattr(webbrowser, "open", no_browser)
     return tmp_path
+
+
+@pytest.fixture
+def login(monkeypatch: pytest.MonkeyPatch) -> SpotifyLogin:
+    return SpotifyLogin(monkeypatch)

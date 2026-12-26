@@ -5,11 +5,10 @@ import requests
 import responses
 import spotipy
 from spotify_json import API, FakeSpotify, episode, track
+from support import PLAYLIST_ID
 
 from spotify_playlist import InvalidPlaylist, SourceError, Track
 from spotify_playlist.spotify import SpotifyPlaylistSource
-
-PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M"
 
 
 def source() -> SpotifyPlaylistSource:

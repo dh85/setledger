@@ -1,9 +1,5 @@
-import io
 import json
 import os
-import sys
-import time
-import webbrowser
 from pathlib import Path
 
 import platformdirs
@@ -12,7 +8,7 @@ import responses
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from spotify_json import FakeSpotify, track
-from support import FakePlaylistSource
+from support import PLAYLIST_ID, FakePlaylistSource, SpotifyLogin
 
 from spotify_playlist import InvalidPlaylist, SourceError, Track, main
 
@@ -75,26 +71,12 @@ def test_spotify_refusing_exits_with_error(capsys: pytest.CaptureFixture[str]) -
     assert "Resource not found" in capsys.readouterr().err
 
 
-PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M"
-SCOPE = "playlist-read-private playlist-read-collaborative"
-
-
-def sign_in(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Set the app's details and store a valid token where the app caches it, as if the user had logged in."""
-    monkeypatch.setenv("SPOTIPY_CLIENT_ID", "test-client-id")
-    monkeypatch.setenv("SPOTIPY_REDIRECT_URI", "https://example.com/callback")
-    cache = platformdirs.user_cache_path("spotify-playlist") / "token.json"
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    token = {"access_token": "test-token", "token_type": "Bearer", "expires_in": 3600, "scope": SCOPE}
-    cache.write_text(json.dumps(token | {"refresh_token": "refresh", "expires_at": int(time.time()) + 3600}))
-    return cache
-
-
 @responses.activate
 def test_reads_the_playlist_from_spotify_as_the_signed_in_user(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], isolated_environment: Path
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path
 ) -> None:
-    cache = sign_in(monkeypatch)
+    login.app_details()
+    cache = login.stored_token()
     FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
 
     main([f"https://open.spotify.com/playlist/{PLAYLIST_ID}"])
@@ -106,9 +88,10 @@ def test_reads_the_playlist_from_spotify_as_the_signed_in_user(
 
 @pytest.mark.parametrize("variable", ["SPOTIPY_CLIENT_ID", "SPOTIPY_REDIRECT_URI"])
 def test_missing_app_details_exit_with_error(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], variable: str
+    login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], variable: str
 ) -> None:
-    sign_in(monkeypatch)
+    login.app_details()
+    login.stored_token()
     monkeypatch.delenv(variable)
 
     with pytest.raises(SystemExit) as exit_info:
@@ -119,23 +102,16 @@ def test_missing_app_details_exit_with_error(
 
 
 @responses.activate
-def test_first_login_keeps_the_token_for_next_time(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("SPOTIPY_CLIENT_ID", "test-client-id")
-    monkeypatch.setenv("SPOTIPY_REDIRECT_URI", "https://example.com/callback")
-    opened: list[str] = []
-    monkeypatch.setattr(webbrowser, "open", lambda url, *_, **__: opened.append(url) or True)
-    # The user pastes the URL Spotify redirected them to.
-    monkeypatch.setattr(sys, "stdin", io.StringIO("https://example.com/callback?code=test-code\n"))
-    token = {"access_token": "new-token", "token_type": "Bearer", "expires_in": 3600, "scope": SCOPE}
-    responses.post("https://accounts.spotify.com/api/token", json=token | {"refresh_token": "refresh"})
+def test_first_login_keeps_the_token_for_next_time(login: SpotifyLogin, capsys: pytest.CaptureFixture[str]) -> None:
+    login.app_details()
+    login.logs_in_with_browser(code="test-code")
+    login.spotify_grants_token("new-token")
     FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
 
     main([PLAYLIST_ID])
 
-    assert "client_id=test-client-id" in opened[0]
-    assert "scope=playlist-read-private+playlist-read-collaborative" in opened[0]
+    assert "client_id=test-client-id" in login.opened[0]
+    assert "scope=playlist-read-private+playlist-read-collaborative" in login.opened[0]
     assert "Daft Punk — One More Time" in capsys.readouterr().out
     folder = platformdirs.user_cache_path("spotify-playlist")
     # Compare listed names: a case-insensitive filesystem would find SPOTIFY-PLAYLIST/TOKEN.JSON by these paths.
@@ -145,16 +121,10 @@ def test_first_login_keeps_the_token_for_next_time(
 
 
 @responses.activate
-def test_failed_login_exits_with_error(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setenv("SPOTIPY_CLIENT_ID", "test-client-id")
-    monkeypatch.setenv("SPOTIPY_REDIRECT_URI", "https://example.com/callback")
-    monkeypatch.setattr(webbrowser, "open", lambda *_, **__: True)
-    monkeypatch.setattr(sys, "stdin", io.StringIO("https://example.com/callback?code=stale-code\n"))
-    responses.post(
-        "https://accounts.spotify.com/api/token",
-        status=400,
-        json={"error": "invalid_grant", "error_description": "Invalid authorization code"},
-    )
+def test_failed_login_exits_with_error(login: SpotifyLogin, capsys: pytest.CaptureFixture[str]) -> None:
+    login.app_details()
+    login.logs_in_with_browser(code="stale-code")
+    login.spotify_refuses_login("Invalid authorization code")
 
     with pytest.raises(SystemExit) as exit_info:
         main([PLAYLIST_ID])
