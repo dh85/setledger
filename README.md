@@ -42,7 +42,7 @@ uv run spotify-playlist <playlist>
 `<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. Put a URL in quotes: in zsh, the `?` in a share link like `https://open.spotify.com/playlist/<id>?si=…` is a wildcard, so unquoted it fails with `zsh: no matches found` before the app runs.
 
 ```sh
-uv run spotify-playlist 'https://open.spotify.com/playlist/3ZW4T5mWZdfY39UlzTrc6g?si=2e980858fece4a42'
+uv run spotify-playlist 'https://open.spotify.com/playlist/<id>?si=<share-code>'
 ```
 
 The track list goes to stdout, one line per track in playlist order:
