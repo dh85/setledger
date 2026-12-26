@@ -1,0 +1,5 @@
+# Changes mutmut makes to the app that no test can or should catch, each with the reason.
+# An entry is the code before and after the change. Check that the reason still holds before adding or keeping one.
+# Replace this empty list with [[harmless]] tables, each with `reason` and `changes = [[before, after], ...]`.
+
+harmless = []
