@@ -16,17 +16,17 @@ from spotify_playlist import InvalidPlaylist, SourceError, Track
 logging.getLogger("spotipy").addHandler(logging.NullHandler())
 
 # Read-only access to the user's public, private and collaborative playlists.
-SCOPE = "playlist-read-private playlist-read-collaborative"
+_SCOPE = "playlist-read-private playlist-read-collaborative"
 
-PLAYLIST = re.compile(
+_PLAYLIST = re.compile(
     r"spotify:playlist:(?P<uri>[0-9A-Za-z]+)"
     r"|https://open\.spotify\.com/(?:intl-[a-z-]+/)?playlist/(?P<url>[0-9A-Za-z]+)(?:\?.*)?"
     r"|(?P<id>[0-9A-Za-z]+)"
 )
 
 
-def playlist_id(playlist: str) -> str:
-    match = PLAYLIST.fullmatch(playlist)
+def _playlist_id(playlist: str) -> str:
+    match = _PLAYLIST.fullmatch(playlist)
     if not match:
         raise InvalidPlaylist(f"not a playlist URL, URI or ID: {playlist}")
     return match["uri"] or match["url"] or match["id"]
@@ -41,7 +41,7 @@ def connect() -> SpotifyPlaylistSource:
     # spotipy only warns when it can't write the token, so make sure its folder exists.
     folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
     cache = CacheFileHandler(cache_path=str(folder / "token.json"))
-    login = spotipy.SpotifyPKCE(scope=SCOPE, cache_handler=cache)
+    login = spotipy.SpotifyPKCE(scope=_SCOPE, cache_handler=cache)
     return SpotifyPlaylistSource(spotipy.Spotify(auth_manager=login))
 
 
@@ -50,9 +50,9 @@ class SpotifyPlaylistSource:
         self.client = client
 
     def tracks(self, playlist: str) -> list[Track]:
-        identifier = playlist_id(playlist)
+        identifier = _playlist_id(playlist)
         try:
-            entries = self.entries(identifier)
+            entries = self._entries(identifier)
         except spotipy.SpotifyException as error:
             reason = str(error.msg).partition("\n")[2].strip()
             raise SourceError(f"Spotify returned {error.http_status}: {reason}") from error
@@ -67,7 +67,7 @@ class SpotifyPlaylistSource:
             if item and item["type"] == "track"
         ]
 
-    def entries(self, identifier: str) -> list[dict[str, Any]]:
+    def _entries(self, identifier: str) -> list[dict[str, Any]]:
         page: dict[str, Any] | None = self.client.playlist_items(identifier)
         entries: list[dict[str, Any]] = []
         while page:
