@@ -4,11 +4,13 @@
 
 Every change, however small, goes through this:
 
-1. Open a GitHub issue for it (see `docs/agents/issue-tracker.md`).
+1. Open a GitHub issue for it (see `docs/agents/issue-tracker.md`). Dependabot PRs are the exception: the PR is the record.
 2. Work on a branch, never on `main`.
 3. Open a PR that closes the issue (`Closes #<n>`).
 4. Merge only when every check on the PR passes (`checks.yml`, and `mutants.yml` when it runs). Squash-merge.
-5. After a successful merge, delete the branch on GitHub and locally, and switch back to an up-to-date `main`.
+5. After a successful merge, GitHub deletes the branch there. Delete it locally and switch back to an up-to-date `main`.
+
+GitHub enforces part of this on `main`: a PR is required, the `checks` status must pass, and squash is the only merge method. `mutants` passing, and the issue, are up to us.
 
 ## Agent skills
 
