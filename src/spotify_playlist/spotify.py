@@ -10,7 +10,7 @@ import requests
 import spotipy
 from spotipy.cache_handler import CacheFileHandler
 
-from spotify_playlist import InvalidPlaylist, SourceError, Track
+from spotify_playlist.playlist_source import InvalidPlaylist, SourceError, Track
 
 # spotipy logs each HTTP error it raises. The error itself is reported, so keep the log off the terminal.
 logging.getLogger("spotipy").addHandler(logging.NullHandler())

@@ -10,7 +10,8 @@ paths:
 - `uv run pytest --cov` must reach 100% of lines and branches. Give each `# pragma: no cover` a reason on the same line.
 - Test through public interfaces, so tests survive any change that keeps behaviour the same (`docs/adr/0001-test-through-public-interfaces.md`). Today that means:
   - the command line, `main(argv, source=...)` in `src/spotify_playlist/__init__.py`, tested in `tests/test_cli.py` and `tests/test_screens.py`;
-  - the playlist source, `SpotifyPlaylistSource.tracks` in `src/spotify_playlist/spotify.py`, tested in `tests/test_spotify_module.py`.
+  - the playlist source interface (`Track`, `PlaylistSource`, `InvalidPlaylist`, `SourceError`) in `src/spotify_playlist/playlist_source.py`, checked against every adapter in `tests/test_playlist_source_contract.py`;
+  - the Spotify adapter, `SpotifyPlaylistSource.tracks` in `src/spotify_playlist/spotify.py`, tested in `tests/test_spotify_module.py`.
 
   When another module with a clear boundary lands, name it and its test file here.
 - Match the test to the behaviour:
