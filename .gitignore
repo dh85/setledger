@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Testing and tooling
+.pytest_cache/
+.hypothesis/
+mutants/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
