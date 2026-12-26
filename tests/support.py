@@ -1,17 +1,19 @@
-"""Test helpers: an in-memory playlist source, and the user's side of logging in to Spotify."""
+"""Test helpers: an in-memory playlist source, the user's side of logging in to Spotify, and the ways a run fails."""
 
 import io
 import json
 import sys
 import time
 import webbrowser
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import platformdirs
 import pytest
 import responses
 
-from spotify_playlist import SourceError, Track
+from spotify_playlist import InvalidPlaylist, PlaylistSource, SourceError, Track
 
 # A playlist ID in Spotify's format, for tests that don't care which playlist it is.
 PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M"
@@ -66,3 +68,47 @@ class SpotifyLogin:
 
     def spotify_refuses_login(self, description: str) -> None:
         responses.post(TOKEN_ENDPOINT, status=400, json={"error": "invalid_grant", "error_description": description})
+
+
+@dataclass(frozen=True)
+class ErrorScenario:
+    """A way a run fails: set up what's needed, then give the arguments and playlist source to run with.
+
+    test_cli.py checks each one's exit code and test_screens.py its exact message, so the setup lives here once.
+    """
+
+    name: str
+    arrange: Callable[[SpotifyLogin, pytest.MonkeyPatch], tuple[Sequence[str], PlaylistSource | None]]
+
+
+def _no_app_detail(variable: str) -> Callable[[SpotifyLogin, pytest.MonkeyPatch], tuple[Sequence[str], None]]:
+    def arrange(login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
+        login.app_details()
+        login.stored_token()
+        monkeypatch.delenv(variable)
+        return [PLAYLIST_ID], None
+
+    return arrange
+
+
+def _failed_login(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
+    login.app_details()
+    login.logs_in_with_browser(code="stale-code")
+    login.spotify_refuses_login("Invalid authorization code")
+    return [PLAYLIST_ID], None
+
+
+# Run each with `responses` active, for the login scenarios.
+ERROR_SCENARIOS = [
+    ErrorScenario("no playlist argument", lambda *_: ([], FakePlaylistSource({}))),
+    ErrorScenario(
+        "invalid playlist",
+        lambda *_: (["nope"], FakePlaylistSource({}, error=InvalidPlaylist("not a playlist URL, URI or ID: nope"))),
+    ),
+    ErrorScenario(
+        "Spotify refuses", lambda *_: (["gone"], FakePlaylistSource({}, error=SourceError("Resource not found")))
+    ),
+    ErrorScenario("no client ID", _no_app_detail("SPOTIPY_CLIENT_ID")),
+    ErrorScenario("no redirect URI", _no_app_detail("SPOTIPY_REDIRECT_URI")),
+    ErrorScenario("failed login", _failed_login),
+]

@@ -1,18 +1,8 @@
 import pytest
 import responses
-from support import PLAYLIST_ID, FakePlaylistSource, SpotifyLogin
+from support import ERROR_SCENARIOS, ErrorScenario, FakePlaylistSource, SpotifyLogin
 
-from spotify_playlist import InvalidPlaylist, SourceError, Track, main
-
-
-def test_usage_without_a_playlist(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        main([])
-
-    assert capsys.readouterr().err == (
-        "usage: spotify-playlist [-h] playlist\n"
-        "spotify-playlist: error: the following arguments are required: playlist\n"
-    )
+from spotify_playlist import Track, main
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
@@ -60,45 +50,25 @@ def test_now_playing_line_keeps_a_title_with_line_breaks_on_one_line(capsys: pyt
     )
 
 
-def test_invalid_playlist_error(capsys: pytest.CaptureFixture[str]) -> None:
-    source = FakePlaylistSource({}, error=InvalidPlaylist("not a playlist URL, URI or ID: nope"))
-
-    with pytest.raises(SystemExit):
-        main(["nope"], source=source)
-
-    assert capsys.readouterr().err == (
-        "usage: spotify-playlist [-h] playlist\nspotify-playlist: error: not a playlist URL, URI or ID: nope\n"
-    )
-
-
-def test_source_error(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        main(["gone"], source=FakePlaylistSource({}, error=SourceError("Resource not found")))
-
-    assert capsys.readouterr().err == "spotify-playlist: error: Resource not found\n"
+USAGE = "usage: spotify-playlist [-h] playlist\n"
+MESSAGES = {
+    "no playlist argument": USAGE + "spotify-playlist: error: the following arguments are required: playlist\n",
+    "invalid playlist": USAGE + "spotify-playlist: error: not a playlist URL, URI or ID: nope\n",
+    "Spotify refuses": "spotify-playlist: error: Resource not found\n",
+    "no client ID": "spotify-playlist: error: set SPOTIPY_CLIENT_ID to your Spotify app's details\n",
+    "no redirect URI": "spotify-playlist: error: set SPOTIPY_REDIRECT_URI to your Spotify app's details\n",
+    "failed login": "spotify-playlist: error: could not log in to Spotify: Invalid authorization code\n",
+}
 
 
+@pytest.mark.parametrize("scenario", ERROR_SCENARIOS, ids=lambda scenario: scenario.name)
 @responses.activate
-def test_failed_login_error(login: SpotifyLogin, capsys: pytest.CaptureFixture[str]) -> None:
-    login.app_details()
-    login.logs_in_with_browser(code="stale-code")
-    login.spotify_refuses_login("Invalid authorization code")
-
-    with pytest.raises(SystemExit):
-        main([PLAYLIST_ID])
-
-    assert (
-        capsys.readouterr().err == "spotify-playlist: error: could not log in to Spotify: Invalid authorization code\n"
-    )
-
-
-def test_missing_app_details_error(
-    login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_error_messages(
+    scenario: ErrorScenario, login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    login.app_details()
-    monkeypatch.delenv("SPOTIPY_CLIENT_ID")
+    argv, source = scenario.arrange(login, monkeypatch)
 
     with pytest.raises(SystemExit):
-        main([PLAYLIST_ID])
+        main(argv, source=source)
 
-    assert capsys.readouterr().err == "spotify-playlist: error: set SPOTIPY_CLIENT_ID to your Spotify app's details\n"
+    assert capsys.readouterr().err == MESSAGES[scenario.name]

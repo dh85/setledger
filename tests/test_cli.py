@@ -8,21 +8,13 @@ import responses
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from spotify_json import FakeSpotify, track
-from support import PLAYLIST_ID, FakePlaylistSource, SpotifyLogin
+from support import ERROR_SCENARIOS, PLAYLIST_ID, ErrorScenario, FakePlaylistSource, SpotifyLogin
 
-from spotify_playlist import InvalidPlaylist, SourceError, Track, main
+from spotify_playlist import Track, main
 
 # Any text at all: Spotify titles and local-file names aren't checked, and can hold line breaks or tags.
 names = st.text(min_size=1) | st.sampled_from(["</noparse>", "</NOPARSE >", "\n", "\r\n", "\u2028", "<b>"])
 tracks = st.builds(Track, artists=st.lists(names, max_size=3).map(tuple), title=names)
-
-
-def test_without_a_playlist_it_exits_with_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        main([])
-
-    assert exit_info.value.code == 2
-    assert "playlist" in capsys.readouterr().err
 
 
 # capsys is shared by every example, so each one clears it first.
@@ -51,26 +43,6 @@ def test_empty_playlist_prints_nothing(capsys: pytest.CaptureFixture[str]) -> No
     assert capsys.readouterr() == ("", "")
 
 
-def test_invalid_playlist_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
-    source = FakePlaylistSource({}, error=InvalidPlaylist("not a playlist URL, URI or ID: nope"))
-
-    with pytest.raises(SystemExit) as exit_info:
-        main(["nope"], source=source)
-
-    assert exit_info.value.code == 2
-    assert "nope" in capsys.readouterr().err
-
-
-def test_spotify_refusing_exits_with_error(capsys: pytest.CaptureFixture[str]) -> None:
-    source = FakePlaylistSource({}, error=SourceError("Resource not found"))
-
-    with pytest.raises(SystemExit) as exit_info:
-        main(["gone"], source=source)
-
-    assert exit_info.value.code == 1
-    assert "Resource not found" in capsys.readouterr().err
-
-
 @responses.activate
 def test_reads_the_playlist_from_spotify_as_the_signed_in_user(
     login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path
@@ -84,21 +56,6 @@ def test_reads_the_playlist_from_spotify_as_the_signed_in_user(
     assert cache.is_relative_to(isolated_environment)
     assert "Daft Punk — One More Time" in capsys.readouterr().out
     assert responses.calls[0].request.headers["Authorization"] == "Bearer test-token"
-
-
-@pytest.mark.parametrize("variable", ["SPOTIPY_CLIENT_ID", "SPOTIPY_REDIRECT_URI"])
-def test_missing_app_details_exit_with_error(
-    login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], variable: str
-) -> None:
-    login.app_details()
-    login.stored_token()
-    monkeypatch.delenv(variable)
-
-    with pytest.raises(SystemExit) as exit_info:
-        main([PLAYLIST_ID])
-
-    assert exit_info.value.code == 1
-    assert variable in capsys.readouterr().err
 
 
 @responses.activate
@@ -120,14 +77,25 @@ def test_first_login_keeps_the_token_for_next_time(login: SpotifyLogin, capsys: 
     assert json.loads((folder / "token.json").read_text())["access_token"] == "new-token"
 
 
+EXIT_CODES = {
+    "no playlist argument": 2,
+    "invalid playlist": 2,
+    "Spotify refuses": 1,
+    "no client ID": 1,
+    "no redirect URI": 1,
+    "failed login": 1,
+}
+
+
+@pytest.mark.parametrize("scenario", ERROR_SCENARIOS, ids=lambda scenario: scenario.name)
 @responses.activate
-def test_failed_login_exits_with_error(login: SpotifyLogin, capsys: pytest.CaptureFixture[str]) -> None:
-    login.app_details()
-    login.logs_in_with_browser(code="stale-code")
-    login.spotify_refuses_login("Invalid authorization code")
+def test_errors_exit_with_their_code(
+    scenario: ErrorScenario, login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv, source = scenario.arrange(login, monkeypatch)
 
     with pytest.raises(SystemExit) as exit_info:
-        main([PLAYLIST_ID])
+        main(argv, source=source)
 
-    assert exit_info.value.code == 1
-    assert "Invalid authorization code" in capsys.readouterr().err
+    assert exit_info.value.code == EXIT_CODES[scenario.name]
+    assert "NOW PLAYING" not in capsys.readouterr().out
