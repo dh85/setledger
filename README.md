@@ -16,7 +16,15 @@ The app reads playlists as you, so it needs a Spotify app of your own:
 
 1. In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), create an app with the Web API.
 2. Add `http://127.0.0.1:8888/callback` as a redirect URI. Use exactly that: `http`, `127.0.0.1` rather than `localhost`, and the `/callback` path.
-3. Set the app's client ID and the redirect URI in your environment:
+3. Give the app its client ID and the redirect URI. With mise, put them in `mise.local.toml` in the project folder, which git ignores, and run `mise trust` once:
+
+   ```toml
+   [env]
+   SPOTIPY_CLIENT_ID = "<your app's client ID>"
+   SPOTIPY_REDIRECT_URI = "http://127.0.0.1:8888/callback"
+   ```
+
+   mise sets them whenever you're in the project folder. Without mise, export them in your shell instead:
 
    ```sh
    export SPOTIPY_CLIENT_ID=<your app's client ID>
