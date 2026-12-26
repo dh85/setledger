@@ -47,7 +47,7 @@ def connect() -> SpotifyPlaylistSource:
 
 class SpotifyPlaylistSource:
     def __init__(self, client: spotipy.Spotify) -> None:
-        self.client = client
+        self._client = client
 
     def tracks(self, playlist: str) -> list[Track]:
         identifier = _playlist_id(playlist)
@@ -68,9 +68,9 @@ class SpotifyPlaylistSource:
         ]
 
     def _entries(self, identifier: str) -> list[dict[str, Any]]:
-        page: dict[str, Any] | None = self.client.playlist_items(identifier)
+        page: dict[str, Any] | None = self._client.playlist_items(identifier)
         entries: list[dict[str, Any]] = []
         while page:
             entries.extend(page["items"])
-            page = self.client.next(page)
+            page = self._client.next(page)
         return entries
