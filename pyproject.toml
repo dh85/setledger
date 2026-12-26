@@ -34,6 +34,14 @@ select = [
     "B",
     "SIM",
     "RUF",
+    "PT",
+    "C4",
+    "PERF",
+    "RET",
+    "ARG",
+    "BLE",
+    "A",
+    "ERA",
 ]
 
 [tool.ruff.format]
@@ -44,7 +52,9 @@ docstring-code-format = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["-q", "-n", "auto"]
+addopts = ["-q", "-n", "auto", "--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
@@ -57,7 +67,8 @@ show_missing = true
 [tool.mutmut]
 source_paths = ["src/"]
 # mutmut runs tests itself, many times over, so it needs one process and a fixed order.
-pytest_add_cli_args = ["-n", "0", "-p", "no:randomly"]
+# Warnings stay warnings there: as errors, they break mutmut's forked test runs and caught mutants show as suspicious.
+pytest_add_cli_args = ["-n", "0", "-p", "no:randomly", "-W", "default"]
 
 [dependency-groups]
 dev = [
