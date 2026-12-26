@@ -12,3 +12,6 @@ mutants/
 .coverage.*
 htmlcov/
 coverage.xml
+
+# Local settings, such as your Spotify app details
+mise.local.toml
