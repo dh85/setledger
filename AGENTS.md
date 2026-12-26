@@ -7,12 +7,26 @@ Every change, however small, goes through this:
 1. Open a GitHub issue for it (see `docs/agents/issue-tracker.md`). Dependabot PRs are the exception: the PR is the record.
 2. Work on a branch, never on `main`.
 3. Open a PR that closes the issue (`Closes #<n>`).
-4. Merge only when every check on the PR passes (`checks.yml`, and `mutants.yml` when it runs). Squash-merge.
+4. Merge only when every check on the PR passes. Squash-merge.
 5. After a successful merge, GitHub deletes the branch there. Delete it locally and switch back to an up-to-date `main`.
 
-GitHub enforces part of this on `main`: a PR is required, the `checks` status must pass, and squash is the only merge method. `mutants` passing, and the issue, are up to us.
+GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging on `main`. The issue is up to us.
+
+## Checks
+
+Claude Code runs the first three lines when it stops. CI runs all of them, and `main` requires them.
+
+```sh
+uv run ruff check && uv run ruff format --check
+uv run ty check
+uv run pytest --cov                # 100% lines and branches
+uv run python scripts/mutants.py   # every mutant caught or listed in tests/harmless_mutants.toml
+uv audit --locked --preview-features audit-command
+```
 
 ## Agent skills
+
+The engineering skills come from a plugin. On a new machine: `claude plugin install mattpocock-skills@claude-plugins-official --scope project`.
 
 ### Issue tracker
 

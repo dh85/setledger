@@ -63,6 +63,14 @@ Podcast episodes and unavailable items are left out. Write the list to a file wi
 
 ## Development
 
+With [Claude Code](https://claude.com/claude-code), install the engineering skills this repo uses once per machine:
+
+```sh
+claude plugin install mattpocock-skills@claude-plugins-official --scope project
+```
+
+Checks:
+
 ```sh
 uv run pytest --cov          # tests, 100% line and branch coverage
 uv run python scripts/mutants.py   # mutation tests, before opening a PR
