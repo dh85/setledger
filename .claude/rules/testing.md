@@ -8,7 +8,11 @@ paths:
 
 - Make every behaviour change test-first with the `mattpocock-skills:tdd` skill. If test-first isn't feasible, say why and add the test afterwards.
 - `uv run pytest --cov` must reach 100% of lines and branches. Give each `# pragma: no cover` a reason on the same line.
-- Test through public interfaces, so tests survive any change that keeps behaviour the same (`docs/adr/0001-test-through-public-interfaces.md`). Today that means the command line, `main(argv)` in `src/spotify_playlist/__init__.py`. When a module with a clear boundary lands, name it and its test file here.
+- Test through public interfaces, so tests survive any change that keeps behaviour the same (`docs/adr/0001-test-through-public-interfaces.md`). Today that means:
+  - the command line, `main(argv, source=...)` in `src/spotify_playlist/__init__.py`, tested in `tests/test_cli.py` and `tests/test_screens.py`;
+  - the playlist source, `SpotifyPlaylistSource.tracks` in `src/spotify_playlist/spotify.py`, tested in `tests/test_spotify_module.py`.
+
+  When another module with a clear boundary lands, name it and its test file here.
 - Match the test to the behaviour:
   - **Unit**: one rule of a module, through that module's public interface.
   - **Property** (`hypothesis`): anything that must hold for all inputs, such as one now-playing line per track for any mix of items.
@@ -21,14 +25,16 @@ paths:
 
 Spotify sits behind our own playlist source (`docs/adr/0002-spotify-behind-our-own-playlist-source.md`).
 
-- Only the playlist source module imports `spotipy`. Everything else, and every test of it, uses an in-memory fake of the playlist source.
-- Test the playlist source itself at the HTTP level with `responses`: stored Spotify JSON pages and a pre-seeded token. Never mock `spotipy` objects.
+- Only the playlist source module imports `spotipy`. Everything else, and every test of it, uses `FakePlaylistSource` from `tests/support.py`.
+- Test the playlist source itself at the HTTP level with `responses`, building Spotify's JSON with `tests/spotify_json.py`. Give it `spotipy.Spotify(auth="test-token", retries=0)`. Never mock `spotipy` objects.
+- Test the wiring to Spotify (`main(argv)` with no source) end to end in `tests/test_cli.py`: store a token in the cache first, or for a first login feed the redirect URL in on `sys.stdin` and serve the token endpoint.
 - No test touches the network, opens a browser, needs Spotify credentials or reads the real token cache.
 
 ## Isolation
 
 Tests run in parallel and in random order, so each one sets up everything it needs.
 
+- The autouse `isolated_environment` fixture in `tests/conftest.py` removes every `SPOTIPY_*` variable, points the user cache folder at `tmp_path` and makes opening a browser fail. A test that needs them sets its own.
 - Don't share files or environment between tests. Use `tmp_path` and `monkeypatch`.
 - Hypothesis reuses one `tmp_path` for every example in a test, so create a fresh path inside the test body when a property writes files.
 
