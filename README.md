@@ -10,13 +10,34 @@ You need [uv](https://docs.astral.sh/uv/). If you use [mise](https://mise.jdx.de
 mise install
 ```
 
+### Spotify app
+
+The app reads playlists as you, so it needs a Spotify app of your own:
+
+1. In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), create an app with the Web API.
+2. Add `http://127.0.0.1:8888/callback` as a redirect URI. Use exactly that: `http`, `127.0.0.1` rather than `localhost`, and the `/callback` path.
+3. Set the app's client ID and the redirect URI in your environment:
+
+   ```sh
+   export SPOTIPY_CLIENT_ID=<your app's client ID>
+   export SPOTIPY_REDIRECT_URI=http://127.0.0.1:8888/callback
+   ```
+
+No client secret is needed. The first run opens your browser to log in to Spotify. The token is kept in your user cache folder (for example `~/Library/Caches/spotify-playlist/` on macOS), so later runs don't ask again.
+
 ## Usage
 
 ```sh
 uv run spotify-playlist <playlist>
 ```
 
-`<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. Printing the track list is tracked in [#2](https://github.com/dh85/spotify-playlist-python/issues/2).
+`<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. The track list goes to stdout, one line per track in playlist order:
+
+```
+<sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • <color=#D47FAA><noparse>Daft Punk — One More Time</noparse></color>
+```
+
+Podcast episodes and unavailable items are left out. Write the list to a file with `uv run spotify-playlist <playlist> > track-list.txt`.
 
 ## Development
 

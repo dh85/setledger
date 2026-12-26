@@ -22,11 +22,11 @@ A podcast episode in a playlist. Episodes are left out of the track list.
 An item Spotify returns with no content, for example because it was removed. Left out of the track list.
 
 **Artists**:
-Every artist credited on a track, in Spotify's order, joined with `, `.
+Every named artist credited on a track, in Spotify's order, joined with `, `. A local file's artist can have no name, and is left out.
 _Avoid_: Main artist, primary artist
 
 **Now-playing line**:
-The rich-text line shown for one track: the music-notes sprite, a bold yellow `NOW PLAYING`, a bullet, then the artists and title in pink, separated by an em dash. The artists and title are shown literally, never read as tags.
+The rich-text line shown for one track: the music-notes sprite, a bold yellow `NOW PLAYING`, a bullet, then the artists and title in pink, separated by an em dash, or the title alone when a track has no named artists. The artists and title are shown literally, never read as tags.
 
 **Track list**:
 The now-playing lines for every track in a playlist, one per line, in playlist order.

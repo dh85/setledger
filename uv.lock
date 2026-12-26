@@ -530,6 +530,7 @@ name = "spotify-playlist"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "platformdirs" },
     { name = "spotipy" },
 ]
 
@@ -547,7 +548,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "spotipy", specifier = ">=2.26.0" }]
+requires-dist = [
+    { name = "platformdirs", specifier = ">=4.16.0" },
+    { name = "spotipy", specifier = ">=2.26.0" },
+]
 
 [package.metadata.requires-dev]
 dev = [

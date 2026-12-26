@@ -1,5 +1,8 @@
 # Changes mutmut makes to the app that no test can or should catch, each with the reason.
 # An entry is the code before and after the change. Check that the reason still holds before adding or keeping one.
-# Replace this empty list with [[harmless]] tables, each with `reason` and `changes = [[before, after], ...]`.
 
-harmless = []
+[[harmless]]
+reason = "spotipy's error message is the URL, one line break, then Spotify's message. Spotify's messages are one line, so splitting at the first or last line break gives the same text."
+changes = [
+    ['reason = str(error.msg).partition("\n")[2].strip()', 'reason = str(error.msg).rpartition("\n")[2].strip()'],
+]
