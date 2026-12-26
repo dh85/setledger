@@ -66,4 +66,5 @@ Podcast episodes and unavailable items are left out. Write the list to a file wi
 ```sh
 uv run pytest --cov          # tests, 100% line and branch coverage
 uv run python scripts/mutants.py   # mutation tests, before opening a PR
+uv audit --locked --preview-features audit-command   # known vulnerabilities in uv.lock
 ```
