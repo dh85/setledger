@@ -112,15 +112,21 @@ def test_error_message_for_a_token_cache_folder_others_can_write_to(
     )
 
 
-@needs_posix_modes
+# Runs on Windows too, which has both kinds of link, so the refusal is covered there.
+@pytest.mark.parametrize("link", ["symbolic", "hard"])
 @responses.activate
 def test_error_message_for_a_token_that_is_a_link_elsewhere(
-    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path, link: str
 ) -> None:
     login.app_details()
     token = login.stored_token()
+    elsewhere = isolated_environment / "elsewhere.json"
+    elsewhere.write_text("{}")
     token.unlink()
-    token.symlink_to(isolated_environment / "elsewhere.json")
+    if link == "symbolic":
+        token.symlink_to(elsewhere)
+    else:
+        token.hardlink_to(elsewhere)
 
     with pytest.raises(SystemExit):
         main([PLAYLIST_ID])
