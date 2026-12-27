@@ -51,6 +51,16 @@ class FakeSpotify:
         return 200, {}, json.dumps(page(playlist_id, self.playlists[playlist_id], offset))
 
 
+def serve_pages(playlist_id: str, *bodies: object) -> None:
+    """Spotify's answers to a playlist's items requests, one per request in order. A str is sent as the raw body."""
+    url = f"{API}/playlists/{playlist_id}/items"
+    for body in bodies:
+        if isinstance(body, str):
+            responses.get(url, body=body)
+        else:
+            responses.get(url, json=body)
+
+
 def page(playlist_id: str, items: Sequence[Json | None], offset: int) -> Json:
     """The page of a playlist's items starting at offset, shaped like Spotify's."""
     url = f"{API}/playlists/{playlist_id}/items"

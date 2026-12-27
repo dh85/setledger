@@ -84,6 +84,7 @@ EXIT_CODES = {
     "no client ID": 1,
     "no redirect URI": 1,
     "failed login": 1,
+    "malformed page": 1,
 }
 
 
