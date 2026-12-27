@@ -10,9 +10,28 @@ import subprocess
 import sys
 from pathlib import Path
 
-SEPARATORS = {";", "&", "&&", "|", "||", "(", "\n"}
+SEPARATORS = {";", ";;", "&", "&&", "|", "|&", "||", "(", "\n"}
 # Words that can come before the command itself.
-PREFIXES = {"env", "command", "exec", "sudo", "nohup", "time", "then", "do", "else", "{", "!"}
+PREFIXES = {
+    "env",
+    "command",
+    "exec",
+    "sudo",
+    "nohup",
+    "time",
+    "xargs",
+    "if",
+    "elif",
+    "while",
+    "until",
+    "then",
+    "do",
+    "else",
+    "{",
+    "!",
+}
+# Those that take one argument first.
+PREFIXES_WITH_ARGUMENT = {"timeout"}
 REPO_FLAGS = {"-R", "--repo"}
 PR_STEPS = {"create", "merge"}
 REMINDER = """\
@@ -23,16 +42,37 @@ Once that's done, run the command again: at this commit the hook lets it through
 
 def runs_pr_step(command: str) -> bool:
     """Whether the command runs `gh pr create` or `gh pr merge`, not just mentions it in quoted text."""
+    try:
+        return _runs_pr_step(_tokens(command))
+    except ValueError:
+        # Unbalanced quotes, as an apostrophe in a heredoc body gives: check each line on its own.
+        return any(_runs_pr_step(_tokens(line)) for line in command.splitlines() if _parses(line))
+
+
+def _tokens(command: str) -> list[str]:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace = " \t\r"  # Keep newlines: they separate commands.
+    return list(lexer)
+
+
+def _parses(line: str) -> bool:
     try:
-        tokens = list(lexer)
-    except ValueError:  # Unbalanced quotes: let the shell report it.
+        _tokens(line)
+    except ValueError:
         return False
+    return True
+
+
+def _runs_pr_step(tokens: list[str]) -> bool:
     at_command = True
+    skip = 0
     for index, token in enumerate(tokens):
-        if token in SEPARATORS:
+        if skip:
+            skip -= 1
+        elif token in SEPARATORS:
             at_command = True
+        elif at_command and token in PREFIXES_WITH_ARGUMENT:
+            skip = 1
         elif at_command and ("=" in token or token in PREFIXES):
             continue  # FOO=bar gh ..., env gh ..., then gh ...
         elif at_command and Path(token).name == "gh":
