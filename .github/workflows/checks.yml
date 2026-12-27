@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  checks:
+  quality:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -23,6 +23,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
+          python-version: "3.15"
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
@@ -32,7 +33,40 @@ jobs:
       # deptry skips paths matching "tests" by default; --exclude '^$' makes it scan them.
       # DEP002 (unused dependency) is checked by the src run; DEP004 (dev dependency imported) is expected in tests.
       - run: uv run deptry tests --exclude '^$' --ignore DEP002,DEP004
-      - run: uv run pytest --cov
       # Known vulnerabilities in uv.lock, from OSV. Experimental in uv 0.14, which is pinned above.
       # For an advisory with no fixed version yet, add --ignore-until-fixed <ID> with the reason.
       - run: uv audit --locked --preview-features audit-command
+
+  tests:
+    strategy:
+      # Every OS reports, so one failure doesn't hide another.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.15"
+      - run: uv sync --locked
+      - run: uv run pytest --cov
+
+  # The status main requires. It passes only if every job above succeeded: a failed, cancelled or skipped one fails it.
+  checks:
+    needs: [quality, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
