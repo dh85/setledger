@@ -94,11 +94,16 @@ def _refusal(error: spotipy.SpotifyException) -> str:
     reason = " ".join(str(error.msg).partition("\n")[2].split())
     # An HTML page is a proxy's or a load balancer's, not an explanation.
     if reason in ("", "None") or reason.startswith("<"):
-        try:
-            return HTTPStatus(error.http_status).phrase
-        except ValueError:
-            return "no reason given"
+        return _phrase(error.http_status)
     return reason
+
+
+def _phrase(status: int) -> str:
+    """The HTTP status's phrase, for a refusal Spotify gave no reason for."""
+    try:
+        return HTTPStatus(status).phrase
+    except ValueError:
+        return "no reason given"
 
 
 def _playlist_id(playlist: str) -> str:
@@ -135,6 +140,14 @@ class SpotifyPlaylistSource:
             raise SourceError(f"could not log in to Spotify: {error.error_description or error}") from error
         except requests.RequestException as error:
             raise SourceError(f"could not reach Spotify: {error}") from error
+        except AttributeError as error:
+            # spotipy 2.26 fails this way reading an error body whose "error" isn't an object (#45). It does so while
+            # handling the HTTP error, so only that is a refusal: any other AttributeError is a bug to report as one.
+            refusal = error.__context__
+            if not isinstance(refusal, requests.HTTPError) or refusal.response is None:
+                raise
+            status = refusal.response.status_code
+            raise SourceError(f"Spotify returned {status}: {_phrase(status)}") from refusal
         tracks = []
         for position, entry in enumerate(entries, start=1):
             try:
