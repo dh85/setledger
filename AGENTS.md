@@ -11,11 +11,11 @@ Every change gets a GitHub issue (see `docs/agents/issue-tracker.md`) and its ow
 | Substantial | Several behaviours, a new module or seam, or a change to an ADR or `GLOSSARY.md` | Grill with docs, write a spec, split it into tickets      |
 
 1. **Requirements.** To grill an issue, use the `grilling` and `domain-modeling` skills, then post the decisions as a "Decisions from design review" comment. Skip this if the issue already has one. For a substantial change, the maintainer runs `/grill-with-docs`, `/to-spec` (a spec issue) and `/to-tickets` (one sub-issue per independently verifiable slice).
-2. **Implement** test-first with `tdd`, following `.claude/rules/testing.md`. A ticket goes through `/implement #<n>`. For a bug, find the root cause with `systematic-debugging` before changing code.
-3. **Review.** Commit, then have a fresh sub-agent (not a fork) review the branch through Superpowers' `requesting-code-review`, with the brief in `docs/agents/code-review.md`. Weigh what it reports with `receiving-code-review`. Fix every confirmed defect, and every Critical or Important issue that holds up; for one you leave, give the reason in the PR body. Review again after any later change to `src/`, `tests/`, hooks, CI or dependencies. If a later fix only changes wording, say in the PR that it wasn't reviewed again. This is self-review by an agent, not independent human review (see #39).
+2. **Implement** test-first with `tdd`, following `.claude/rules/testing.md`. The maintainer starts a ticket with `/implement #<n>`. For a bug, find the root cause with `systematic-debugging` before changing code.
+3. **Review.** Commit, then have a fresh sub-agent (not a fork) review the branch through Superpowers' `requesting-code-review`, with the brief in `docs/agents/code-review.md`. Weigh what it reports with `receiving-code-review`. Fix every confirmed defect, and every Critical or Important issue that holds up; for one you leave, give the reason in the PR body. Review again after any later commit, unless it only changes wording; then say in the PR that it wasn't reviewed again. This is self-review by an agent, not independent human review (see #39).
 4. **Verify.** Run the checks below, then use `verification-before-completion`: a claim that work is done or passing cites this run's output.
 5. **PR.** Open a PR that closes the issue (`Closes #<n>`). Its body gives the review's verdict, the findings fixed and those left with reasons, and the checks run.
-6. **Merge** when every check on the PR passes and the last review covers the commit. Squash-merge, from the branch.
+6. **Merge** when every check on the PR passes and step 3's review covers every commit since. Squash-merge, from the branch.
 7. **Clean up.** GitHub deletes the branch after the merge. Delete it locally and switch back to an up-to-date `main`.
 
 GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging on `main`. The rest is up to us.

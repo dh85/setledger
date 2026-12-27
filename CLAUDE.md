@@ -4,16 +4,11 @@
 
 ## Skills
 
-Both plugins are enabled for this project in `.claude/settings.json`. On a new machine:
+Both plugins are enabled for this project in `.claude/settings.json`. On a new machine, install them as the README's Development section says.
 
-```sh
-claude plugin install mattpocock-skills@claude-plugins-official --scope project
-claude plugin install superpowers@claude-plugins-official --scope project
-```
+Only the maintainer can start `/grill-with-docs`, `/to-spec`, `/to-tickets`, `/implement`, `/implement-spec` and `/improve-codebase-architecture`: they're user-invoked, so no agent or skill can call them. Agents call the other skills in the workflow themselves.
 
-Only the maintainer can start `/grill-with-docs`, `/to-spec`, `/to-tickets`, `/implement` and `/improve-codebase-architecture`: they're user-invoked, so no agent or skill can call them. Agents call the other skills in the workflow themselves.
-
-Here `code-review` is the repo's own `.claude/skills/code-review`, which runs the review step. It replaces the built-in `/code-review`, and it's what `/implement`'s closing review and `tdd`'s review stage reach. Use it for every review.
+Here `code-review` is the repo's own `.claude/skills/code-review`, which runs the review step. It replaces the built-in `/code-review`, and it's what the closing review of `/implement` and `/implement-spec` and `tdd`'s review stage reach. Use it for every review.
 
 `.claude/settings.json` denies the skills that overlap the workflow. Use the replacement instead:
 

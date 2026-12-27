@@ -34,11 +34,11 @@ General:
 
 This project:
 
-- **Spotify responses**: every field read from Spotify JSON is checked before use. A missing, null or wrongly typed field gives a `SourceError` naming the item and field, never a crash or a wrong now-playing line. A page's `next` URL is followed only into `https://api.spotify.com/v1/`.
+- **Spotify responses**: every field read from Spotify JSON is checked before use. A missing or wrongly typed field, or a null one where Spotify sends none, gives a `SourceError` naming the item and field, never a crash or a wrong now-playing line. Two nulls are expected: an item of null is an unavailable item, and an artist with a null name is left out. A page's `next` URL is followed only into `https://api.spotify.com/v1/`.
 - **Login and the token**: the token cache stays private to its user (folder `0700`, file `0600`, links refused). No token, code or client ID reaches output, errors or logs. The scope stays read-only, and PKCE needs no client secret.
 - **API errors**: `SpotifyException`, `SpotifyOauthError` and `requests` errors each map to a `SourceError` with a useful reason, whatever the shape of Spotify's error body.
 - **Rate limits and retries**: spotipy retries on its own and honours `Retry-After`, which can wait silently for a long time (#52). A change must not add an unbounded or silent wait, and any retry it adds is bounded.
-- **Timeouts**: every HTTP request has a timeout. A new client or request doesn't drop spotipy's.
+- **Timeouts**: Web API requests use spotipy's 5-second timeout; a change keeps it, and gives any new request one. Login's token requests have none yet (#58).
 - **Playlist order and integrity**: the track list keeps playlist order across pages, keeps duplicates, drops only episodes and unavailable items, and loses nothing at a page boundary.
 - **Test isolation**: no test touches the network, opens a browser, needs credentials or reads the real token cache. Each test passes in parallel and in random order.
 - **Platforms**: paths go through `pathlib` and `platformdirs`; checks that need POSIX modes are skipped on Windows only where Windows protects the file another way; text files are read and written with an explicit encoding.

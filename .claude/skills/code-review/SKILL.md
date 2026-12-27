@@ -11,5 +11,4 @@ This repo replaces the built-in and Matt Pocock `code-review` skills with this o
    - `HEAD_SHA`: `git rev-parse HEAD`.
    - `DESCRIPTION`: one line naming the issue: "Change for #<n>".
    - `PLAN_OR_REQUIREMENTS`: "Issue #<n> (and its parent spec #<m>, if a ticket). Read them with `gh issue view <n> --comments`, then follow `docs/agents/code-review.md`, which lists what to read, what to check and how to report." Add nothing of your own about the change: the reviewer works from the sources.
-3. Call the Skill tool with "superpowers:receiving-code-review" to weigh what comes back. Fix every confirmed defect and every Critical or Important issue you agree with. Push back on the rest with reasons, and record each one you leave for the PR body.
-4. Review again after fixing anything in `src/`, `tests/`, hooks, CI or dependencies.
+3. Call the Skill tool with "superpowers:receiving-code-review" to weigh what comes back, and act on it as step 3 of the change workflow in `AGENTS.md` says.
