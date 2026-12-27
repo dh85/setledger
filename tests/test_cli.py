@@ -87,10 +87,10 @@ def _mode(path: Path) -> int:
 
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
-posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
+needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
 
 
-@posix_modes
+@needs_posix_modes
 @responses.activate
 def test_first_login_keeps_the_token_where_only_the_user_can_read_it(login: SpotifyLogin) -> None:
     login.app_details()
@@ -105,7 +105,7 @@ def test_first_login_keeps_the_token_where_only_the_user_can_read_it(login: Spot
     assert _mode(token.parent) == 0o700
 
 
-@posix_modes
+@needs_posix_modes
 @responses.activate
 def test_a_token_kept_where_others_can_read_it_is_made_private(login: SpotifyLogin) -> None:
     login.app_details()
@@ -118,6 +118,24 @@ def test_a_token_kept_where_others_can_read_it_is_made_private(login: SpotifyLog
 
     assert _mode(token) == 0o600
     assert _mode(token.parent) == 0o700
+
+
+@pytest.mark.parametrize("name", ["", "token.json"], ids=["folder", "token"])
+@responses.activate
+def test_a_token_cache_that_cannot_be_made_private_is_a_source_error_naming_it(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    # An empty name leaves the folder itself.
+    login.cannot_make_private(token.parent / name)
+
+    with pytest.raises(SystemExit) as exit_:
+        main([PLAYLIST_ID])
+
+    assert exit_.value.code == 1
+    assert str(token.parent / name) in capsys.readouterr().err
+    assert len(responses.calls) == 0
 
 
 EXIT_CODES = {

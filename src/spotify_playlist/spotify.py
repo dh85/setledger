@@ -125,10 +125,14 @@ def connect() -> SpotifyPlaylistSource:
     # The token lets anyone read the user's playlists, so keep it from other users, even a token stored by an earlier
     # version. With the folder private, no one else can open the token while spotipy writes it, before it restricts
     # the file to 0600. On Windows these only clear the read-only flag: the folder is already the user's own there.
-    folder.chmod(0o700)
     token = folder / "token.json"
-    with contextlib.suppress(FileNotFoundError):
-        token.chmod(0o600)
+    try:
+        folder.chmod(0o700)
+        with contextlib.suppress(FileNotFoundError):
+            token.chmod(0o600)
+    except OSError as error:
+        # For example when root owns it, after a run with sudo. Using the token anyway would leave it readable.
+        raise SourceError(f"could not keep the Spotify token private: {error.filename}: {error.strerror}") from error
     cache = CacheFileHandler(cache_path=str(token))
     login = spotipy.SpotifyPKCE(scope=_SCOPE, cache_handler=cache)
     return SpotifyPlaylistSource(spotipy.Spotify(auth_manager=login))

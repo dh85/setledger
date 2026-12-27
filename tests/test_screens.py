@@ -75,3 +75,18 @@ def test_error_messages(
         main(argv, source=source)
 
     assert capsys.readouterr().err == MESSAGES[scenario.name]
+
+
+def test_error_message_for_a_token_cache_that_cannot_be_made_private(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    login.cannot_make_private(token)
+
+    with pytest.raises(SystemExit):
+        main(["any"])
+
+    assert capsys.readouterr().err == (
+        f"spotify-playlist: error: could not keep the Spotify token private: {token}: Operation not permitted\n"
+    )
