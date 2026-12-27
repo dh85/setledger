@@ -12,7 +12,7 @@ from pathlib import Path
 import platformdirs
 import pytest
 import responses
-from spotify_json import page, serve_pages, track
+from spotify_json import API, page, serve_pages, track
 
 from spotify_playlist import InvalidPlaylist, PlaylistSource, SourceError, Track
 
@@ -117,6 +117,18 @@ def _malformed_track_on_second_page(login: SpotifyLogin, _: pytest.MonkeyPatch) 
     return [PLAYLIST_ID], None
 
 
+def _spotify_refuses(
+    body: dict[str, object],
+) -> Callable[[SpotifyLogin, pytest.MonkeyPatch], tuple[Sequence[str], None]]:
+    def arrange(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
+        login.app_details()
+        login.stored_token()
+        responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", status=404, json=body)
+        return [PLAYLIST_ID], None
+
+    return arrange
+
+
 # Run each with `responses` active, for the login scenarios.
 ERROR_SCENARIOS = [
     ErrorScenario("no playlist argument", lambda *_: ([], FakePlaylistSource({}))),
@@ -124,9 +136,8 @@ ERROR_SCENARIOS = [
         "invalid playlist",
         lambda *_: (["nope"], FakePlaylistSource({}, error=InvalidPlaylist("not a playlist URL, URI or ID: nope"))),
     ),
-    ErrorScenario(
-        "Spotify refuses", lambda *_: (["gone"], FakePlaylistSource({}, error=SourceError("Resource not found")))
-    ),
+    ErrorScenario("Spotify refuses", _spotify_refuses({"error": {"status": 404, "message": "Resource not found"}})),
+    ErrorScenario("Spotify refuses without a reason", _spotify_refuses({"error": {"status": 404}})),
     ErrorScenario("no client ID", _no_app_detail("SPOTIPY_CLIENT_ID")),
     ErrorScenario("no redirect URI", _no_app_detail("SPOTIPY_REDIRECT_URI")),
     ErrorScenario("failed login", _failed_login),

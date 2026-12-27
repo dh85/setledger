@@ -281,6 +281,54 @@ def test_spotify_refusing_is_a_source_error(status: int, message: str) -> None:
     assert str(error.value) == f"Spotify returned {status}: {message}"
 
 
+def _refuse(status: int, **body: object) -> SourceError:
+    """The error the Spotify adapter raises when Spotify answers the playlist's first page with this response."""
+    responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", status=status, **body)
+    with pytest.raises(SourceError) as error:
+        source().tracks(PLAYLIST_ID)
+    return error.value
+
+
+# Each is how Spotify answers, and the reason the error gives after the HTTP status.
+REFUSALS = {
+    "message on several lines": (400, {"json": {"error": {"message": "line one\nline two"}}}, "line one line two"),
+    "message padded with whitespace": (400, {"json": {"error": {"message": "  Bad   request \t"}}}, "Bad request"),
+    "plain text body": (400, {"body": "Service Unavailable"}, "Service Unavailable"),
+    "text body on several lines": (400, {"body": "Try again\r\nlater"}, "Try again later"),
+    "empty message": (404, {"json": {"error": {"status": 404, "message": ""}}}, "Not Found"),
+    "blank message": (404, {"json": {"error": {"status": 404, "message": " \n "}}}, "Not Found"),
+    "no message": (404, {"json": {"error": {"status": 404}}}, "Not Found"),
+    "no error": (403, {"json": {}}, "Forbidden"),
+    "empty body": (401, {"body": ""}, "Unauthorized"),
+    "HTML page": (400, {"body": "<html>\n<body>Bad gateway</body>\n</html>"}, "Bad Request"),
+    "no reason and an unknown status": (599, {"body": ""}, "no reason given"),
+    "server error, retried": (503, {"body": "Service Unavailable"}, "Max Retries"),
+}
+
+
+@pytest.mark.parametrize(("status", "body", "reason"), REFUSALS.values(), ids=REFUSALS.keys())
+@responses.activate
+def test_spotify_refusing_gives_a_one_line_reason(status: int, body: dict[str, object], reason: str) -> None:
+    error = _refuse(status, **body)
+
+    assert str(error).endswith(f": {reason}")
+
+
+@responses.activate
+def test_spotify_refusing_does_not_repeat_the_request_url() -> None:
+    error = _refuse(404, json={"error": {"status": 404}})
+
+    assert "api.spotify.com" not in str(error)
+    assert PLAYLIST_ID not in str(error)
+
+
+@responses.activate
+def test_spotify_refusing_keeps_spotipys_error_as_the_cause() -> None:
+    error = _refuse(404, json={"error": {"status": 404, "message": "Resource not found"}})
+
+    assert isinstance(error.__cause__, spotipy.SpotifyException)
+
+
 @responses.activate
 def test_not_reaching_spotify_is_a_source_error() -> None:
     responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", body=requests.ConnectionError("network is unreachable"))

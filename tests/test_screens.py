@@ -54,7 +54,8 @@ USAGE = "usage: spotify-playlist [-h] playlist\n"
 MESSAGES = {
     "no playlist argument": USAGE + "spotify-playlist: error: the following arguments are required: playlist\n",
     "invalid playlist": USAGE + "spotify-playlist: error: not a playlist URL, URI or ID: nope\n",
-    "Spotify refuses": "spotify-playlist: error: Resource not found\n",
+    "Spotify refuses": "spotify-playlist: error: Spotify returned 404: Resource not found\n",
+    "Spotify refuses without a reason": "spotify-playlist: error: Spotify returned 404: Not Found\n",
     "no client ID": "spotify-playlist: error: set SPOTIPY_CLIENT_ID to your Spotify app's details\n",
     "no redirect URI": "spotify-playlist: error: set SPOTIPY_REDIRECT_URI to your Spotify app's details\n",
     "failed login": "spotify-playlist: error: could not log in to Spotify: Invalid authorization code\n",
