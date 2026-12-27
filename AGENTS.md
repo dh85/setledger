@@ -5,7 +5,7 @@
 Every change, however small, goes through this:
 
 1. Open a GitHub issue for it (see `docs/agents/issue-tracker.md`). Dependabot PRs are the exception: the PR is the record.
-2. Before implementing an issue, grill it with the `grilling` skill, unless it already has a "Decisions from design review" comment. Post the decisions as that comment.
+2. Before implementing an issue, grill it with the `grilling` and `domain-modeling` skills (what `/grill-with-docs` runs; agents can't invoke that one), unless it already has a "Decisions from design review" comment. Post the decisions as that comment.
 3. Work on a branch, never on `main`.
 4. Open a PR that closes the issue (`Closes #<n>`).
 5. Merge only when every check on the PR passes. Squash-merge.
