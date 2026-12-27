@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 import responses
-from support import ERROR_SCENARIOS, ErrorScenario, FakePlaylistSource, SpotifyLogin
+from support import ERROR_SCENARIOS, PLAYLIST_ID, ErrorScenario, FakePlaylistSource, SpotifyLogin, needs_posix_modes
 
 from spotify_playlist import Track, main
 
@@ -75,3 +77,60 @@ def test_error_messages(
         main(argv, source=source)
 
     assert capsys.readouterr().err == MESSAGES[scenario.name]
+
+
+@responses.activate
+def test_error_message_for_a_token_cache_that_cannot_be_made_private(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    login.cannot_make_private(token)
+
+    with pytest.raises(SystemExit):
+        main([PLAYLIST_ID])
+
+    assert capsys.readouterr().err == (
+        f"spotify-playlist: error: could not keep the Spotify token private: {token}: Operation not permitted\n"
+    )
+
+
+@needs_posix_modes
+@responses.activate
+def test_error_message_for_a_token_cache_folder_others_can_write_to(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.parent.chmod(0o777)
+
+    with pytest.raises(SystemExit):
+        main([PLAYLIST_ID])
+
+    assert capsys.readouterr().err == (
+        f"spotify-playlist: error: could not keep the Spotify token private: {token.parent}, writable by another user\n"
+    )
+
+
+# Runs on Windows too, which has both kinds of link, so the refusal is covered there.
+@pytest.mark.parametrize("link", ["symbolic", "hard"])
+@responses.activate
+def test_error_message_for_a_token_that_is_a_link_elsewhere(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path, link: str
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    elsewhere = isolated_environment / "elsewhere.json"
+    elsewhere.write_text("{}")
+    token.unlink()
+    if link == "symbolic":
+        token.symlink_to(elsewhere)
+    else:
+        token.hardlink_to(elsewhere)
+
+    with pytest.raises(SystemExit):
+        main([PLAYLIST_ID])
+
+    assert capsys.readouterr().err == (
+        f"spotify-playlist: error: could not keep the Spotify token private: {token} is a link to another file\n"
+    )

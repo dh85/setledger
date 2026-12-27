@@ -1,4 +1,5 @@
 import json
+import stat
 from pathlib import Path
 
 import platformdirs
@@ -7,13 +8,24 @@ import responses
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from spotify_json import FakeSpotify, track
-from support import ERROR_SCENARIOS, PLAYLIST_ID, ErrorScenario, FakePlaylistSource, SpotifyLogin
+from support import (
+    ERROR_SCENARIOS,
+    PLAYLIST_ID,
+    ErrorScenario,
+    FakePlaylistSource,
+    SpotifyLogin,
+    needs_posix_modes,
+)
 
 from spotify_playlist import Track, main
 
 # Any text at all: Spotify titles and local-file names aren't checked, and can hold line breaks or tags.
 names = st.text(min_size=1) | st.sampled_from(["</noparse>", "</NOPARSE >", "\n", "\r\n", "\u2028", "<b>"])
 tracks = st.builds(Track, artists=st.lists(names, max_size=3).map(tuple), title=names)
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
 
 
 # capsys is shared by every example, so each one clears it first.
@@ -78,6 +90,100 @@ def test_first_login_keeps_the_token_for_next_time(
     ]
     assert written == [token.relative_to(isolated_environment).as_posix()]
     assert json.loads(token.read_text())["access_token"] == "new-token"
+
+
+@needs_posix_modes
+@responses.activate
+def test_first_login_keeps_the_token_where_only_the_user_can_read_it(login: SpotifyLogin) -> None:
+    login.app_details()
+    login.logs_in_with_browser(code="test-code")
+    login.spotify_grants_token("new-token")
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
+
+    main([PLAYLIST_ID])
+
+    token = platformdirs.user_cache_path("spotify-playlist") / "token.json"
+    assert _mode(token) == 0o600
+    assert _mode(token.parent) == 0o700
+
+
+@needs_posix_modes
+@responses.activate
+def test_a_token_kept_where_others_can_read_it_is_made_private(login: SpotifyLogin) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.chmod(0o644)
+    token.parent.chmod(0o755)
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
+
+    main([PLAYLIST_ID])
+
+    assert _mode(token) == 0o600
+    assert _mode(token.parent) == 0o700
+
+
+@pytest.mark.parametrize("target", ["folder", "token"])
+@responses.activate
+def test_a_token_cache_that_cannot_be_made_private_is_a_source_error_naming_it(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], target: str
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    path = token.parent if target == "folder" else token
+    login.cannot_make_private(path)
+
+    with pytest.raises(SystemExit) as exit_info:
+        main([PLAYLIST_ID])
+
+    assert exit_info.value.code == 1
+    assert str(path) in capsys.readouterr().err
+    assert len(responses.calls) == 0
+
+
+@needs_posix_modes
+@responses.activate
+def test_a_token_cache_folder_others_can_write_to_is_a_source_error_naming_it(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.parent.chmod(0o777)
+
+    with pytest.raises(SystemExit) as exit_info:
+        main([PLAYLIST_ID])
+
+    assert exit_info.value.code == 1
+    assert str(token.parent) in capsys.readouterr().err
+    assert len(responses.calls) == 0
+
+
+# A symbolic link isn't followed. A hard link is the token itself as well, so it's made private before it's refused.
+@pytest.mark.parametrize(("link", "mode_after"), [("symbolic", 0o644), ("hard", 0o600)])
+@needs_posix_modes
+@responses.activate
+def test_a_token_that_is_a_link_elsewhere_is_a_source_error_and_nothing_is_written_there(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path, link: str, mode_after: int
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.parent.chmod(0o770)
+    elsewhere = isolated_environment / "readable-by-others.json"
+    elsewhere.write_text("{}")
+    elsewhere.chmod(0o644)
+    token.unlink()
+    if link == "symbolic":
+        token.symlink_to(elsewhere)
+    else:
+        token.hardlink_to(elsewhere)
+
+    with pytest.raises(SystemExit) as exit_info:
+        main([PLAYLIST_ID])
+
+    assert exit_info.value.code == 1
+    assert str(token) in capsys.readouterr().err
+    assert elsewhere.read_text() == "{}"
+    assert _mode(elsewhere) == mode_after
+    assert len(responses.calls) == 0
 
 
 EXIT_CODES = {

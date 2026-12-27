@@ -1,5 +1,6 @@
 """Test helpers: an in-memory playlist source, the user's side of logging in to Spotify, and the ways a run fails."""
 
+import errno
 import io
 import json
 import sys
@@ -15,6 +16,9 @@ import responses
 from spotify_json import API, page, serve_pages, track
 
 from spotify_playlist import InvalidPlaylist, PlaylistSource, SourceError, Track
+
+# Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
+needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
 
 # A playlist ID in Spotify's format, for tests that don't care which playlist it is.
 PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M"
@@ -57,6 +61,17 @@ class SpotifyLogin:
         token = {"access_token": "test-token", "token_type": "Bearer", "expires_in": 3600, "scope": SCOPE}
         cache.write_text(json.dumps(token | {"refresh_token": "refresh", "expires_at": int(time.time()) + 3600}))
         return cache
+
+    def cannot_make_private(self, path: Path) -> None:
+        """The path's permissions can't be changed, as when root owns it after a `sudo` run."""
+        change = Path.chmod
+
+        def chmod(self: Path, mode: int, *, follow_symlinks: bool = True) -> None:
+            if self == path:
+                raise PermissionError(errno.EPERM, "Operation not permitted", str(self))
+            change(self, mode, follow_symlinks=follow_symlinks)
+
+        self.monkeypatch.setattr(Path, "chmod", chmod)
 
     def logs_in_with_browser(self, code: str) -> None:
         """The browser opens Spotify's login page (recorded in `opened`), and the user pastes the redirect URL back."""

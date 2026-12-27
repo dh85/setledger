@@ -1,8 +1,10 @@
 """The playlist source that reads playlists from the Spotify Web API. The only module that imports spotipy."""
 
+import contextlib
 import logging
 import os
 import re
+import stat
 from http import HTTPStatus
 from typing import TypedDict
 
@@ -119,9 +121,32 @@ def connect() -> SpotifyPlaylistSource:
     for variable in ("SPOTIPY_CLIENT_ID", "SPOTIPY_REDIRECT_URI"):
         if not os.environ.get(variable):
             raise SourceError(f"set {variable} to your Spotify app's details")
-    # spotipy only warns when it can't write the token, so make sure its folder exists.
-    folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
-    cache = CacheFileHandler(cache_path=str(folder / "token.json"))
+    # The token lets anyone read the user's playlists, so keep it from other users, even a token stored by an earlier
+    # version. With the folder private, no one else can open the token while spotipy writes it, before it restricts
+    # the file to 0600. On Windows the chmods only clear the read-only flag: the folder is already the user's own there.
+    try:
+        # spotipy only warns when it can't write the token, so make sure its folder exists. platformdirs refuses a
+        # folder that any user can write to.
+        folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
+        token = folder / "token.json"
+        folder.chmod(0o700)
+        # Someone who could write to the folder before it was made private could have left a link there, symbolic or
+        # hard, and spotipy would write the token over whatever it leads to. The folder being private stops more being
+        # added, as long as no one else can write to the folder it's in.
+        # A hard link is the token itself as well, so it's made private before it's refused: a symbolic one isn't.
+        with contextlib.suppress(FileNotFoundError):
+            entry = token.lstat()
+            symbolic = stat.S_ISLNK(entry.st_mode)
+            if not symbolic:
+                token.chmod(0o600)
+            if symbolic or entry.st_nlink > 1:
+                raise SourceError(f"could not keep the Spotify token private: {token} is a link to another file")
+    except OSError as error:
+        # For example when root owns the cache, after a run with sudo. Using the token anyway would leave it readable.
+        # platformdirs' own refusals name the folder in their message rather than as the error's filename.
+        reason = f"{error.filename}: {error.strerror}" if error.filename else str(error)
+        raise SourceError(f"could not keep the Spotify token private: {reason}") from error
+    cache = CacheFileHandler(cache_path=str(token))
     login = spotipy.SpotifyPKCE(scope=_SCOPE, cache_handler=cache)
     return SpotifyPlaylistSource(spotipy.Spotify(auth_manager=login))
 
