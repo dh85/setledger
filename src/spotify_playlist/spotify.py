@@ -1,5 +1,6 @@
 """The playlist source that reads playlists from the Spotify Web API. The only module that imports spotipy."""
 
+import contextlib
 import logging
 import os
 import re
@@ -121,7 +122,14 @@ def connect() -> SpotifyPlaylistSource:
             raise SourceError(f"set {variable} to your Spotify app's details")
     # spotipy only warns when it can't write the token, so make sure its folder exists.
     folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
-    cache = CacheFileHandler(cache_path=str(folder / "token.json"))
+    # The token lets anyone read the user's playlists, so keep it from other users, even a token stored by an earlier
+    # version. With the folder private, no one else can open the token while spotipy writes it, before it restricts
+    # the file to 0600. On Windows these only clear the read-only flag: the folder is already the user's own there.
+    folder.chmod(0o700)
+    token = folder / "token.json"
+    with contextlib.suppress(FileNotFoundError):
+        token.chmod(0o600)
+    cache = CacheFileHandler(cache_path=str(token))
     login = spotipy.SpotifyPKCE(scope=_SCOPE, cache_handler=cache)
     return SpotifyPlaylistSource(spotipy.Spotify(auth_manager=login))
 

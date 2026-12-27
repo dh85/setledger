@@ -1,4 +1,6 @@
 import json
+import stat
+import sys
 from pathlib import Path
 
 import platformdirs
@@ -78,6 +80,44 @@ def test_first_login_keeps_the_token_for_next_time(
     ]
     assert written == [token.relative_to(isolated_environment).as_posix()]
     assert json.loads(token.read_text())["access_token"] == "new-token"
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+# Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
+posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
+
+
+@posix_modes
+@responses.activate
+def test_first_login_keeps_the_token_where_only_the_user_can_read_it(login: SpotifyLogin) -> None:
+    login.app_details()
+    login.logs_in_with_browser(code="test-code")
+    login.spotify_grants_token("new-token")
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
+
+    main([PLAYLIST_ID])
+
+    token = platformdirs.user_cache_path("spotify-playlist") / "token.json"
+    assert _mode(token) == 0o600
+    assert _mode(token.parent) == 0o700
+
+
+@posix_modes
+@responses.activate
+def test_a_token_kept_where_others_can_read_it_is_made_private(login: SpotifyLogin) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.chmod(0o644)
+    token.parent.chmod(0o755)
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
+
+    main([PLAYLIST_ID])
+
+    assert _mode(token) == 0o600
+    assert _mode(token.parent) == 0o700
 
 
 EXIT_CODES = {
