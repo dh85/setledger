@@ -58,6 +58,7 @@ MESSAGES = {
     "no client ID": "spotify-playlist: error: set SPOTIPY_CLIENT_ID to your Spotify app's details\n",
     "no redirect URI": "spotify-playlist: error: set SPOTIPY_REDIRECT_URI to your Spotify app's details\n",
     "failed login": "spotify-playlist: error: could not log in to Spotify: Invalid authorization code\n",
+    "malformed page": "spotify-playlist: error: Spotify sent a playlist page in an unexpected shape\n",
 }
 
 

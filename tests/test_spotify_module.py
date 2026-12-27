@@ -4,7 +4,7 @@ import pytest
 import requests
 import responses
 import spotipy
-from spotify_json import API, FakeSpotify, episode, track
+from spotify_json import API, FakeSpotify, episode, page, serve_pages, track
 from support import PLAYLIST_ID
 
 from spotify_playlist import InvalidPlaylist, SourceError, Track
@@ -37,6 +37,64 @@ def test_reads_every_page() -> None:
 
     assert len(tracks) == 51
     assert tracks[-1].title == "Last Song"
+
+
+@responses.activate
+def test_an_empty_page_with_a_continuation_is_not_the_end() -> None:
+    serve_pages(
+        PLAYLIST_ID,
+        {"items": [], "next": f"{API}/playlists/{PLAYLIST_ID}/items?offset=50&limit=50"},
+        {"items": [{"item": track("One More Time", "Daft Punk")}], "next": None},
+    )
+
+    assert [found.title for found in source().tracks(PLAYLIST_ID)] == ["One More Time"]
+
+
+@responses.activate
+def test_an_empty_playlist_has_no_tracks() -> None:
+    serve()
+
+    assert source().tracks(PLAYLIST_ID) == []
+
+
+MALFORMED_PAGES = {
+    "not JSON": "<html>Service Unavailable</html>",
+    "not a mapping": [],
+    "no items": {"next": None},
+    "items not a list": {"items": {}, "next": None},
+    "no next": {"items": []},
+    "empty next": {"items": [], "next": ""},
+    "next not a string": {"items": [], "next": 50},
+    "next on another host": {"items": [], "next": "https://example.com/v1/playlists/x/items?offset=50"},
+    "next on a look-alike host": {"items": [], "next": "https://api.spotify.com.example.com/v1/items?offset=50"},
+    "next over http": {"items": [], "next": f"http://api.spotify.com/v1/playlists/{PLAYLIST_ID}/items?offset=50"},
+    "next outside the API": {"items": [], "next": "https://api.spotify.com/v2/playlists/x/items?offset=50"},
+}
+
+
+@pytest.mark.parametrize("body", MALFORMED_PAGES.values(), ids=MALFORMED_PAGES.keys())
+@responses.activate
+def test_a_malformed_first_page_is_a_source_error(body: object) -> None:
+    serve_pages(PLAYLIST_ID, body)
+
+    with pytest.raises(SourceError) as error:
+        source().tracks(PLAYLIST_ID)
+
+    assert str(error.value) == "Spotify sent a playlist page in an unexpected shape"
+    assert len(responses.calls) == 1
+
+
+@pytest.mark.parametrize("body", MALFORMED_PAGES.values(), ids=MALFORMED_PAGES.keys())
+@responses.activate
+def test_a_malformed_later_page_is_a_source_error(body: object) -> None:
+    first = page(PLAYLIST_ID, [track(f"Song {number}", "Artist") for number in range(51)], 0)
+    serve_pages(PLAYLIST_ID, first, body)
+
+    with pytest.raises(SourceError) as error:
+        source().tracks(PLAYLIST_ID)
+
+    assert str(error.value) == "Spotify sent a playlist page in an unexpected shape"
+    assert len(responses.calls) == 2
 
 
 @responses.activate

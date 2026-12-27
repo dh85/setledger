@@ -3,7 +3,7 @@
 import logging
 import os
 import re
-from typing import Any
+from typing import Any, TypedDict
 
 import platformdirs
 import requests
@@ -23,6 +23,26 @@ _PLAYLIST = re.compile(
     r"|https://open\.spotify\.com/(?:intl-[a-z-]+/)?playlist/(?P<url>[0-9A-Za-z]+)(?:\?.*)?"
     r"|(?P<id>[0-9A-Za-z]+)"
 )
+
+
+# spotipy sends the token to whatever URL a page names next, so only follow one into the Spotify Web API.
+_API = "https://api.spotify.com/v1/"
+
+
+class _Page(TypedDict):
+    """The fields of a page of playlist items that the playlist source reads."""
+
+    items: list[Any]
+    next: str | None
+
+
+def _page(raw: object) -> _Page:
+    """A page of playlist items, checked to have the shape Spotify gives it."""
+    if isinstance(raw, dict) and isinstance(raw.get("items"), list) and "next" in raw:
+        following = raw["next"]
+        if following is None or (isinstance(following, str) and following.startswith(_API)):
+            return {"items": raw["items"], "next": following}
+    raise SourceError("Spotify sent a playlist page in an unexpected shape")
 
 
 def _playlist_id(playlist: str) -> str:
@@ -68,9 +88,9 @@ class SpotifyPlaylistSource:
         ]
 
     def _entries(self, identifier: str) -> list[dict[str, Any]]:
-        page: dict[str, Any] | None = self._client.playlist_items(identifier)
-        entries: list[dict[str, Any]] = []
-        while page:
+        page = _page(self._client.playlist_items(identifier))
+        entries: list[dict[str, Any]] = page["items"]
+        while page["next"] is not None:
+            page = _page(self._client.next(page))
             entries.extend(page["items"])
-            page = self._client.next(page)
         return entries
