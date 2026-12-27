@@ -1,22 +1,42 @@
 """PreToolUse hook: send Claude back once per commit to review before it opens or merges a PR."""
 
 import json
-import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-# Only where gh is the command run, at the start or after a separator, not text inside an argument.
-PR_STEP = re.compile(r"(?:^|[;&|(]|\$\()\s*gh\s+pr\s+(?:create|merge)\b", re.MULTILINE)
+SEPARATORS = {";", "&", "&&", "|", "||", "(", "\n"}
+PREFIXES = {"env", "command", "exec"}
+PR_STEPS = {"create", "merge"}
 REMINDER = """\
-Review this branch before you open or merge its pull request (AGENTS.md, change workflow):
+Before you open or merge this pull request, do step 4 of the change workflow in AGENTS.md: \
+have a fresh sub-agent review the branch, then act on what it reports.
+Once that's done, run the command again: at this commit the hook lets it through."""
 
-Spawn a fresh sub-agent (not a fork) and give it only the issue number and the branch. Have it run:
-1. the `mattpocock-skills:code-review` skill with `main` as the fixed point;
-2. the built-in `code-review` skill on the branch.
 
-Fix every hard violation, spec gap and confirmed bug it reports. For a judgement call you leave, say why in the PR body.
-Then run the same command again: it goes through at this commit."""
+def runs_pr_step(command: str) -> bool:
+    """Whether the command runs `gh pr create` or `gh pr merge`, not just mentions it in quoted text."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace = " \t\r"  # Keep newlines: they separate commands.
+    try:
+        tokens = list(lexer)
+    except ValueError:  # Unbalanced quotes: let the shell report it.
+        return False
+    start = True
+    for index, token in enumerate(tokens):
+        if token in SEPARATORS:
+            start = True
+        elif start and ("=" in token or token in PREFIXES):
+            continue  # FOO=bar gh ..., env gh ..., command gh ...
+        elif start and Path(token).name == "gh":
+            rest = tokens[index + 1 : index + 3]
+            if len(rest) == 2 and rest[0] == "pr" and rest[1] in PR_STEPS:
+                return True
+            start = False
+        else:
+            start = False
+    return False
 
 
 def git(*args: str, cwd: str) -> str:
@@ -25,20 +45,20 @@ def git(*args: str, cwd: str) -> str:
 
 def main() -> int:
     event = json.load(sys.stdin)
-    if not PR_STEP.search(event.get("tool_input", {}).get("command", "")):
+    if not runs_pr_step(event.get("tool_input", {}).get("command", "")):
         return 0
 
     cwd = event["cwd"]
     head = git("rev-parse", "HEAD", cwd=cwd)
     if not head:
         return 0
-    # Kept in the git directory, so it is never committed and each clone has its own.
-    reminded = Path(cwd, git("rev-parse", "--git-path", "claude-review-reminded", cwd=cwd))
-    seen = reminded.read_text().split() if reminded.exists() else []
-    if head in seen:
+    # Kept in the git directory, so it is never committed and each worktree has its own.
+    reminders_path = Path(cwd, git("rev-parse", "--git-path", "claude-review-reminded", cwd=cwd))
+    reminded = reminders_path.read_text().split() if reminders_path.exists() else []
+    if head in reminded:
         return 0
 
-    with reminded.open("a") as file:
+    with reminders_path.open("a") as file:
         file.write(head + "\n")
     print(REMINDER, file=sys.stderr)
     return 2
