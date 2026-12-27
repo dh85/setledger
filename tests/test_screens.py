@@ -1,8 +1,8 @@
-import sys
+from pathlib import Path
 
 import pytest
 import responses
-from support import ERROR_SCENARIOS, PLAYLIST_ID, ErrorScenario, FakePlaylistSource, SpotifyLogin
+from support import ERROR_SCENARIOS, PLAYLIST_ID, ErrorScenario, FakePlaylistSource, SpotifyLogin, needs_posix_modes
 
 from spotify_playlist import Track, main
 
@@ -94,7 +94,7 @@ def test_error_message_for_a_token_cache_that_cannot_be_made_private(
     )
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
+@needs_posix_modes
 def test_error_message_for_a_token_cache_folder_others_can_write_to(
     login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -107,4 +107,21 @@ def test_error_message_for_a_token_cache_folder_others_can_write_to(
 
     assert capsys.readouterr().err == (
         f"spotify-playlist: error: could not keep the Spotify token private: {token.parent}, writable by another user\n"
+    )
+
+
+@needs_posix_modes
+def test_error_message_for_a_token_that_is_a_link_elsewhere(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.unlink()
+    token.symlink_to(isolated_environment / "elsewhere.json")
+
+    with pytest.raises(SystemExit):
+        main([PLAYLIST_ID])
+
+    assert capsys.readouterr().err == (
+        f"spotify-playlist: error: could not keep the Spotify token private: {token} is a link to another file\n"
     )

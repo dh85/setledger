@@ -1,6 +1,5 @@
 import json
 import stat
-import sys
 from pathlib import Path
 
 import platformdirs
@@ -9,7 +8,14 @@ import responses
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from spotify_json import FakeSpotify, track
-from support import ERROR_SCENARIOS, PLAYLIST_ID, ErrorScenario, FakePlaylistSource, SpotifyLogin
+from support import (
+    ERROR_SCENARIOS,
+    PLAYLIST_ID,
+    ErrorScenario,
+    FakePlaylistSource,
+    SpotifyLogin,
+    needs_posix_modes,
+)
 
 from spotify_playlist import Track, main
 
@@ -20,10 +26,6 @@ tracks = st.builds(Track, artists=st.lists(names, max_size=3).map(tuple), title=
 
 def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
-
-
-# Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
-needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
 
 
 # capsys is shared by every example, so each one clears it first.
@@ -152,6 +154,30 @@ def test_a_token_cache_folder_others_can_write_to_is_a_source_error_naming_it(
 
     assert exit_info.value.code == 1
     assert str(token.parent) in capsys.readouterr().err
+    assert len(responses.calls) == 0
+
+
+@needs_posix_modes
+@responses.activate
+def test_a_token_that_is_a_link_elsewhere_is_a_source_error_and_nothing_is_written_there(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.parent.chmod(0o770)
+    elsewhere = isolated_environment / "readable-by-others.json"
+    elsewhere.write_text("{}")
+    elsewhere.chmod(0o644)
+    token.unlink()
+    token.symlink_to(elsewhere)
+
+    with pytest.raises(SystemExit) as exit_info:
+        main([PLAYLIST_ID])
+
+    assert exit_info.value.code == 1
+    assert str(token) in capsys.readouterr().err
+    assert elsewhere.read_text() == "{}"
+    assert _mode(elsewhere) == 0o644
     assert len(responses.calls) == 0
 
 

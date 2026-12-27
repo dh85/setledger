@@ -125,10 +125,14 @@ def connect() -> SpotifyPlaylistSource:
     # the file to 0600. On Windows the chmods only clear the read-only flag: the folder is already the user's own there.
     try:
         # spotipy only warns when it can't write the token, so make sure its folder exists. platformdirs refuses a
-        # folder another user owns or can write to.
+        # folder that any user can write to.
         folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
         token = folder / "token.json"
         folder.chmod(0o700)
+        # Someone who could write to the folder before it was made private could have left a link there, and spotipy
+        # would write the token wherever it points. No one else can add one now.
+        if token.is_symlink():
+            raise SourceError(f"could not keep the Spotify token private: {token} is a link to another file")
         with contextlib.suppress(FileNotFoundError):
             token.chmod(0o600)
     except OSError as error:

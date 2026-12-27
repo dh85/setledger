@@ -17,6 +17,9 @@ from spotify_json import API, page, serve_pages, track
 
 from spotify_playlist import InvalidPlaylist, PlaylistSource, SourceError, Track
 
+# Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
+needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
+
 # A playlist ID in Spotify's format, for tests that don't care which playlist it is.
 PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M"
 SCOPE = "playlist-read-private playlist-read-collaborative"
