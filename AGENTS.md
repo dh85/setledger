@@ -7,9 +7,12 @@ Every change, however small, goes through this:
 1. Open a GitHub issue for it (see `docs/agents/issue-tracker.md`). Dependabot PRs are the exception: the PR is the record.
 2. Before implementing an issue, grill it with the `grilling` and `domain-modeling` skills (what `/grill-with-docs` runs; agents can't invoke that one), unless it already has a "Decisions from design review" comment. Post the decisions as that comment.
 3. Work on a branch, never on `main`.
-4. Open a PR that closes the issue (`Closes #<n>`).
-5. Merge only when every check on the PR passes. Squash-merge.
-6. After a successful merge, GitHub deletes the branch there. Delete it locally and switch back to an up-to-date `main`.
+4. Before opening the PR, have the branch reviewed by a fresh sub-agent (not a fork), so the reviewer doesn't share the implementer's context. Give it only the issue number and the branch, and have it run two skills: `mattpocock-skills:code-review` with `main` as the fixed point (Standards and Spec), and the built-in `code-review` (correctness bugs). Fix every hard violation, spec gap and confirmed bug it reports. For a judgement call you leave, say why in the PR body. This is still self-review by an agent, not independent human review.
+5. Open a PR that closes the issue (`Closes #<n>`).
+6. Merge only when every check on the PR passes. If commits were added since the last review, review again first. Squash-merge.
+7. After a successful merge, GitHub deletes the branch there. Delete it locally and switch back to an up-to-date `main`.
+
+A hook (`.claude/hooks/review.py`) sends Claude back once per commit when it runs `gh pr create` or `gh pr merge`, to do step 4.
 
 GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging on `main`. The issue is up to us.
 
