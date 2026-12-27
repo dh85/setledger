@@ -120,19 +120,22 @@ def connect() -> SpotifyPlaylistSource:
     for variable in ("SPOTIPY_CLIENT_ID", "SPOTIPY_REDIRECT_URI"):
         if not os.environ.get(variable):
             raise SourceError(f"set {variable} to your Spotify app's details")
-    # spotipy only warns when it can't write the token, so make sure its folder exists.
-    folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
     # The token lets anyone read the user's playlists, so keep it from other users, even a token stored by an earlier
     # version. With the folder private, no one else can open the token while spotipy writes it, before it restricts
-    # the file to 0600. On Windows these only clear the read-only flag: the folder is already the user's own there.
-    token = folder / "token.json"
+    # the file to 0600. On Windows the chmods only clear the read-only flag: the folder is already the user's own there.
     try:
+        # spotipy only warns when it can't write the token, so make sure its folder exists. platformdirs refuses a
+        # folder another user owns or can write to.
+        folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
+        token = folder / "token.json"
         folder.chmod(0o700)
         with contextlib.suppress(FileNotFoundError):
             token.chmod(0o600)
     except OSError as error:
-        # For example when root owns it, after a run with sudo. Using the token anyway would leave it readable.
-        raise SourceError(f"could not keep the Spotify token private: {error.filename}: {error.strerror}") from error
+        # For example when root owns the cache, after a run with sudo. Using the token anyway would leave it readable.
+        # platformdirs' own refusals name the folder in their message rather than as the error's filename.
+        reason = f"{error.filename}: {error.strerror}" if error.filename else str(error)
+        raise SourceError(f"could not keep the Spotify token private: {reason}") from error
     cache = CacheFileHandler(cache_path=str(token))
     login = spotipy.SpotifyPKCE(scope=_SCOPE, cache_handler=cache)
     return SpotifyPlaylistSource(spotipy.Spotify(auth_manager=login))

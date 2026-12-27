@@ -18,6 +18,14 @@ names = st.text(min_size=1) | st.sampled_from(["</noparse>", "</NOPARSE >", "\n"
 tracks = st.builds(Track, artists=st.lists(names, max_size=3).map(tuple), title=names)
 
 
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+# Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
+needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
+
+
 # capsys is shared by every example, so each one clears it first.
 @settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(st.lists(tracks, max_size=5))
@@ -82,14 +90,6 @@ def test_first_login_keeps_the_token_for_next_time(
     assert json.loads(token.read_text())["access_token"] == "new-token"
 
 
-def _mode(path: Path) -> int:
-    return stat.S_IMODE(path.stat().st_mode)
-
-
-# Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
-needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
-
-
 @needs_posix_modes
 @responses.activate
 def test_first_login_keeps_the_token_where_only_the_user_can_read_it(login: SpotifyLogin) -> None:
@@ -120,21 +120,38 @@ def test_a_token_kept_where_others_can_read_it_is_made_private(login: SpotifyLog
     assert _mode(token.parent) == 0o700
 
 
-@pytest.mark.parametrize("name", ["", "token.json"], ids=["folder", "token"])
+@pytest.mark.parametrize("target", ["folder", "token"])
 @responses.activate
 def test_a_token_cache_that_cannot_be_made_private_is_a_source_error_naming_it(
-    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], name: str
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], target: str
 ) -> None:
     login.app_details()
     token = login.stored_token()
-    # An empty name leaves the folder itself.
-    login.cannot_make_private(token.parent / name)
+    path = token.parent if target == "folder" else token
+    login.cannot_make_private(path)
 
-    with pytest.raises(SystemExit) as exit_:
+    with pytest.raises(SystemExit) as exit_info:
         main([PLAYLIST_ID])
 
-    assert exit_.value.code == 1
-    assert str(token.parent / name) in capsys.readouterr().err
+    assert exit_info.value.code == 1
+    assert str(path) in capsys.readouterr().err
+    assert len(responses.calls) == 0
+
+
+@needs_posix_modes
+@responses.activate
+def test_a_token_cache_folder_others_can_write_to_is_a_source_error_naming_it(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.parent.chmod(0o777)
+
+    with pytest.raises(SystemExit) as exit_info:
+        main([PLAYLIST_ID])
+
+    assert exit_info.value.code == 1
+    assert str(token.parent) in capsys.readouterr().err
     assert len(responses.calls) == 0
 
 

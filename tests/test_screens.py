@@ -1,6 +1,8 @@
+import sys
+
 import pytest
 import responses
-from support import ERROR_SCENARIOS, ErrorScenario, FakePlaylistSource, SpotifyLogin
+from support import ERROR_SCENARIOS, PLAYLIST_ID, ErrorScenario, FakePlaylistSource, SpotifyLogin
 
 from spotify_playlist import Track, main
 
@@ -85,8 +87,24 @@ def test_error_message_for_a_token_cache_that_cannot_be_made_private(
     login.cannot_make_private(token)
 
     with pytest.raises(SystemExit):
-        main(["any"])
+        main([PLAYLIST_ID])
 
     assert capsys.readouterr().err == (
         f"spotify-playlist: error: could not keep the Spotify token private: {token}: Operation not permitted\n"
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
+def test_error_message_for_a_token_cache_folder_others_can_write_to(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
+) -> None:
+    login.app_details()
+    token = login.stored_token()
+    token.parent.chmod(0o777)
+
+    with pytest.raises(SystemExit):
+        main([PLAYLIST_ID])
+
+    assert capsys.readouterr().err == (
+        f"spotify-playlist: error: could not keep the Spotify token private: {token.parent}, writable by another user\n"
     )
