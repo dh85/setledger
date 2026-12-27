@@ -157,10 +157,11 @@ def test_a_token_cache_folder_others_can_write_to_is_a_source_error_naming_it(
     assert len(responses.calls) == 0
 
 
+@pytest.mark.parametrize("link", ["symbolic", "hard"])
 @needs_posix_modes
 @responses.activate
 def test_a_token_that_is_a_link_elsewhere_is_a_source_error_and_nothing_is_written_there(
-    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path, link: str
 ) -> None:
     login.app_details()
     token = login.stored_token()
@@ -169,7 +170,10 @@ def test_a_token_that_is_a_link_elsewhere_is_a_source_error_and_nothing_is_writt
     elsewhere.write_text("{}")
     elsewhere.chmod(0o644)
     token.unlink()
-    token.symlink_to(elsewhere)
+    if link == "symbolic":
+        token.symlink_to(elsewhere)
+    else:
+        token.hardlink_to(elsewhere)
 
     with pytest.raises(SystemExit) as exit_info:
         main([PLAYLIST_ID])

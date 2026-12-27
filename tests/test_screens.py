@@ -79,6 +79,7 @@ def test_error_messages(
     assert capsys.readouterr().err == MESSAGES[scenario.name]
 
 
+@responses.activate
 def test_error_message_for_a_token_cache_that_cannot_be_made_private(
     login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -95,6 +96,7 @@ def test_error_message_for_a_token_cache_that_cannot_be_made_private(
 
 
 @needs_posix_modes
+@responses.activate
 def test_error_message_for_a_token_cache_folder_others_can_write_to(
     login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -111,6 +113,7 @@ def test_error_message_for_a_token_cache_folder_others_can_write_to(
 
 
 @needs_posix_modes
+@responses.activate
 def test_error_message_for_a_token_that_is_a_link_elsewhere(
     login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path
 ) -> None:

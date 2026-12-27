@@ -4,6 +4,7 @@ import contextlib
 import logging
 import os
 import re
+import stat
 from http import HTTPStatus
 from typing import TypedDict
 
@@ -129,11 +130,13 @@ def connect() -> SpotifyPlaylistSource:
         folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
         token = folder / "token.json"
         folder.chmod(0o700)
-        # Someone who could write to the folder before it was made private could have left a link there, and spotipy
-        # would write the token wherever it points. No one else can add one now.
-        if token.is_symlink():
-            raise SourceError(f"could not keep the Spotify token private: {token} is a link to another file")
+        # Someone who could write to the folder before it was made private could have left a link there, symbolic or
+        # hard, and spotipy would write the token over whatever it leads to. The folder being private stops more being
+        # added, as long as no one else can write to the folder it's in.
         with contextlib.suppress(FileNotFoundError):
+            found = token.lstat()
+            if stat.S_ISLNK(found.st_mode) or found.st_nlink > 1:
+                raise SourceError(f"could not keep the Spotify token private: {token} is a link to another file")
             token.chmod(0o600)
     except OSError as error:
         # For example when root owns the cache, after a run with sudo. Using the token anyway would leave it readable.
