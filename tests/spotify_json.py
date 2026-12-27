@@ -24,6 +24,11 @@ def track(title: str, *artists: str | None, is_local: bool = False) -> Json:
     }
 
 
+def track_entry(title: str) -> Json:
+    """A playlist entry holding a track by one artist, for a page written out by hand."""
+    return {"item": track(title, "Artist")}
+
+
 def episode(title: str) -> Json:
     return {"type": "episode", "name": title, "is_local": False, "show": {"name": "A podcast"}}
 

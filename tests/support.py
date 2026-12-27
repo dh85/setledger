@@ -107,6 +107,16 @@ def _malformed_second_page(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[
     return [PLAYLIST_ID], None
 
 
+def _malformed_track_on_second_page(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
+    login.app_details()
+    login.stored_token()
+    first = page(PLAYLIST_ID, [track(f"Song {number}", "Artist") for number in range(51)], 0)
+    serve_pages(
+        PLAYLIST_ID, first, {"items": [{"item": track("Song 51", "Artist") | {"artists": "Artist"}}], "next": None}
+    )
+    return [PLAYLIST_ID], None
+
+
 # Run each with `responses` active, for the login scenarios.
 ERROR_SCENARIOS = [
     ErrorScenario("no playlist argument", lambda *_: ([], FakePlaylistSource({}))),
@@ -121,4 +131,5 @@ ERROR_SCENARIOS = [
     ErrorScenario("no redirect URI", _no_app_detail("SPOTIPY_REDIRECT_URI")),
     ErrorScenario("failed login", _failed_login),
     ErrorScenario("malformed page", _malformed_second_page),
+    ErrorScenario("malformed track", _malformed_track_on_second_page),
 ]

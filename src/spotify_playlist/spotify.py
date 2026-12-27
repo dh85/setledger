@@ -3,7 +3,7 @@
 import logging
 import os
 import re
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import platformdirs
 import requests
@@ -32,7 +32,7 @@ _API = "https://api.spotify.com/v1/"
 class _Page(TypedDict):
     """The fields of a page of playlist items that the playlist source reads."""
 
-    items: list[Any]
+    items: list[object]
     next: str | None
 
 
@@ -43,6 +43,47 @@ def _page(raw: object) -> _Page:
         if following is None or (isinstance(following, str) and following.startswith(_API)):
             return {"items": raw["items"], "next": following}
     raise SourceError("Spotify sent a playlist page in an unexpected shape")
+
+
+class _Malformed(Exception):
+    """A field of a playlist item, named by its path within the item, isn't what Spotify sends."""
+
+
+def _track(entry: object) -> Track | None:
+    """The track a playlist entry holds, or None for an unavailable item or one that isn't a track."""
+    if not isinstance(entry, dict) or "item" not in entry:
+        raise _Malformed("item")
+    item = entry["item"]
+    if item is None:
+        return None
+    if not isinstance(item, dict):
+        raise _Malformed("item")
+    kind = item.get("type")
+    if not isinstance(kind, str):
+        raise _Malformed("type")
+    if kind != "track":
+        return None
+    title = item.get("name")
+    if not isinstance(title, str):
+        raise _Malformed("name")
+    credited = item.get("artists")
+    if not isinstance(credited, list):
+        raise _Malformed("artists")
+    return Track(
+        artists=tuple(name for index, artist in enumerate(credited) if (name := _artist(index, artist))), title=title
+    )
+
+
+def _artist(index: int, artist: object) -> str | None:
+    """An artist's name, which can be None or empty."""
+    if not isinstance(artist, dict):
+        raise _Malformed(f"artists[{index}]")
+    if "name" not in artist:
+        raise _Malformed(f"artists[{index}].name")
+    name = artist["name"]
+    if name is not None and not isinstance(name, str):
+        raise _Malformed(f"artists[{index}].name")
+    return name
 
 
 def _playlist_id(playlist: str) -> str:
@@ -80,16 +121,19 @@ class SpotifyPlaylistSource:
             raise SourceError(f"could not log in to Spotify: {error.error_description or error}") from error
         except requests.RequestException as error:
             raise SourceError(f"could not reach Spotify: {error}") from error
-        items = [entry["item"] for entry in entries]
-        return [
-            Track(artists=tuple(artist["name"] for artist in item["artists"] if artist["name"]), title=item["name"])
-            for item in items
-            if item and item["type"] == "track"
-        ]
+        tracks = []
+        for position, entry in enumerate(entries, start=1):
+            try:
+                found = _track(entry)
+            except _Malformed as error:
+                raise SourceError(f"Spotify sent playlist item {position} in an unexpected shape: {error}") from None
+            if found:
+                tracks.append(found)
+        return tracks
 
-    def _entries(self, identifier: str) -> list[dict[str, Any]]:
+    def _entries(self, identifier: str) -> list[object]:
         page = _page(self._client.playlist_items(identifier))
-        entries: list[dict[str, Any]] = page["items"]
+        entries = page["items"]
         while page["next"] is not None:
             page = _page(self._client.next(page))
             entries.extend(page["items"])

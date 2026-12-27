@@ -85,6 +85,7 @@ EXIT_CODES = {
     "no redirect URI": 1,
     "failed login": 1,
     "malformed page": 1,
+    "malformed track": 1,
 }
 
 
