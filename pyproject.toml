@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.15"
 dependencies = [
     "platformdirs>=4.16.0",
+    "requests>=2.34.2",
     "spotipy>=2.26.0",
 ]
 
@@ -72,6 +73,7 @@ pytest_add_cli_args = ["-n", "0", "-p", "no:randomly", "-W", "default"]
 
 [dependency-groups]
 dev = [
+    "deptry==0.25.1",
     "hypothesis>=6.177.4",
     "mutmut>=3.10.0",
     "pytest>=9.1.1",
@@ -82,3 +84,8 @@ dev = [
     "ruff==0.17.8",
     "ty==1.5.0",
 ]
+
+[tool.deptry]
+# Our own modules: the package under src/ and the helper modules the tests import from tests/.
+# deptry does not find them on its own and would report them as undeclared dependencies.
+known_first_party = ["spotify_playlist", "support", "spotify_json"]

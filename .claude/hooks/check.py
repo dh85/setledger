@@ -8,6 +8,8 @@ CHECKS = (
     ("ruff", "check"),
     ("ruff", "format", "--check"),
     ("ty", "check"),
+    ("deptry", "src"),
+    ("deptry", "tests", "--exclude", "^$", "--ignore", "DEP002,DEP004"),
     ("pytest", "--cov"),
 )
 
