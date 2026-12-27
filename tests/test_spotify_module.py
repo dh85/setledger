@@ -299,6 +299,10 @@ REFUSALS = {
     "blank message": (404, {"json": {"error": {"status": 404, "message": " \n "}}}, "Not Found"),
     "no message": (404, {"json": {"error": {"status": 404}}}, "Not Found"),
     "no error": (403, {"json": {}}, "Forbidden"),
+    "error not an object": (401, {"json": {"error": "invalid_token"}}, "Unauthorized"),
+    "null error": (401, {"json": {"error": None}}, "Unauthorized"),
+    "body a list": (400, {"json": []}, "Bad Request"),
+    "error not an object and an unknown status": (599, {"json": {"error": "oops"}}, "no reason given"),
     "empty body": (401, {"body": ""}, "Unauthorized"),
     "HTML page": (400, {"body": "<html>\n<body>Bad gateway</body>\n</html>"}, "Bad Request"),
     "no reason and an unknown status": (599, {"body": ""}, "no reason given"),
@@ -327,6 +331,24 @@ def test_spotify_refusing_keeps_spotipys_error_as_the_cause() -> None:
     error = _refuse(404, json={"error": {"status": 404, "message": "Resource not found"}})
 
     assert isinstance(error.__cause__, spotipy.SpotifyException)
+
+
+@responses.activate
+def test_spotify_refusing_with_an_error_that_is_not_an_object_keeps_the_http_error_as_the_cause() -> None:
+    error = _refuse(401, json={"error": "invalid_token"})
+
+    assert isinstance(error.__cause__, requests.HTTPError)
+
+
+@responses.activate
+def test_an_attribute_error_that_is_not_a_refusal_is_not_hidden() -> None:
+    bug = AttributeError("a bug, not a refusal")
+    responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", body=bug)
+
+    with pytest.raises(AttributeError) as error:
+        source().tracks(PLAYLIST_ID)
+
+    assert error.value is bug
 
 
 @responses.activate
