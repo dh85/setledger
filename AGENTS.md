@@ -4,13 +4,15 @@
 
 Every change gets a GitHub issue (see `docs/agents/issue-tracker.md`) and its own branch, never `main`. Dependabot PRs are the exception: the PR is the record. Size the rest to the change:
 
-| Tier        | The change                                                                         | Requirements step                                         |
-| ----------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Trivial     | Docs, config, a dependency bump, or a one-line fix with an obvious test           | The issue is enough                                       |
-| Standard    | One behaviour or bug                                                               | Grill the issue                                           |
-| Substantial | Several behaviours, a new module or seam, or a change to an ADR or `GLOSSARY.md` | Grill with docs, write a spec, split it into tickets      |
+| Tier        | The change                                                                          | Requirements step                                    |
+| ----------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Trivial     | Docs, a dependency bump, or a fix whose correct behaviour the issue already states | The issue is enough                                  |
+| Standard    | One behaviour or bug                                                                | Grill the issue                                      |
+| Substantial | Several behaviours, a new module or seam, or a change to an ADR or `GLOSSARY.md`   | Grill with docs, write a spec, split it into tickets |
 
-1. **Requirements.** To grill an issue, use the `grilling` and `domain-modeling` skills, then post the decisions as a "Decisions from design review" comment. Skip this if the issue already has one. For a substantial change, the maintainer runs `/grill-with-docs`, `/to-spec` (a spec issue) and `/to-tickets` (one sub-issue per independently verifiable slice).
+When in doubt, take the higher tier.
+
+1. **Requirements.** To grill an issue, use the `grilling` and `domain-modeling` skills, then post the decisions as a "Decisions from design review" comment. Skip this if the issue already has one. For a substantial change, the maintainer runs `/grill-with-docs`, `/to-spec` (a spec issue) and `/to-tickets` (one sub-issue per independently verifiable slice). Without a spec, ask the maintainer to run them.
 2. **Implement** test-first with `tdd`, following `.claude/rules/testing.md`. The maintainer starts a ticket with `/implement #<n>`. For a bug, find the root cause with `systematic-debugging` before changing code.
 3. **Review.** Commit, then have a fresh sub-agent (not a fork) review the branch through Superpowers' `requesting-code-review`, with the brief in `docs/agents/code-review.md`. Weigh what it reports with `receiving-code-review`. Fix every confirmed defect, and every Critical or Important issue that holds up; for one you leave, give the reason in the PR body. Review again after any later commit, unless it only changes wording; then say in the PR that it wasn't reviewed again. This is self-review by an agent, not independent human review (see #39).
 4. **Verify.** Run the checks below, then use `verification-before-completion`: a claim that work is done or passing cites this run's output.
@@ -35,7 +37,7 @@ uv audit --locked --preview-features audit-command
 
 ## Agent skills
 
-The skills come from two plugins: Matt Pocock's skills for planning and building, Superpowers for review, debugging and verification. `CLAUDE.md` says how to install them and which skills stand in for overlapping ones.
+The skills come from two plugins: Matt Pocock's skills for planning and building, Superpowers for review, debugging and verification. The README's Development section says how to install them, and `CLAUDE.md` which skills stand in for overlapping ones.
 
 ### Issue tracker
 

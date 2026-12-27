@@ -34,7 +34,7 @@ General:
 
 This project:
 
-- **Spotify responses**: every field read from Spotify JSON is checked before use. A missing or wrongly typed field, or a null one where Spotify sends none, gives a `SourceError` naming the item and field, never a crash or a wrong now-playing line. Two nulls are expected: an item of null is an unavailable item, and an artist with a null name is left out. A page's `next` URL is followed only into `https://api.spotify.com/v1/`.
+- **Spotify responses**: every field read from Spotify JSON is checked before use. A wrongly shaped item gives a `SourceError` naming the item and field, and a wrongly shaped page one that says so, never a crash or a wrong now-playing line. Three nulls are expected: a page's `next` on the last page, an item of null (an unavailable item), and an artist's name (left out, as an empty one is). A page's `next` URL is followed only into `https://api.spotify.com/v1/`.
 - **Login and the token**: the token cache stays private to its user (folder `0700`, file `0600`, links refused). No token, code or client ID reaches output, errors or logs. The scope stays read-only, and PKCE needs no client secret.
 - **API errors**: `SpotifyException`, `SpotifyOauthError` and `requests` errors each map to a `SourceError` with a useful reason, whatever the shape of Spotify's error body.
 - **Rate limits and retries**: spotipy retries on its own and honours `Retry-After`, which can wait silently for a long time (#52). A change must not add an unbounded or silent wait, and any retry it adds is bounded.
