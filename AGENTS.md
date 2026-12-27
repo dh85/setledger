@@ -2,23 +2,29 @@
 
 ## Change workflow
 
-Every change, however small, goes through this:
+Every change gets a GitHub issue (see `docs/agents/issue-tracker.md`) and its own branch, never `main`. Dependabot PRs are the exception: the PR is the record. Size the rest to the change:
 
-1. Open a GitHub issue for it (see `docs/agents/issue-tracker.md`). Dependabot PRs are the exception: the PR is the record.
-2. Before implementing an issue, grill it with the `grilling` and `domain-modeling` skills (what `/grill-with-docs` runs; agents can't invoke that one), unless it already has a "Decisions from design review" comment. Post the decisions as that comment.
-3. Work on a branch, never on `main`.
-4. Before opening the PR, have the branch reviewed by a fresh sub-agent (not a fork), so the reviewer doesn't share the implementer's context. Give it only the issue number and the branch, and have it run two skills: `mattpocock-skills:code-review` with `main` as the fixed point (Standards and Spec), and the built-in `code-review` with the branch as its target (correctness bugs). Fix every hard violation, spec gap and confirmed bug it reports. For a judgement call you leave, say why in the PR body. This is still self-review by an agent, not independent human review (see #39).
-5. Open a PR that closes the issue (`Closes #<n>`).
-6. Merge only when every check on the PR passes. If commits were added since the last review, review again first. Squash-merge, from the branch.
-7. After a successful merge, GitHub deletes the branch there. Delete it locally and switch back to an up-to-date `main`.
+| Tier        | The change                                                                          | Requirements step                                    |
+| ----------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Trivial     | Docs, a dependency bump, or a one-line fix whose behaviour the issue already states | The issue is enough                                  |
+| Standard    | One behaviour or bug                                                                | Grill the issue                                      |
+| Substantial | Several behaviours, a new module or seam, or a change to an ADR or `GLOSSARY.md`   | Grill with docs, write a spec, split it into tickets |
 
-A hook (`.claude/hooks/review.py`) sends Claude back once per commit when it runs `gh pr create` or `gh pr merge`, to do the review step. It checks the commit checked out, which is why you merge from the branch. It's a reminder, not proof that a review ran, and a command it doesn't recognise as `gh` gets past it.
+When in doubt, take the higher tier.
 
-GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging on `main`. The issue is up to us.
+1. **Requirements.** To grill an issue, use the `grilling` and `domain-modeling` skills, then post the decisions as a "Decisions from design review" comment. Skip this if the issue already has one. For a substantial change, the maintainer runs `/grill-with-docs`, `/to-spec` (a spec issue) and `/to-tickets` (one sub-issue per independently verifiable slice). Without a spec, ask the maintainer to run them.
+2. **Implement** test-first with `tdd` when the change has behaviour to test, following `.claude/rules/testing.md`. The maintainer starts a ticket with `/implement #<n>`. For a bug, find the root cause with `systematic-debugging` before changing code.
+3. **Review.** Commit, then have a fresh sub-agent (not a fork) review the branch through Superpowers' `requesting-code-review`, with the brief in `docs/agents/code-review.md`. Weigh what it reports with `receiving-code-review`. Fix every confirmed defect, and every Critical or Important issue that holds up; for one you leave, give the reason in the PR body. Review again after any later commit, unless it only changes wording; then say in the PR that it wasn't reviewed again. This is self-review by an agent, not independent human review (see #39).
+4. **Verify.** Run the checks below, then use `verification-before-completion`: a claim that work is done or passing cites this run's output.
+5. **PR.** Open a PR that closes the issue (`Closes #<n>`). Its body gives the review's verdict, the findings fixed and those left with reasons, and the checks run.
+6. **Merge** when every check on the PR passes and step 3's review covers every commit since, apart from those the PR names as changing only wording. Squash-merge, from the branch.
+7. **Clean up.** GitHub deletes the branch after the merge. Delete it locally and switch back to an up-to-date `main`.
+
+GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging on `main`. The rest is up to us.
 
 ## Checks
 
-Claude Code runs the first four lines when it stops. CI runs all of them, and `main` requires them.
+CI runs all of these, and `main` requires them.
 
 ```sh
 uv run ruff check && uv run ruff format --check
@@ -31,7 +37,7 @@ uv audit --locked --preview-features audit-command
 
 ## Agent skills
 
-The engineering skills come from a plugin. On a new machine: `claude plugin install mattpocock-skills@claude-plugins-official --scope project`.
+The skills come from two plugins: Matt Pocock's skills for planning and building, Superpowers for review, debugging and verification. The README's Development section says how to install them, and `CLAUDE.md` which skills stand in for overlapping ones.
 
 ### Issue tracker
 

@@ -36,7 +36,7 @@ REPO_FLAGS = {"-R", "--repo"}
 PR_STEPS = {"create", "merge"}
 REMINDER = """\
 Before you open or merge this pull request, do the review step of the change workflow in AGENTS.md: \
-have a fresh sub-agent review the branch, then act on what it reports.
+run the code-review skill, which has a fresh sub-agent review the branch, then act on what it reports.
 Once that's done, run the command again: at this commit the hook lets it through."""
 
 

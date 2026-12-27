@@ -74,16 +74,11 @@ Podcast episodes and unavailable items are left out. Write the list to a file wi
 
 ## Development
 
-With [Claude Code](https://claude.com/claude-code), install the engineering skills this repo uses once per machine:
+Changes follow the workflow in [AGENTS.md](AGENTS.md): an issue, a branch, tests first, a review, and every check passing before the PR is merged. AGENTS.md lists the checks.
+
+With [Claude Code](https://claude.com/claude-code), install the skills the workflow uses once per machine:
 
 ```sh
 claude plugin install mattpocock-skills@claude-plugins-official --scope project
-```
-
-Checks:
-
-```sh
-uv run pytest --cov          # tests, 100% line and branch coverage
-uv run python scripts/mutants.py   # mutation tests, before opening a PR
-uv audit --locked --preview-features audit-command   # known vulnerabilities in uv.lock
+claude plugin install superpowers@claude-plugins-official --scope project
 ```
