@@ -3,6 +3,7 @@
 import logging
 import os
 import re
+from http import HTTPStatus
 from typing import TypedDict
 
 import platformdirs
@@ -86,6 +87,20 @@ def _artist(index: int, artist: object) -> str | None:
     return name
 
 
+def _refusal(error: spotipy.SpotifyException) -> str:
+    """Why Spotify refused a request, on one line: its own message, or the HTTP status's phrase when it gave none."""
+    # spotipy's message is the request URL, a line break, then Spotify's message, or "None" when it sent none.
+    # Without the line break there's no telling Spotify's message from the URL, so it counts as no message.
+    reason = " ".join(str(error.msg).partition("\n")[2].split())
+    # An HTML page is a proxy's or a load balancer's, not an explanation.
+    if reason in ("", "None") or reason.startswith("<"):
+        try:
+            return HTTPStatus(error.http_status).phrase
+        except ValueError:
+            return "no reason given"
+    return reason
+
+
 def _playlist_id(playlist: str) -> str:
     match = _PLAYLIST.fullmatch(playlist)
     if not match:
@@ -115,8 +130,7 @@ class SpotifyPlaylistSource:
         try:
             entries = self._entries(identifier)
         except spotipy.SpotifyException as error:
-            reason = str(error.msg).partition("\n")[2].strip()
-            raise SourceError(f"Spotify returned {error.http_status}: {reason}") from error
+            raise SourceError(f"Spotify returned {error.http_status}: {_refusal(error)}") from error
         except spotipy.SpotifyOauthError as error:
             raise SourceError(f"could not log in to Spotify: {error.error_description or error}") from error
         except requests.RequestException as error:

@@ -81,6 +81,7 @@ EXIT_CODES = {
     "no playlist argument": 2,
     "invalid playlist": 2,
     "Spotify refuses": 1,
+    "Spotify refuses without a reason": 1,
     "no client ID": 1,
     "no redirect URI": 1,
     "failed login": 1,

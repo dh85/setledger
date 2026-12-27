@@ -35,7 +35,7 @@ def change_made_by(mutant: str) -> Change:
 
 
 def harmless_changes() -> set[Change]:
-    groups = tomllib.loads(HARMLESS.read_text(encoding="utf-8"))["harmless"]
+    groups = tomllib.loads(HARMLESS.read_text(encoding="utf-8")).get("harmless", [])
     return {(before, after) for group in groups for before, after in group["changes"]}
 
 
