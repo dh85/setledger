@@ -4,7 +4,7 @@ A command-line app that prints a Spotify playlist as a track list of now-playing
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/). If you use [mise](https://mise.jdx.dev/), this installs the right versions of uv and Python, along with the GitHub CLI:
+It runs on Linux, macOS and Windows, with Python 3.15; CI tests all three. You need [uv](https://docs.astral.sh/uv/), which fetches Python 3.15 if you don't have it. If you use [mise](https://mise.jdx.dev/), this installs the right versions of uv and Python, along with the GitHub CLI:
 
 ```sh
 mise install
@@ -31,7 +31,18 @@ The app reads playlists as you, so it needs a Spotify app of your own:
    export SPOTIPY_REDIRECT_URI=http://127.0.0.1:8888/callback
    ```
 
-No client secret is needed. The first run opens your browser to log in to Spotify. The token is kept in your user cache folder (for example `~/Library/Caches/spotify-playlist/` on macOS), so later runs don't ask again.
+   In PowerShell on Windows:
+
+   ```powershell
+   $env:SPOTIPY_CLIENT_ID = "<your app's client ID>"
+   $env:SPOTIPY_REDIRECT_URI = "http://127.0.0.1:8888/callback"
+   ```
+
+No client secret is needed. The first run opens your browser to log in to Spotify. The token is kept in your user cache folder, so later runs don't ask again:
+
+- Linux: `~/.cache/spotify-playlist/` (or `$XDG_CACHE_HOME/spotify-playlist/`)
+- macOS: `~/Library/Caches/spotify-playlist/`
+- Windows: `%LOCALAPPDATA%\spotify-playlist\spotify-playlist\Cache\`
 
 ## Usage
 
@@ -39,7 +50,7 @@ No client secret is needed. The first run opens your browser to log in to Spotif
 uv run spotify-playlist <playlist>
 ```
 
-`<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. Put a URL in quotes: in zsh, the `?` in a share link like `https://open.spotify.com/playlist/<id>?si=…` is a wildcard, so unquoted it fails with `zsh: no matches found` before the app runs.
+`<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. Put a URL in quotes in any shell: a share link like `https://open.spotify.com/playlist/<id>?si=…` has characters shells treat specially. In zsh, for example, the `?` is a wildcard, so unquoted it fails with `zsh: no matches found` before the app runs.
 
 ```sh
 uv run spotify-playlist 'https://open.spotify.com/playlist/<id>?si=<share-code>'

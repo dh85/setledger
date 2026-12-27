@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 
 import platformdirs
@@ -59,7 +58,9 @@ def test_reads_the_playlist_from_spotify_as_the_signed_in_user(
 
 
 @responses.activate
-def test_first_login_keeps_the_token_for_next_time(login: SpotifyLogin, capsys: pytest.CaptureFixture[str]) -> None:
+def test_first_login_keeps_the_token_for_next_time(
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path
+) -> None:
     login.app_details()
     login.logs_in_with_browser(code="test-code")
     login.spotify_grants_token("new-token")
@@ -70,11 +71,13 @@ def test_first_login_keeps_the_token_for_next_time(login: SpotifyLogin, capsys: 
     assert "client_id=test-client-id" in login.opened[0]
     assert "scope=playlist-read-private+playlist-read-collaborative" in login.opened[0]
     assert "Daft Punk — One More Time" in capsys.readouterr().out
-    folder = platformdirs.user_cache_path("spotify-playlist")
-    # Compare listed names: a case-insensitive filesystem would find SPOTIFY-PLAYLIST/TOKEN.JSON by these paths.
-    assert "spotify-playlist" in os.listdir(folder.parent)
-    assert os.listdir(folder) == ["token.json"]
-    assert json.loads((folder / "token.json").read_text())["access_token"] == "new-token"
+    token = platformdirs.user_cache_path("spotify-playlist") / "token.json"
+    # Compare listed names as text: a case-insensitive filesystem, or Windows paths, would match SPOTIFY-PLAYLIST/TOKEN.JSON.
+    written = [
+        path.relative_to(isolated_environment).as_posix() for path in isolated_environment.rglob("*") if path.is_file()
+    ]
+    assert written == [token.relative_to(isolated_environment).as_posix()]
+    assert json.loads(token.read_text())["access_token"] == "new-token"
 
 
 EXIT_CODES = {
