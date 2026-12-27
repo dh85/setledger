@@ -27,6 +27,11 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run ty check
+      # Every import in production code must be a declared runtime dependency.
+      - run: uv run deptry src
+      # deptry skips paths matching "tests" by default; --exclude '^$' makes it scan them.
+      # DEP002 (unused dependency) is checked by the src run; DEP004 (dev dependency imported) is expected in tests.
+      - run: uv run deptry tests --exclude '^$' --ignore DEP002,DEP004
       - run: uv run pytest --cov
       # Known vulnerabilities in uv.lock, from OSV. Experimental in uv 0.14, which is pinned above.
       # For an advisory with no fixed version yet, add --ignore-until-fixed <ID> with the reason.

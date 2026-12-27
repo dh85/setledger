@@ -14,11 +14,12 @@ GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging 
 
 ## Checks
 
-Claude Code runs the first three lines when it stops. CI runs all of them, and `main` requires them.
+Claude Code runs the first four lines when it stops. CI runs all of them, and `main` requires them.
 
 ```sh
 uv run ruff check && uv run ruff format --check
 uv run ty check
+uv run deptry src && uv run deptry tests --exclude '^$' --ignore DEP002,DEP004
 uv run pytest --cov                # 100% lines and branches
 uv run python scripts/mutants.py   # every mutant caught or listed in tests/harmless_mutants.toml
 uv audit --locked --preview-features audit-command
