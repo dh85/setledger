@@ -133,11 +133,14 @@ def connect() -> SpotifyPlaylistSource:
         # Someone who could write to the folder before it was made private could have left a link there, symbolic or
         # hard, and spotipy would write the token over whatever it leads to. The folder being private stops more being
         # added, as long as no one else can write to the folder it's in.
+        # A hard link is the token itself as well, so it's made private before it's refused: a symbolic one isn't.
         with contextlib.suppress(FileNotFoundError):
-            found = token.lstat()
-            if stat.S_ISLNK(found.st_mode) or found.st_nlink > 1:
+            entry = token.lstat()
+            symbolic = stat.S_ISLNK(entry.st_mode)
+            if not symbolic:
+                token.chmod(0o600)
+            if symbolic or entry.st_nlink > 1:
                 raise SourceError(f"could not keep the Spotify token private: {token} is a link to another file")
-            token.chmod(0o600)
     except OSError as error:
         # For example when root owns the cache, after a run with sudo. Using the token anyway would leave it readable.
         # platformdirs' own refusals name the folder in their message rather than as the error's filename.

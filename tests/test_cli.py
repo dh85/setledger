@@ -157,11 +157,12 @@ def test_a_token_cache_folder_others_can_write_to_is_a_source_error_naming_it(
     assert len(responses.calls) == 0
 
 
-@pytest.mark.parametrize("link", ["symbolic", "hard"])
+# A symbolic link isn't followed. A hard link is the token itself as well, so it's made private before it's refused.
+@pytest.mark.parametrize(("link", "mode_after"), [("symbolic", 0o644), ("hard", 0o600)])
 @needs_posix_modes
 @responses.activate
 def test_a_token_that_is_a_link_elsewhere_is_a_source_error_and_nothing_is_written_there(
-    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path, link: str
+    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path, link: str, mode_after: int
 ) -> None:
     login.app_details()
     token = login.stored_token()
@@ -181,7 +182,7 @@ def test_a_token_that_is_a_link_elsewhere_is_a_source_error_and_nothing_is_writt
     assert exit_info.value.code == 1
     assert str(token) in capsys.readouterr().err
     assert elsewhere.read_text() == "{}"
-    assert _mode(elsewhere) == 0o644
+    assert _mode(elsewhere) == mode_after
     assert len(responses.calls) == 0
 
 
