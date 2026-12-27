@@ -8,7 +8,7 @@ Both plugins are enabled for this project in `.claude/settings.json`. On a new m
 
 Only the maintainer can start `/grill-with-docs`, `/to-spec`, `/to-tickets`, `/implement`, `/implement-spec` and `/improve-codebase-architecture`: they're user-invoked, so no agent or skill can call them. Agents call the other skills in the workflow themselves.
 
-Here `code-review` is the repo's own `.claude/skills/code-review`, which runs the review step. It replaces the built-in `/code-review`, and it's what the closing review of `/implement` and `/implement-spec` and `tdd`'s review stage reach. Use it for every review.
+Here `code-review` is the repo's own `.claude/skills/code-review`, which runs the review step. It replaces the built-in `/code-review`, and it's what the closing review of `/implement` and `/implement-spec` and `tdd`'s review stage reach. Use it for every review. Under `/implement-spec`, AGENTS.md's steps 3 to 7 still decide which findings to fix and how the PR is opened.
 
 `.claude/settings.json` denies the skills that overlap the workflow. Use the replacement instead:
 
