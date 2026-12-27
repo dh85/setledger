@@ -1,4 +1,8 @@
-"""PreToolUse hook: send Claude back once per commit to review before it opens or merges a PR."""
+"""PreToolUse hook: send Claude back once per commit to review before it opens or merges a PR.
+
+It denies through JSON on stdout and exits 0, and settings.json ignores its exit status. So if it fails, or this
+checkout has no copy of it, Bash still runs: exit 2 would block every command.
+"""
 
 import json
 import shlex
@@ -7,10 +11,12 @@ import sys
 from pathlib import Path
 
 SEPARATORS = {";", "&", "&&", "|", "||", "(", "\n"}
-PREFIXES = {"env", "command", "exec"}
+# Words that can come before the command itself.
+PREFIXES = {"env", "command", "exec", "sudo", "nohup", "time", "then", "do", "else", "{", "!"}
+REPO_FLAGS = {"-R", "--repo"}
 PR_STEPS = {"create", "merge"}
 REMINDER = """\
-Before you open or merge this pull request, do step 4 of the change workflow in AGENTS.md: \
+Before you open or merge this pull request, do the review step of the change workflow in AGENTS.md: \
 have a fresh sub-agent review the branch, then act on what it reports.
 Once that's done, run the command again: at this commit the hook lets it through."""
 
@@ -23,20 +29,28 @@ def runs_pr_step(command: str) -> bool:
         tokens = list(lexer)
     except ValueError:  # Unbalanced quotes: let the shell report it.
         return False
-    start = True
+    at_command = True
     for index, token in enumerate(tokens):
         if token in SEPARATORS:
-            start = True
-        elif start and ("=" in token or token in PREFIXES):
-            continue  # FOO=bar gh ..., env gh ..., command gh ...
-        elif start and Path(token).name == "gh":
-            rest = tokens[index + 1 : index + 3]
-            if len(rest) == 2 and rest[0] == "pr" and rest[1] in PR_STEPS:
+            at_command = True
+        elif at_command and ("=" in token or token in PREFIXES):
+            continue  # FOO=bar gh ..., env gh ..., then gh ...
+        elif at_command and Path(token).name == "gh":
+            if _is_pr_step(tokens[index + 1 :]):
                 return True
-            start = False
+            at_command = False
         else:
-            start = False
+            at_command = False
     return False
+
+
+def _is_pr_step(arguments: list[str]) -> bool:
+    """Whether gh's arguments, after any global flags such as --repo, start with `pr create` or `pr merge`."""
+    index = 0
+    while index < len(arguments) and arguments[index].startswith("-"):
+        index += 2 if arguments[index] in REPO_FLAGS else 1
+    step = arguments[index : index + 2]
+    return len(step) == 2 and step[0] == "pr" and step[1] in PR_STEPS
 
 
 def git(*args: str, cwd: str) -> str:
@@ -60,8 +74,9 @@ def main() -> int:
 
     with reminders_path.open("a") as file:
         file.write(head + "\n")
-    print(REMINDER, file=sys.stderr)
-    return 2
+    decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": REMINDER}
+    print(json.dumps({"hookSpecificOutput": decision}))
+    return 0
 
 
 if __name__ == "__main__":
