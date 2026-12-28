@@ -73,7 +73,11 @@ class _TerminalAsker:
             return None
         if not is_set:
             return NotASet()
-        return SetName(venue=_venue(), set_date=_set_date(), theme=_theme())
+        # Shown back before it's kept, since the answer is remembered: a mistyped set date would stay.
+        while True:
+            answer = SetName(venue=_venue(), set_date=_set_date(), theme=_theme())
+            if _yes(f'  Import it as "{_one_line(answer.playlist_name())}"? [y/n] '):
+                return answer
 
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
         *before, last = [str(position) for position in question.positions]
@@ -210,7 +214,7 @@ def _summary(summary: ImportSummary) -> list[str]:
             f"Imported {_playlists(len(summary.corrected))} under a corrected name, "
             "to be renamed in Spotify once SetLedger can change playlists:"
         )
-        lines.extend(f'  "{_one_line(rename.name)}" as "{_one_line(rename.new_name)}"' for rename in summary.corrected)
+        lines.extend(f'  "{_one_line(found.name)}" as "{_one_line(found.corrected)}"' for found in summary.corrected)
     skipped = [
         (count, what)
         for count, what in [

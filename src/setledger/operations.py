@@ -89,12 +89,12 @@ class Unreadable:
 
 
 @dataclass(frozen=True)
-class WaitingRename:
+class CorrectedName:
     """A set playlist whose name SetLedger has corrected, waiting to be renamed in the provider once SetLedger can."""
 
     name: str
     """The playlist's name in the provider."""
-    new_name: str
+    corrected: str
     """The name it's to be given."""
 
 
@@ -132,7 +132,7 @@ class ImportSummary:
     """Playlists skipped because the DJ said their names, though they looked like sets', aren't."""
     odd_names_for_later: tuple[str, ...] = ()
     """Playlists with odd names left out for the DJ to resolve at a later import, by name."""
-    corrected: tuple[WaitingRename, ...] = ()
+    corrected: tuple[CorrectedName, ...] = ()
     """Set playlists imported under a corrected name, waiting to be renamed in the provider, by name."""
 
 
@@ -239,7 +239,7 @@ def import_from_history(
     # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
     # the import rather than wait on every playlist left.
     imported: list[SetName] = []
-    corrected: list[WaitingRename] = []
+    corrected: list[CorrectedName] = []
     unreadable: list[Unreadable] = []
     recorded_unavailable: list[str] = []
     to_replace: list[str] = []
@@ -265,7 +265,7 @@ def import_from_history(
             not_owned=len(playlists) - len(owned),
             not_a_set=not_a_set,
             odd_names_for_later=_names(for_later),
-            corrected=tuple(sorted(corrected, key=lambda rename: rename.name)),
+            corrected=tuple(sorted(corrected, key=lambda found: found.name)),
         )
 
     for number, (name, playlist) in enumerate(new, start=1):
@@ -285,7 +285,7 @@ def import_from_history(
         archive.add_set(library.provider, name, playlist, items)
         imported.append(name)
         if playlist.name != name.playlist_name():
-            corrected.append(WaitingRename(playlist.name, name.playlist_name()))
+            corrected.append(CorrectedName(playlist.name, name.playlist_name()))
     return summary()
 
 
@@ -294,12 +294,12 @@ def _names(playlists: list[Playlist]) -> tuple[str, ...]:
     return tuple(sorted(playlist.name for playlist in playlists))
 
 
-def renames_waiting(archive: Archive) -> list[WaitingRename]:
+def corrected_names(archive: Archive) -> list[CorrectedName]:
     """Every set playlist whose name SetLedger has corrected, by name, waiting to be renamed in its provider.
 
     Nothing renames them yet: SetLedger only reads from providers until two-way sync arrives.
     """
-    return [WaitingRename(name, new_name) for name, new_name in archive.renames_waiting()]
+    return [CorrectedName(name, corrected) for name, corrected in archive.corrected_names()]
 
 
 def sets(archive: Archive, today: date) -> list[domain.Set]:

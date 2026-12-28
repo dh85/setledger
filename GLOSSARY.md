@@ -48,7 +48,7 @@ A playlist name that holds a date but doesn't name a set exactly as `<venue> <YY
 _Avoid_: Near-miss (a near-miss is a question about grouping recordings into songs)
 
 **Corrected name**:
-The name SetLedger gives a set's playlist when the playlist's own name doesn't name the set exactly, waiting to be pushed to the provider until SetLedger can change its playlists.
+The name SetLedger gives a set's playlist when the playlist's own name doesn't name the set exactly. It waits to be pushed to the provider until SetLedger can change its playlists.
 
 **Duplicate set**:
 Two sets, or a set and an incoming one, for the same venue and set date. Only the DJ decides which one is right.

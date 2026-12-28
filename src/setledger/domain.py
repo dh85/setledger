@@ -12,9 +12,17 @@ _SET_NAME = re.compile(
 )
 
 
-# Something a name may give as a date in any format: three groups of digits split by dots, dashes or slashes, or eight
-# digits in a row. A year alone isn't a date.
-_DATE_LIKE = re.compile(r"(?<![0-9])(?:[0-9]{1,4}[./-][0-9]{1,2}[./-][0-9]{1,4}|[0-9]{8})(?![0-9])")
+# Something a name may give as a date in any format, whether or not it's a possible one: three groups of digits split by
+# dots, dashes, slashes, underscores or spaces; eight digits in a row; or a day and a year with a month's name, either
+# way round. A year alone, or a month's name alone, isn't a date.
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_DAY = r"[0-9]{1,2}(?:st|nd|rd|th)?"
+_DATE_LIKE = re.compile(
+    rf"(?<![0-9])(?:[0-9]{{1,4}}[./_ -][0-9]{{1,2}}[./_ -][0-9]{{1,4}}|[0-9]{{8}})(?![0-9])"
+    rf"|\b{_DAY} {_MONTH},? [0-9]{{2,4}}\b"
+    rf"|\b{_MONTH} {_DAY},? [0-9]{{2,4}}\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)

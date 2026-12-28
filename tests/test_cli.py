@@ -28,7 +28,7 @@ from support import (
 from setledger import main, spotify_playlist
 from setledger.domain import Status
 from setledger.music_library import Artist, Episode, Item, SourceError, Track, UnavailableItem
-from setledger.operations import renames_waiting, sets
+from setledger.operations import corrected_names, sets
 from setledger.storage import open_archive
 
 # Any text at all: Spotify titles and local-file names aren't checked, and can hold line breaks or tags.
@@ -371,9 +371,9 @@ def test_import_resolves_an_odd_name_as_a_set_from_the_terminal(
     library = FakeMusicLibrary()
     library.add(set_playlist("DD Rock 24.12.2020 Xmas"), [made_up_track("Anthem")])
     # The odd name is a set, at a venue given with spaces to spare, on a date first given wrongly, with a theme first
-    # given with a bracket. Then the venue and the theme are confirmed.
+    # given with a bracket. Then the set's name, the venue and the theme are confirmed.
     answers = ["maybe", "Yes", "", "  DD Rock ", "24.12.2020", "2020.02.30", "2020.12.24", "(Xmas", "Xmas)", "Xmas"]
-    answers += ["y", "y"]
+    answers += ["y", "y", "y"]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
 
     main(["import"], library=library)
@@ -383,7 +383,7 @@ def test_import_resolves_an_odd_name_as_a_set_from_the_terminal(
         assert [(found.venue, found.set_date, found.theme) for found in sets(archive, date.today())] == [
             ("DD Rock", date(2020, 12, 24), "Xmas")
         ]
-        assert [(rename.name, rename.new_name) for rename in renames_waiting(archive)] == [
+        assert [(found.name, found.corrected) for found in corrected_names(archive)] == [
             ("DD Rock 24.12.2020 Xmas", "DD Rock 2020.12.24 (Xmas)")
         ]
 
@@ -402,6 +402,21 @@ def test_import_marks_an_odd_name_as_not_a_set_or_leaves_it_for_later_from_the_t
     main(["import"], library=library)
 
     assert ("Best of 2020.01-2020.06" in capsys.readouterr().out) == asked_again
+
+
+def test_import_asks_for_an_odd_names_details_again_when_the_dj_does_not_confirm_them(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 24.12.2020"), [made_up_track("Anthem")])
+    answers = ["y", "DD Rock", "2020.12.25", "", "n", "DD Rock", "2020.12.24", "", "y", "y"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
+
+    main(["import"], library=library)
+
+    capsys.readouterr()
+    with open_archive() as archive:
+        assert [found.set_date for found in sets(archive, date.today())] == [date(2020, 12, 24)]
 
 
 def test_import_with_no_answer_to_an_odd_name_stores_nothing_and_exits_with_an_error(

@@ -226,7 +226,7 @@ def test_import_prompts_for_an_odd_name_and_a_new_theme_and_prints_what_it_skipp
     library.add(set_playlist("Gym Mix"), [made_up_track("Anthem")])
     library.add(set_playlist("Party Mix"), [made_up_track("Anthem")])
     library.add(set_playlist("Their Mix", owner="another-dj"), [made_up_track("Anthem")])
-    answers = ["n", "y", "DD Rock", "24.12.2020", "2020.12.24", "(Xmas)", "Xmas", "later", "y", "n", "y"]
+    answers = ["n", "y", "DD Rock", "24.12.2020", "2020.12.24", "(Xmas)", "Xmas", "y", "later", "y", "n", "y"]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
 
     main(["import"], library=library)
@@ -242,6 +242,7 @@ def test_import_prompts_for_an_odd_name_and_a_new_theme_and_prints_what_it_skipp
         "  Theme (leave empty for none): "
         "  A theme can't hold brackets.\n"
         "  Theme (leave empty for none): "
+        '  Import it as "DD Rock 2020.12.24 (Xmas)"? [y/n] '
         f'"Pepsi Blues 1.2.2020" {odd}'
         'Is "DD Rock" a standard venue name? [y/n] '
         'Is "Halloweeen" a theme? [y/n] '

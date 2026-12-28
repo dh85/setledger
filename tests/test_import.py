@@ -18,13 +18,13 @@ from setledger.music_library import Artist, Episode, Item, SourceError, Unavaila
 from setledger.operations import (
     ConfirmThemes,
     ConfirmVenueNames,
+    CorrectedName,
     ImportSummary,
     OddName,
     Reading,
     ReplaceUnavailable,
-    WaitingRename,
+    corrected_names,
     import_from_history,
-    renames_waiting,
     sets,
 )
 from setledger.storage import Archive, StorageError, open_archive
@@ -437,6 +437,7 @@ def test_playlists_with_no_date_and_playlists_the_dj_does_not_own_are_only_count
         ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
         ("Gym Mix", [made_up_track("Anthem")]),
         ("Party 2024", [made_up_track("Anthem")]),
+        ("Top 40 of May", [made_up_track("Anthem")]),
         not_owned=("DD Rock 2025.02.04", "Their Mix"),
     )
     dj = DJ()
@@ -444,7 +445,7 @@ def test_playlists_with_no_date_and_playlists_the_dj_does_not_own_are_only_count
     summary = import_from_history(archive, library, dj, TODAY)
 
     assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
-    assert (summary.undated, summary.not_owned) == (2, 2)
+    assert (summary.undated, summary.not_owned) == (3, 2)
     assert dj.asked == [ConfirmVenueNames(("DD Rock",))]
     assert dj.odd_names == []
 
@@ -456,6 +457,12 @@ def test_each_kind_of_odd_name_is_put_to_the_dj(archive: Archive) -> None:
         "2025.01.21",
         "DD Rock 2025.01.28 extra",
         "Pepsi Blues 2025-03-04",
+        "Pepsi Blues 2025 03 11",
+        "Pepsi Blues 2025_03_18",
+        "DD Rock 22 Dec 2025",
+        "DD Rock 30th September 2025",
+        "DD Rock December 23, 2025",
+        "DD Rock Sept 2nd 2025",
     ]
     library = FakeMusicLibrary()
     for name in odd:
@@ -588,12 +595,12 @@ def test_a_corrected_name_waits_to_be_pushed_to_spotify_and_nothing_is_written_t
 
     summary = import_from_history(archive, library, DJ(resolves={"DD Rock 07.01.2025 Xmas": resolved}), TODAY)
 
-    assert renames_waiting(archive) == [WaitingRename("DD Rock 07.01.2025 Xmas", "DD Rock 2025.01.07 (Xmas)")]
-    assert summary.corrected == (WaitingRename("DD Rock 07.01.2025 Xmas", "DD Rock 2025.01.07 (Xmas)"),)
+    assert corrected_names(archive) == [CorrectedName("DD Rock 07.01.2025 Xmas", "DD Rock 2025.01.07 (Xmas)")]
+    assert summary.corrected == (CorrectedName("DD Rock 07.01.2025 Xmas", "DD Rock 2025.01.07 (Xmas)"),)
     assert library.listed == listed
 
 
-def test_renames_waiting_are_listed_by_the_playlists_names(archive: Archive) -> None:
+def test_corrected_names_are_listed_by_the_playlists_names(archive: Archive) -> None:
     library = _library(("Pepsi Blues 1.2.2025", [made_up_track("Anthem")]))
     resolves = {
         "Pepsi Blues 1.2.2025": SetName("Pepsi Blues", date(2025, 2, 1), None),
@@ -604,7 +611,7 @@ def test_renames_waiting_are_listed_by_the_playlists_names(archive: Archive) -> 
 
     import_from_history(archive, library, DJ(resolves=resolves), TODAY)
 
-    assert [rename.name for rename in renames_waiting(archive)] == ["DD Rock 7.1.2025", "Pepsi Blues 1.2.2025"]
+    assert [found.name for found in corrected_names(archive)] == ["DD Rock 7.1.2025", "Pepsi Blues 1.2.2025"]
 
 
 def test_a_new_theme_is_asked_about_once_and_a_confirmed_theme_is_not_asked_about_again(archive: Archive) -> None:

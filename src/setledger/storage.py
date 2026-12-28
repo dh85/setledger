@@ -383,7 +383,7 @@ class Archive:
                     )
                 )
 
-    def renames_waiting(self) -> list[tuple[str, str]]:
+    def corrected_names(self) -> list[tuple[str, str]]:
         """Each playlist whose name SetLedger has corrected, by its name, with the name waiting to be given to it."""
         with self._session() as session:
             rows = session.execute(
@@ -391,7 +391,7 @@ class Archive:
                 .where(PlaylistRow.name_to_push.is_not(None))
                 .order_by(PlaylistRow.name)
             )
-            return [(name, new_name) for name, new_name in rows if new_name is not None]
+            return [(name, corrected) for name, corrected in rows if corrected is not None]
 
     def sets(self, today: date) -> list[domain.Set]:
         """Every set, by set date and then venue, with its status on the given day."""
