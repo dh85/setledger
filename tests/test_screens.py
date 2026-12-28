@@ -651,7 +651,7 @@ def test_the_dj_is_asked_whether_they_can_replace_a_set_playlists_unavailable_it
     )
 
 
-def test_the_dj_is_asked_whether_each_episode_in_a_set_playlist_was_played(
+def test_the_dj_is_asked_whether_each_episode_in_a_set_playlist_is_part_of_the_set(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     library = FakeMusicLibrary()
@@ -666,11 +666,11 @@ def test_the_dj_is_asked_whether_each_episode_in_a_set_playlist_was_played(
     assert capsys.readouterr().out == (
         'Is "DD Rock" a standard venue name? [y/n] '
         '"DD Rock 2020.01.07": item 2 is the episode "A podcast episode". '
-        "Was it played in the set? [y/n] "
+        "Is it part of the set? [y/n] "
         '"DD Rock 2020.01.07": item 3 is an episode with no title. '
-        "Was it played in the set? [y/n] "
+        "Is it part of the set? [y/n] "
         "Imported 1 performed set and 0 planned sets.\n"
-        "Imported 1 set playlist without the items you said weren't played, to take out in Spotify too:\n"
+        "Imported 1 set playlist without the items you said were mistakes, to take out in Spotify too:\n"
         '  "DD Rock 2020.01.07"\n'
     )
 
@@ -705,7 +705,7 @@ def test_the_dj_is_asked_whether_a_song_a_performed_set_holds_twice_was_played_e
         '"DD Rock 2020.01.14" holds "Artist A, Artist B — Anthem" at items 1 and 2. '
         "Was it played each time? [y/n/later] "
         "Imported 1 performed set and 0 planned sets.\n"
-        "Imported 1 set playlist without the items you said weren't played, to take out in Spotify too:\n"
+        "Imported 1 set playlist without the items you said were mistakes, to take out in Spotify too:\n"
         '  "DD Rock 2020.01.07"\n'
         "Left out 1 set playlist holding a song twice, to resolve at the next import:\n"
         '  "DD Rock 2020.01.14"\n'

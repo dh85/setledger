@@ -104,6 +104,8 @@ def test_a_position_archived_as_unavailable_reads_as_an_unknown_track(tmp_path: 
         [found] = archive.sets(date(2026, 12, 28))
 
     assert found.tracks == (UnknownTrack(),)
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT kind FROM tracks").fetchall() == [("unknown",)]
 
 
 def test_an_archive_already_up_to_date_is_opened_without_a_backup(tmp_path: Path) -> None:

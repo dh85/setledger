@@ -69,7 +69,7 @@ class DJ:
         self.asked_spellings: list[VenueSpelling] = []
         self.asked_theme_spellings: list[ThemeSpelling] = []
         self.mistakes = mistakes
-        """The episodes the DJ treats as mistakes, by set playlist name and position. They keep any other."""
+        """The episodes the DJ calls mistakes, by set playlist name and position. They keep any other."""
         self.asked_episodes: list[KeepEpisode] = []
         self.songs_twice = songs_twice or {}
         """The positions the DJ leaves out for a song twice, by set playlist name, or None for later. They keep any other."""
@@ -404,6 +404,32 @@ def test_a_song_twice_left_for_later_leaves_its_set_out_and_asks_again(archive: 
     assert summary.performed == 1
     assert len(again.asked_songs_twice) == 1
     assert len(sets(archive, TODAY)) == 2
+
+
+def test_a_set_left_for_later_for_a_song_twice_is_not_called_imported_with_unknown_tracks(archive: Archive) -> None:
+    anthem = made_up_track("Anthem", "Artist A")
+    library = _library(("DD Rock 2025.01.07", [anthem, UnavailableItem(), anthem]))
+
+    summary = import_from_history(archive, library, DJ(songs_twice={"DD Rock 2025.01.07": None}), TODAY)
+
+    assert (summary.performed, summary.with_unknown_tracks) == (0, ())
+    assert summary.songs_twice_for_later == ("DD Rock 2025.01.07",)
+
+
+def test_unknown_tracks_a_song_twice_and_an_episode_in_one_set_each_keep_their_positions(archive: Archive) -> None:
+    anthem = made_up_track("Anthem", "Artist A")
+    library = _library(
+        ("DD Rock 2025.01.07", [anthem, UnavailableItem(), Episode("Mistake"), anthem, Episode("Played"), anthem])
+    )
+    dj = DJ(songs_twice={"DD Rock 2025.01.07": frozenset({4})}, mistakes=frozenset({("DD Rock 2025.01.07", 3)}))
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    [found] = sets(archive, TODAY)
+    assert [_described(track) for track in found.tracks] == ["Anthem", "unknown track", "episode: Played", "Anthem"]
+    assert [question.positions for question in dj.asked_songs_twice] == [(1, 4, 6)]
+    assert [question.position for question in dj.asked_episodes] == [3, 5]
+    assert summary.with_unknown_tracks == summary.left_out_as_mistakes == ("DD Rock 2025.01.07",)
 
 
 def test_a_song_twice_left_for_later_asks_nothing_about_its_episodes(archive: Archive) -> None:

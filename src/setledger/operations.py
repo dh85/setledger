@@ -54,9 +54,9 @@ class ReplaceUnavailable:
 
 @dataclass(frozen=True)
 class KeepEpisode:
-    """This set playlist holds a podcast episode. Was it played in the set, or is it a mistake?
+    """This set playlist holds a podcast episode. Is it part of the set, or a mistake?
 
-    If it was played, it keeps its position in the set. If it's a mistake, it's left out, and the tracks after it move up.
+    If it's part of the set, it keeps its position. If it's a mistake, it's left out, and the tracks after it move up.
     """
 
     name: str
@@ -161,7 +161,7 @@ class Asker(Protocol):
         ...
 
     def keep_episode(self, question: KeepEpisode) -> bool:
-        """Whether the episode was played in the set, so it keeps its position, rather than being a mistake."""
+        """Whether the episode is part of the set, so it keeps its position, rather than being a mistake."""
         ...
 
     def resolve_song_twice(self, question: SongTwice) -> frozenset[int] | None:
@@ -484,12 +484,10 @@ def import_from_history(
             unreadable.append(Unreadable(playlist.name, str(error)))
             continue
         positions = tuple(position for position, item in enumerate(items, start=1) if isinstance(item, UnavailableItem))
-        if positions:
-            # An imported playlist isn't read again, so a set the DJ will mend waits until it's mended.
-            if ask.can_replace_unavailable(ReplaceUnavailable(playlist.name, positions)):
-                to_replace.append(playlist.name)
-                continue
-            with_unknown_tracks.append(playlist.name)
+        # An imported playlist isn't read again, so a set the DJ will mend waits until it's mended.
+        if positions and ask.can_replace_unavailable(ReplaceUnavailable(playlist.name, positions)):
+            to_replace.append(playlist.name)
+            continue
         mistakes: frozenset[int] = frozenset()
         warnings: list[LeadArtistTwice] = []
         if status_on(name.set_date, today) is Status.PERFORMED:
@@ -508,9 +506,12 @@ def import_from_history(
             if at not in mistakes
             and (not isinstance(item, Episode) or ask.keep_episode(KeepEpisode(playlist.name, at, item.title)))
         ]
+        correction = archive.add_set(library.provider, name, playlist, kept)
+        # Only a set that's stored is reported, so one left for later isn't called imported.
+        if positions:
+            with_unknown_tracks.append(playlist.name)
         if len(kept) < len(items):
             left_out_as_mistakes.append(playlist)
-        correction = archive.add_set(library.provider, name, playlist, kept)
         lead_artists_twice.extend(warnings)
         imported.append(name)
         stored.add(playlist.id)

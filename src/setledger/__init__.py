@@ -121,7 +121,7 @@ class _TerminalAsker:
     def keep_episode(self, question: KeepEpisode) -> bool:
         episode = "an episode with no title" if question.title is None else f'the episode "{_one_line(question.title)}"'
         return _yes(
-            f'"{_one_line(question.name)}": item {question.position} is {episode}. Was it played in the set? [y/n] '
+            f'"{_one_line(question.name)}": item {question.position} is {episode}. Is it part of the set? [y/n] '
         )
 
     def resolve_song_twice(self, question: SongTwice) -> frozenset[int] | None:
@@ -251,7 +251,7 @@ def _summary(summary: ImportSummary) -> list[str]:
         lines.extend(f'  "{_one_line(name)}"' for name in summary.to_replace)
     if summary.left_out_as_mistakes:
         lines.append(
-            f"Imported {_playlists(len(summary.left_out_as_mistakes))} without the items you said weren't played, "
+            f"Imported {_playlists(len(summary.left_out_as_mistakes))} without the items you said were mistakes, "
             "to take out in Spotify too:"
         )
         lines.extend(f'  "{_one_line(name)}"' for name in summary.left_out_as_mistakes)
