@@ -198,3 +198,7 @@ def test_a_recording_with_no_artists_is_not_a_near_miss_with_one_that_has_them()
 
 def test_titles_alike_only_in_several_suffixes_they_share_are_not_a_near_miss() -> None:
     assert not near_miss(_recording("Abc (A) (B)"), _recording("Def (A) (B)"))
+
+
+def test_a_title_with_the_same_letters_in_another_order_is_not_a_near_miss() -> None:
+    assert not near_miss(_recording("Anthem"), _recording("Mehtna"))

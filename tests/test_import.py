@@ -2204,3 +2204,34 @@ def test_near_misses_settled_by_an_earlier_batch_are_not_asked(archive: Archive)
     # Each pair is shown with the songs as they are when it's asked.
     [last] = dj.asked_near_misses[-1].pairs
     assert last.first.song == _song_recordings(archive)[0].song
+
+
+def test_a_near_miss_shows_each_recording_with_its_details(archive: Archive) -> None:
+    single = dataclasses.replace(made_up_track("Anthem", "Artist A"), isrc="GBAAA2500001", duration_ms=201000)
+    demo = dataclasses.replace(made_up_track("Anthem - Demo", "Artist A"), release_date="1999-05")
+    library = _library(("DD Rock 2025.01.07", [single]), ("DD Rock 2025.01.14", [demo]))
+    dj = DJ()
+
+    import_from_history(archive, library, dj, TODAY)
+
+    [[pair]] = [question.pairs for question in dj.asked_near_misses]
+    assert [pair.first, pair.second] == _song_recordings(archive)
+
+
+def test_a_near_miss_asked_after_an_earlier_batch_grouped_its_recordings_shows_their_songs_as_they_are_then(
+    archive: Archive,
+) -> None:
+    # Anthem and Anthem 1 to 10 are near-misses with each other, and Anthem 10 (Demo) and Anthem 1 (Demo) only with
+    # those they're demos of, and with each other. The first batch asks about Anthem with each of the ten.
+    titles = ["Anthem", "Anthem 10 (Demo)", *(f"Anthem {number}" for number in range(1, 11)), "Anthem 1 (Demo)"]
+    library = FakeMusicLibrary()
+    for number, title in enumerate(titles, 1):
+        library.add(set_playlist(f"DD Rock 2025.02.{number:02}"), [made_up_track(title, "Artist A")])
+    dj = DJ(near_misses={frozenset(pair): True for pair in itertools.combinations(titles, 2)})
+
+    import_from_history(archive, library, dj, TODAY)
+
+    first, second = dj.asked_near_misses[:2]
+    anthem_song = first.pairs[0].first.song
+    shown = {recording.title: recording.song for pair in second.pairs for recording in (pair.first, pair.second)}
+    assert (shown["Anthem 1"], shown["Anthem 10"]) == (anthem_song, anthem_song)

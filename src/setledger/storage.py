@@ -515,18 +515,17 @@ class Archive:
         """
         grouped: list[tuple[int, int]] = []
         with self._session() as session, session.begin():
-            recordings = _plain_recordings(session)
-            song_of = {recording.id: recording.song for recording in recordings}
             by_artists: dict[frozenset[int], list[domain.Recording]] = {}
-            for found in recordings:
+            for found in _plain_recordings(session):
                 earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])
                 for known in earlier:
-                    if song_of[found.id] != song_of[known.id] and domain.same_song_automatically(found, known):
-                        leaving = song_of[found.id]
-                        moving = [recording for recording, song in song_of.items() if song == leaving]
-                        into = session.get_one(RecordingRow, known.id)
-                        if _group(session, into, session.get_one(RecordingRow, found.id)):
-                            song_of.update(dict.fromkeys(moving, into.song_id))
+                    if domain.same_song_automatically(found, known):
+                        # Their songs are as an earlier grouping in this pass left them.
+                        row, into = session.get_one(RecordingRow, found.id), session.get_one(RecordingRow, known.id)
+                        moving = session.scalars(
+                            select(RecordingRow.id).where(RecordingRow.song_id == row.song_id)
+                        ).all()
+                        if _group(session, into, row):
                             grouped.extend((moved, known.id) for moved in moving)
                 earlier.append(found)
             session.flush()
@@ -819,8 +818,9 @@ def _plain_recordings(session: Session, *conditions: ColumnElement[bool]) -> lis
             ArtistRow.name,
         )
         .select_from(RecordingRow)
-        .outerjoin(CreditRow, CreditRow.recording_id == RecordingRow.id)
-        .outerjoin(ArtistRow, ArtistRow.id == CreditRow.artist_id)
+        # Joined by their foreign keys.
+        .outerjoin(CreditRow)
+        .outerjoin(ArtistRow)
         .where(*conditions)
         .order_by(RecordingRow.id, CreditRow.position)
     )

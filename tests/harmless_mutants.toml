@@ -44,18 +44,14 @@ changes = [
 ]
 
 [[harmless]]
-reason = """SQLite reads a table with no index to use in the order of its rows' IDs, so recordings come in order of their \
-identities with or without ORDER BY. The ORDER BY is there so that doesn't rest on how SQLite plans a query."""
+reason = """SQLite reads a table, and a join on a table's primary key, in the order of its rows' IDs, so recordings \
+come in order of their identities, each with its credits in credited order, with or without ORDER BY. The ORDER BY is \
+there so that doesn't rest on how SQLite plans a query."""
 changes = [
-    [
-        "for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id)):",
-        "for row in session.scalars(select(RecordingRow).order_by(None)):",
-    ],
-    [
-        "recordings = [_as_recording(row) for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id))]",
-        "recordings = [_as_recording(row) for row in session.scalars(select(RecordingRow).order_by(None))]",
-    ],
-    [".order_by(RecordingRow.id)", ".order_by(None)"],
+    [".order_by(RecordingRow.id, CreditRow.position)", ".order_by(None, CreditRow.position)"],
+    [".order_by(RecordingRow.id, CreditRow.position)", ".order_by(RecordingRow.id, None)"],
+    [".order_by(RecordingRow.id, CreditRow.position)", ".order_by(CreditRow.position)"],
+    [".order_by(RecordingRow.id, CreditRow.position)", ".order_by(RecordingRow.id, )"],
 ]
 
 [[harmless]]
@@ -72,7 +68,7 @@ changes = [
         "by_lead_artist.setdefault(None, []).append(recording)",
     ],
     [
-        ".where(RecordingRow.id.in_(credited), RecordingRow.id != recording.id)",
-        ".where(RecordingRow.id != recording.id)",
+        "others = _plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)",
+        "others = _plain_recordings(session, RecordingRow.id != recording.id)",
     ],
 ]
