@@ -231,3 +231,8 @@ def test_a_live_marker_in_a_suffix_holding_brackets_of_its_own_is_found() -> Non
 
     assert not near_miss(nested, _recording("A Very Long Song Title That Goes On"))
     assert same_song_automatically(nested, _recording("A Very Long Song Title That Goes On - Live"))
+
+
+@pytest.mark.parametrize("dash", ["\u2013", "\u2014"])
+def test_a_version_suffix_after_an_en_or_em_dash_is_removed(dash: str) -> None:
+    assert same_song_automatically(_recording("Song"), _recording(f"Song {dash} Remastered"))

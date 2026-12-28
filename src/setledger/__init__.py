@@ -409,6 +409,8 @@ def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:
         command.exit(1, f"{command.prog}: error: {error.args[0]}\n")
     except _NoAnswer:
         command.exit(1, f"{command.prog}: error: no answer, so nothing changed\n")
+    except KeyboardInterrupt:
+        command.exit(130, f"{command.prog}: error: stopped, so nothing changed\n")
     print(f'"{_recording(found)}" is its own song now, and won\'t be grouped with that song again.')
 
 

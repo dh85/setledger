@@ -188,10 +188,14 @@ class _SongTitle:
     """Which of live, acoustic and unplugged its suffixes mark it as."""
 
 
+# A curly apostrophe reads as a straight one, and an en or em dash as a hyphen, so they don't make titles differ.
+_PLAIN = str.maketrans({"\u2019": "'", "\u2013": "-", "\u2014": "-"})
+
+
 # Cached: grouping compares every recording with many others, and an archive holds only so many titles.
 @functools.cache
 def _song_title(title: str) -> _SongTitle:
-    rest = " ".join(unicodedata.normalize("NFKC", title).casefold().replace("\u2019", "'").split())
+    rest = " ".join(unicodedata.normalize("NFKC", title).casefold().translate(_PLAIN).split())
     kept: list[str] = []
     """The suffixes kept, from the last."""
     markers: set[str] = set()

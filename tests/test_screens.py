@@ -1068,3 +1068,22 @@ def test_ungroup_says_a_recording_that_is_its_own_song_already_is(
     main(["ungroup", "4"])
 
     assert capsys.readouterr().out == '"Artist A — Ballad" is its own song already.\n'
+
+
+def test_error_message_for_ungroup_stopped_with_ctrl_c(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+    main(["import"], library=_songs_library())
+    capsys.readouterr()
+
+    def stopped(_prompt: str) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", stopped)
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["ungroup", "2"])
+
+    assert exit_info.value.code == 130
+    assert capsys.readouterr().err == "setledger ungroup: error: stopped, so nothing changed\n"
