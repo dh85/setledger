@@ -2,6 +2,7 @@
 
 import contextlib
 import dataclasses
+import re
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -14,7 +15,7 @@ from support import FakeMusicLibrary, made_up_track, set_playlist
 from setledger.domain import Status
 from setledger.music_library import Artist, Episode, Item, SourceError, UnavailableItem
 from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history, sets
-from setledger.storage import Archive, open_archive
+from setledger.storage import Archive, StorageError, open_archive
 
 TODAY = date(2026, 12, 28)
 
@@ -480,3 +481,20 @@ def test_a_new_playlist_naming_an_archived_set_is_left_out_as_a_duplicate(archiv
     [found] = sets(archive, TODAY)
     assert [track.title for track in found.tracks if track] == ["Anthem"]
     assert (summary.already_archived, summary.duplicates) == (1, 1)
+
+
+def test_a_backup_that_cannot_be_made_is_a_storage_error_and_nothing_is_imported(archive: Archive) -> None:
+    (archive.path.parent / "backups").write_text("a file where the backups folder goes", encoding="utf-8")
+
+    with pytest.raises(StorageError, match="back up"):
+        import_from_history(archive, _library(("DD Rock 2025.01.07", [made_up_track("Anthem")])), DJ(), TODAY)
+
+    assert sets(archive, TODAY) == []
+
+
+def test_an_archive_that_stops_being_readable_is_a_storage_error(archive: Archive) -> None:
+    archive.close()
+    archive.path.write_text("not a database any more", encoding="utf-8")
+
+    with pytest.raises(StorageError, match=re.escape(str(archive.path))):
+        sets(archive, TODAY)

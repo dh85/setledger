@@ -6,7 +6,7 @@ new provider needs no change to the schema.
 
 import contextlib
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import TracebackType
@@ -17,7 +17,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Engine, ForeignKey, MetaData, UniqueConstraint, create_engine, event, select
+from sqlalchemy import URL, Engine, ForeignKey, MetaData, UniqueConstraint, create_engine, event, select
 from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
@@ -197,7 +197,8 @@ class Archive:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.engine: Engine = create_engine(f"sqlite:///{path}")
+        # Built as a URL object, not as text, so a "?", "#" or "%" in the path stays part of the path.
+        self.engine: Engine = create_engine(URL.create("sqlite", database=str(path)))
         event.listen(self.engine, "connect", _enforce_foreign_keys)
 
     def __enter__(self) -> Self:
@@ -212,27 +213,39 @@ class Archive:
     def backup(self) -> Path:
         """Copy the archive, with SQLite's backup function, into the backups folder beside it."""
         folder = self.path.parent / "backups"
-        folder.mkdir(exist_ok=True)
         copy = folder / f"{self.path.stem}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.db"
-        with (
-            contextlib.closing(sqlite3.connect(self.path)) as source,
-            contextlib.closing(sqlite3.connect(copy)) as target,
-        ):
-            source.backup(target)
+        try:
+            folder.mkdir(exist_ok=True)
+            with (
+                contextlib.closing(sqlite3.connect(self.path)) as source,
+                contextlib.closing(sqlite3.connect(copy)) as target,
+            ):
+                source.backup(target)
+        except (OSError, sqlite3.Error) as error:
+            raise StorageError(f"could not back up the archive {self.path}: {error}") from error
         return copy
+
+    @contextlib.contextmanager
+    def _session(self) -> Generator[Session]:
+        """A session on the archive, reporting a database error, such as the file being locked, as a storage error."""
+        try:
+            with Session(self.engine) as session:
+                yield session
+        except DatabaseError as error:
+            raise StorageError(f"could not use the archive {self.path}: {error.orig}") from error
 
     def venue_names(self) -> set[str]:
         """Every standard venue name."""
-        with Session(self.engine) as session:
+        with self._session() as session:
             return set(session.scalars(select(VenueRow.name)))
 
     def add_venues(self, names: Iterable[str]) -> None:
-        with Session(self.engine) as session, session.begin():
+        with self._session() as session, session.begin():
             session.add_all(VenueRow(name=name) for name in names)
 
     def has_set(self, name: SetName) -> bool:
         """Whether the archive already holds a set for the venue and set date."""
-        with Session(self.engine) as session:
+        with self._session() as session:
             found = session.scalar(
                 select(SetRow.id)
                 .join(SetRow.venue)
@@ -242,14 +255,14 @@ class Archive:
 
     def playlist_ids(self, provider: str) -> set[str]:
         """The provider's IDs for every playlist that holds an archived set."""
-        with Session(self.engine) as session:
+        with self._session() as session:
             return set(session.scalars(select(PlaylistRow.provider_id).where(PlaylistRow.provider == provider)))
 
     def add_set(
         self, provider: str, name: SetName, playlist: music_library.Playlist, items: Sequence[music_library.Item]
     ) -> None:
         """Store a set with its playlist and its items. Its venue must be a standard name."""
-        with Session(self.engine) as session, session.begin():
+        with self._session() as session, session.begin():
             venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
             stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
             session.add(stored)
@@ -268,7 +281,7 @@ class Archive:
 
     def sets(self, today: date) -> list[domain.Set]:
         """Every set, by set date and then venue, with its status on the given day."""
-        with Session(self.engine) as session:
+        with self._session() as session:
             rows = session.scalars(select(SetRow).join(SetRow.venue).order_by(SetRow.set_date, VenueRow.name))
             return [
                 domain.Set(

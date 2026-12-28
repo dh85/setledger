@@ -94,3 +94,15 @@ def test_an_archive_from_a_newer_setledger_is_a_storage_error_and_is_left_alone(
         open_archive(database)
 
     assert _backups(tmp_path) == []
+
+
+def test_an_archive_in_a_folder_whose_name_looks_like_part_of_a_url_is_opened_there(tmp_path: Path) -> None:
+    # "#" and "%41" mean something in a URL. Windows doesn't allow "?" in a name, so it's left out.
+    folder = tmp_path / "odd#folder%41"
+    folder.mkdir()
+
+    with open_archive(folder / "archive.db"):
+        pass
+
+    assert [found.name for found in tmp_path.iterdir()] == ["odd#folder%41"]
+    assert "sets" in _tables(folder / "archive.db")
