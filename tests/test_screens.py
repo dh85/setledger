@@ -230,7 +230,63 @@ def test_import_summary_counts_sets_already_archived_and_duplicates(
     assert capsys.readouterr().out == (
         "Imported 0 performed sets and 0 planned sets.\n"
         "1 set playlist already in the archive.\n"
-        "Left out 2 set playlists naming the same set as another.\n"
+        "Left out 2 set playlists naming the same set as another: rename or delete all but one to import it.\n"
+        '  "DD Rock 2020.01.14"\n'
+        '  "DD Rock 2020.01.14 (Xmas)"\n'
+    )
+
+
+def test_import_summary_names_a_set_playlist_for_a_set_already_archived_from_another(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+    main(["import"], library=library)
+    library.add(set_playlist("DD Rock 2020.01.07 (Xmas)"), [made_up_track("Anthem")])
+    capsys.readouterr()
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        "Imported 0 performed sets and 0 planned sets.\n"
+        "1 set playlist already in the archive.\n"
+        "Left out 1 set playlist naming a set already archived from another playlist:\n"
+        '  "DD Rock 2020.01.07 (Xmas)"\n'
+    )
+
+
+def test_import_shows_its_progress_as_it_reads_each_set_playlist(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().err == (
+        'Reading set playlist 1 of 2: "DD Rock 2020.01.07"\nReading set playlist 2 of 2: "DD Rock 2020.01.14"\n'
+    )
+
+
+def test_error_message_for_an_import_that_fails_part_way(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.reading_error = SourceError("could not reach Spotify: connection refused")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=library)
+
+    assert capsys.readouterr().err == (
+        'Reading set playlist 1 of 1: "DD Rock 2020.01.07"\n'
+        "setledger import: error: could not reach Spotify: connection refused\n"
+        'Stopped at set playlist 1 of 1, "DD Rock 2020.01.07": the sets imported before it are kept, '
+        "and the next import carries on from there.\n"
     )
 
 

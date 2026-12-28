@@ -14,7 +14,7 @@ from support import FakeMusicLibrary, made_up_track, set_playlist
 
 from setledger.domain import Status
 from setledger.music_library import Artist, Episode, Item, SourceError, UnavailableItem
-from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history, sets
+from setledger.operations import ConfirmVenueNames, ImportSummary, Reading, import_from_history, sets
 from setledger.storage import Archive, StorageError, open_archive
 
 TODAY = date(2026, 12, 28)
@@ -178,7 +178,7 @@ def test_importing_again_changes_nothing_and_asks_nothing(archive: Archive) -> N
     assert sets(archive, TODAY) == before
     assert again.asked == []
     assert summary == ImportSummary(
-        performed=0, planned=0, already_archived=2, unconfirmed_venue=0, duplicates=0, changed_since_import=0
+        performed=0, planned=0, already_archived=2, unconfirmed_venue=0, duplicates=(), changed_since_import=0
     )
 
 
@@ -277,7 +277,38 @@ def test_two_playlists_for_one_set_are_both_left_out(archive: Archive) -> None:
     summary = import_from_history(archive, library, DJ(), TODAY)
 
     assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
-    assert summary.duplicates == 2
+    # Named, so the DJ can rename or delete one of them.
+    assert summary.duplicates == ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)")
+
+
+def test_a_playlist_listed_twice_is_imported_once_and_not_called_a_duplicate(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    # As when a playlist is added while the list is paged through, and so moves one along into the next page.
+    listed = library.playlists()
+    library.playlists = lambda: listed + listed
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert (summary.performed, summary.duplicates) == (1, ())
+
+
+def test_tells_how_far_through_reading_set_playlists_it_is(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]), ("DD Rock 2025.01.14", []))
+    reported: list[Reading] = []
+
+    import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
+
+    assert reported == [Reading(1, 2, "DD Rock 2025.01.07"), Reading(2, 2, "DD Rock 2025.01.14")]
+
+
+def test_tells_nothing_of_reading_when_there_is_nothing_new(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    reported: list[Reading] = []
+
+    import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
+
+    assert reported == []
 
 
 def test_the_archive_is_backed_up_before_each_import(archive: Archive) -> None:
@@ -522,7 +553,11 @@ def test_a_new_playlist_naming_an_archived_set_is_left_out_as_a_duplicate(archiv
 
     [found] = sets(archive, TODAY)
     assert [track.title for track in found.tracks if track] == ["Anthem"]
-    assert (summary.already_archived, summary.duplicates) == (1, 1)
+    assert (summary.already_archived, summary.duplicates, summary.set_already_archived) == (
+        1,
+        (),
+        ("DD Rock 2025.01.07",),
+    )
 
 
 def test_a_backup_that_cannot_be_made_is_a_storage_error_and_nothing_is_imported(archive: Archive) -> None:
@@ -553,7 +588,7 @@ def test_a_set_playlist_renamed_to_a_new_venue_name_after_its_import_asks_nothin
 
     assert again.asked == []
     assert summary == ImportSummary(
-        performed=0, planned=0, already_archived=1, unconfirmed_venue=0, duplicates=0, changed_since_import=0
+        performed=0, planned=0, already_archived=1, unconfirmed_venue=0, duplicates=(), changed_since_import=0
     )
 
 

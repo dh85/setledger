@@ -4,13 +4,14 @@ Where only the DJ can decide, an operation asks a structured question and acts o
 """
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
 from setledger import domain
 from setledger.domain import SetName, Status, parse_set_name, status_on
-from setledger.music_library import MusicLibrary, UnreadablePlaylist
+from setledger.music_library import MusicLibrary, Playlist, UnreadablePlaylist
 from setledger.storage import Archive
 
 
@@ -31,6 +32,15 @@ class Asker(Protocol):
 
 
 @dataclass(frozen=True)
+class Reading:
+    """The import is reading a set playlist: the number-th of total, by its name."""
+
+    number: int
+    total: int
+    name: str
+
+
+@dataclass(frozen=True)
 class Unreadable:
     """A set playlist the import couldn't read, and why."""
 
@@ -48,25 +58,34 @@ class ImportSummary:
     """Set playlists the archive already held."""
     unconfirmed_venue: int
     """Set playlists left out because the DJ didn't confirm their venue name."""
-    duplicates: int
+    duplicates: tuple[str, ...]
     """Set playlists left out because another playlist, or a set in the archive, names the same set."""
     changed_since_import: int
     """Set playlists in the archive that have changed in the provider since they were imported."""
+    set_already_archived: tuple[str, ...] = ()
+    """Set playlists left out because they name a set the archive already holds from another playlist."""
     unreadable: tuple[Unreadable, ...] = ()
     """Set playlists left out because they couldn't be read, in the provider's order. The next import tries again."""
 
 
-def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, today: date) -> ImportSummary:
+def import_from_history(
+    archive: Archive,
+    library: MusicLibrary,
+    ask: Asker,
+    today: date,
+    progress: Callable[[Reading], object] = lambda _: None,
+) -> ImportSummary:
     """Import every playlist the DJ owns whose name strictly names a set, after backing up the archive.
 
     The DJ confirms new venue names before any set is stored. A set or playlist the archive already holds is left as it
-    is.
+    is. Progress is told of each set playlist just before it's read.
     """
     archive.backup()
     # A playlist already archived stays as it was imported, even if it's been renamed since: syncing reports changes.
     # So it isn't asked about either.
     archived = archive.playlist_change_markers(library.provider)
-    owned = library.playlists()
+    # Each playlist once, though paging can list one twice if another is added meanwhile.
+    owned = list({playlist.id: playlist for playlist in library.playlists()}.values())
     candidates = [
         (name, playlist)
         for playlist in owned
@@ -82,18 +101,21 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
     # Only the DJ can say which of two playlists for one set is right, so neither is imported yet. Nor is a new
     # playlist for a set the archive already holds.
     playlists_per_set = Counter((name.venue, name.set_date) for name, _ in in_known_venue)
-    duplicates = {
-        playlist.id
+    set_already_archived = [playlist for name, playlist in in_known_venue if archive.has_set(name)]
+    duplicates = [
+        playlist
         for name, playlist in in_known_venue
-        if playlists_per_set[name.venue, name.set_date] > 1 or archive.has_set(name)
-    }
-    new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in duplicates]
+        if playlists_per_set[name.venue, name.set_date] > 1 and playlist not in set_already_archived
+    ]
+    left_out = {playlist.id for playlist in [*set_already_archived, *duplicates]}
+    new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in left_out]
     # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
     # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
     # the import rather than wait on every playlist left.
     imported: list[SetName] = []
     unreadable: list[Unreadable] = []
-    for name, playlist in new:
+    for number, (name, playlist) in enumerate(new, start=1):
+        progress(Reading(number, len(new), playlist.name))
         try:
             items = library.items(playlist.id)
         except UnreadablePlaylist as error:
@@ -110,9 +132,15 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
             playlist.id in archived and archived[playlist.id] != playlist.change_marker for playlist in owned
         ),
         unconfirmed_venue=len(candidates) - len(in_known_venue),
-        duplicates=len(duplicates),
+        duplicates=_names(duplicates),
+        set_already_archived=_names(set_already_archived),
         unreadable=tuple(unreadable),
     )
+
+
+def _names(playlists: list[Playlist]) -> tuple[str, ...]:
+    """The playlists' names, in order, so those for one set come together."""
+    return tuple(sorted(playlist.name for playlist in playlists))
 
 
 def sets(archive: Archive, today: date) -> list[domain.Set]:

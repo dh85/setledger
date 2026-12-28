@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import date
 
 from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
-from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history
+from setledger.operations import ConfirmVenueNames, ImportSummary, Reading, import_from_history
 from setledger.spotify import connect
 from setledger.storage import StorageError, open_archive
 
@@ -87,7 +87,17 @@ def _summary(summary: ImportSummary) -> list[str]:
         lines.append(f"Left out {_playlists(len(summary.unreadable))} that couldn't be read, to try again next time:")
         lines.extend(f'  "{_one_line(found.name)}": {_one_line(found.reason)}' for found in summary.unreadable)
     if summary.duplicates:
-        lines.append(f"Left out {_playlists(summary.duplicates)} naming the same set as another.")
+        lines.append(
+            f"Left out {_playlists(len(summary.duplicates))} naming the same set as another: "
+            "rename or delete all but one to import it."
+        )
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.duplicates)
+    if summary.set_already_archived:
+        lines.append(
+            f"Left out {_playlists(len(summary.set_already_archived))} naming a set already archived from another "
+            "playlist:"
+        )
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.set_already_archived)
     return lines
 
 
@@ -118,11 +128,24 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
 
 def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> None:
     """`setledger import`: the archive is opened, and so migrated, before anything is read from the provider."""
+    reading: list[Reading] = []
+
+    def report(now: Reading) -> None:
+        reading[:] = [now]
+        print(f'Reading set playlist {now.number} of {now.total}: "{_one_line(now.name)}"', file=sys.stderr)
+
     try:
         with open_archive() as archive:
-            summary = import_from_history(archive, library or connect(), _TerminalAsker(), date.today())
+            summary = import_from_history(archive, library or connect(), _TerminalAsker(), date.today(), report)
     except (SourceError, StorageError) as error:
-        command.exit(1, f"{command.prog}: error: {error}\n")
+        stopped = ""
+        if reading:
+            [at] = reading
+            stopped = (
+                f'Stopped at set playlist {at.number} of {at.total}, "{_one_line(at.name)}": the sets imported '
+                "before it are kept, and the next import carries on from there.\n"
+            )
+        command.exit(1, f"{command.prog}: error: {error}\n{stopped}")
     except _NoAnswer:
         command.exit(1, f"{command.prog}: error: no answer, so nothing was imported\n")
     except KeyboardInterrupt:
