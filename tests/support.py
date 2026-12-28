@@ -1,4 +1,4 @@
-"""Test helpers: an in-memory playlist source, the user's side of logging in to Spotify, and the ways a run fails."""
+"""Test helpers: an in-memory music library, the user's side of logging in to Spotify, and the ways a run fails."""
 
 import errno
 import io
@@ -6,7 +6,7 @@ import json
 import sys
 import time
 import webbrowser
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,7 +15,7 @@ import pytest
 import responses
 from spotify_json import API, page, serve_pages, track
 
-from setledger import InvalidPlaylist, PlaylistSource, SourceError, Track
+from setledger.music_library import Artist, InvalidPlaylist, Item, MusicLibrary, Playlist, SourceError, Track
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
 needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
@@ -27,19 +27,49 @@ REDIRECT_URI = "https://example.com/callback"
 TOKEN_ENDPOINT = "https://accounts.spotify.com/api/token"
 
 
-class FakePlaylistSource:
-    """Serves made-up playlists by name, as a PlaylistSource. Kept honest by tests/test_playlist_source_contract.py."""
+# The signed-in DJ's user ID, in a music library made up for a test.
+DJ = "dj"
 
-    def __init__(self, playlists: dict[str, list[Track]], error: Exception | None = None) -> None:
-        self.playlists = playlists
+
+def made_up_track(title: str, *artists: str) -> Track:
+    """A track with made-up details, by artists with made-up IDs."""
+    return Track(
+        title=title,
+        artists=tuple(Artist(name, f"artist-{name}") for name in artists),
+        id=f"recording-{title}",
+        isrc=None,
+        duration_ms=200000,
+        release_date="2001",
+        local=False,
+    )
+
+
+class FakeMusicLibrary:
+    """Made-up playlists, as a MusicLibrary. Kept honest by tests/test_music_library_contract.py.
+
+    A playlist given when it's made is found by that name, and is in no list of playlists.
+    """
+
+    def __init__(self, items: Mapping[str, Sequence[Item]] | None = None, error: Exception | None = None) -> None:
+        self.listed: list[Playlist] = []
+        self.playlist_items = {playlist: list(found) for playlist, found in (items or {}).items()}
         self.error = error
 
-    def tracks(self, playlist: str) -> list[Track]:
+    def add(self, playlist: Playlist, items: list[Item]) -> None:
+        self.listed.append(playlist)
+        self.playlist_items[playlist.id] = list(items)
+
+    def playlists(self) -> list[Playlist]:
         if self.error:
             raise self.error
-        if playlist not in self.playlists:
+        return [playlist for playlist in self.listed if playlist.owner == DJ]
+
+    def items(self, playlist: str) -> list[Item]:
+        if self.error:
+            raise self.error
+        if playlist not in self.playlist_items:
             raise SourceError(f"no playlist {playlist}")
-        return self.playlists[playlist]
+        return list(self.playlist_items[playlist])
 
 
 class SpotifyLogin:
@@ -88,13 +118,13 @@ class SpotifyLogin:
 
 @dataclass(frozen=True)
 class ErrorScenario:
-    """A way a now-playing run fails: set up what's needed, then give its arguments and the playlist source to run with.
+    """A way a now-playing run fails: set up what's needed, then give its arguments and the music library to run with.
 
     test_cli.py checks each one's exit code and test_screens.py its exact message, so the setup lives here once.
     """
 
     name: str
-    arrange: Callable[[SpotifyLogin, pytest.MonkeyPatch], tuple[Sequence[str], PlaylistSource | None]]
+    arrange: Callable[[SpotifyLogin, pytest.MonkeyPatch], tuple[Sequence[str], MusicLibrary | None]]
 
 
 def _no_app_detail(variable: str) -> Callable[[SpotifyLogin, pytest.MonkeyPatch], tuple[Sequence[str], None]]:
@@ -146,10 +176,10 @@ def _spotify_refuses(
 
 # Run each with `responses` active, for the login scenarios.
 ERROR_SCENARIOS = [
-    ErrorScenario("no playlist argument", lambda *_: ([], FakePlaylistSource({}))),
+    ErrorScenario("no playlist argument", lambda *_: ([], FakeMusicLibrary({}))),
     ErrorScenario(
         "invalid playlist",
-        lambda *_: (["nope"], FakePlaylistSource({}, error=InvalidPlaylist("not a playlist URL, URI or ID: nope"))),
+        lambda *_: (["nope"], FakeMusicLibrary({}, error=InvalidPlaylist("not a playlist URL, URI or ID: nope"))),
     ),
     ErrorScenario("Spotify refuses", _spotify_refuses({"error": {"status": 404, "message": "Resource not found"}})),
     ErrorScenario("Spotify refuses without a reason", _spotify_refuses({"error": {"status": 404}})),

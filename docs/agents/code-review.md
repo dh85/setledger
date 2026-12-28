@@ -23,7 +23,7 @@ General:
 - Requirements: every acceptance criterion and decision is met; nothing asked for is missing or partial.
 - Scope: behaviour, options or abstractions nobody asked for.
 - Correctness and regressions: what a user would see go wrong, including edge cases the issue doesn't mention.
-- Architecture: outside systems behind SetLedger's own interfaces, today the playlist source (ADR 0005), with only `spotify.py` importing `spotipy`, and tests through public interfaces (ADR 0001).
+- Architecture: outside systems behind SetLedger's own interfaces, today the music library (ADR 0005), with only `spotify.py` importing `spotipy`, and tests through public interfaces (ADR 0001).
 - Types: precise types at module edges; no `Any` or casts that hide unchecked data.
 - Errors: expected failures become `SourceError` or `InvalidPlaylist`, with a one-line message and no traceback; unexpected ones aren't swallowed.
 - Tests: they would fail if the behaviour broke, use `GLOSSARY.md` terms, and follow `.claude/rules/testing.md`.

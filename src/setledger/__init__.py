@@ -5,10 +5,10 @@ import sys
 import unicodedata
 from collections.abc import Sequence
 
-from setledger.playlist_source import InvalidPlaylist, PlaylistSource, SourceError, Track
+from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
 from setledger.spotify import connect
 
-__all__ = ["InvalidPlaylist", "PlaylistSource", "SourceError", "Track", "main", "spotify_playlist"]
+__all__ = ["main", "spotify_playlist"]
 
 
 def _as_text(text: str) -> str:
@@ -24,7 +24,8 @@ def _as_text(text: str) -> str:
 
 
 def now_playing_line(track: Track) -> str:
-    shown = f"{', '.join(track.artists)} — {track.title}" if track.artists else track.title
+    artists = [artist.name for artist in track.artists if artist.name]
+    shown = f"{', '.join(artists)} — {track.title}" if artists else track.title
     shown = _as_text(shown)
     return (
         '<sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • '
@@ -32,7 +33,7 @@ def now_playing_line(track: Track) -> str:
     )
 
 
-def main(argv: Sequence[str] | None = None, source: PlaylistSource | None = None) -> None:
+def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:
     """The `setledger` command."""
     parser = argparse.ArgumentParser(prog="setledger")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -42,16 +43,18 @@ def main(argv: Sequence[str] | None = None, source: PlaylistSource | None = None
     now_playing.add_argument("playlist")
     arguments = parser.parse_args(argv)
     try:
-        tracks = (source or connect()).tracks(arguments.playlist)
+        items = (library or connect()).items(arguments.playlist)
     except InvalidPlaylist as error:
         now_playing.error(str(error))
     except SourceError as error:
         now_playing.exit(1, f"{now_playing.prog}: error: {error}\n")
-    for track in tracks:
-        print(now_playing_line(track))
+    # The track list leaves out episodes and unavailable items.
+    for item in items:
+        if isinstance(item, Track):
+            print(now_playing_line(item))
 
 
-def spotify_playlist(argv: Sequence[str] | None = None, source: PlaylistSource | None = None) -> None:
+def spotify_playlist(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:
     """The deprecated `spotify-playlist` command: `setledger now-playing` under its old name."""
     print("spotify-playlist is deprecated: use setledger now-playing instead", file=sys.stderr)
-    main(["now-playing", *(sys.argv[1:] if argv is None else argv)], source=source)
+    main(["now-playing", *(sys.argv[1:] if argv is None else argv)], library=library)
