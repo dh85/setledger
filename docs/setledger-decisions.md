@@ -29,8 +29,8 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
 ## Tracks Spotify no longer has
 
 12. **Every position in a set is kept, with what's known about it.** A track that has disappeared from Spotify stays at its position with the details SetLedger already has, or as an unknown track if it never had them. Local files and greyed-out tracks are kept with whatever details they have. A local file is its own recording, which the DJ can link to a song. An episode in a set playlist is reported for the DJ to keep or treat as a mistake. A restore puts back everything Spotify allows and lists what it couldn't.
-13. **Sets with tracks that have disappeared from Spotify are reviewed on every sync, until each is resolved.** For each one, SetLedger asks the DJ whether to replace it with another version or to delete it. Nothing runs in the background (item 7), so the review is part of syncing.
-14. **The archive always keeps what was played.** If the DJ finds another version, the Spotify playlist gets that version, and the archive keeps the original recording at that position and notes which recording stands in for it on Spotify. If no other version can be found, the archive keeps the track as played, marked as no longer available in Spotify, and stops asking about it. The track comes out of the Spotify playlist. Rules and statistics always use what was played. A restore uses the stand-ins and leaves out tracks marked no longer available.
+13. **Sets with tracks that have disappeared from Spotify are reviewed on every sync, until each is resolved.** For each one, SetLedger asks the DJ whether to replace it with another recording of the song or to mark it as no longer available, taking it out of the Spotify playlist (item 14). Nothing runs in the background (item 7), so the review is part of syncing.
+14. **The archive always keeps what was played.** If the DJ finds another recording of the song, the Spotify playlist gets that recording, and the archive keeps the original recording at that position and notes which recording stands in for it on Spotify. If no other recording can be found, the archive keeps the track as played, marked as no longer available in Spotify, and stops asking about it. The track comes out of the Spotify playlist. Rules and statistics always use what was played. A restore uses the stand-ins and leaves out tracks marked no longer available.
 
 ## Spotify data
 
@@ -132,7 +132,7 @@ Items 20 (no fixed cross-venue window), 35 (how a new release is dated), 41 (bac
 ## Still open
 
 - What the middle and last slots should aim for: the DJ writes these descriptions before step 7.
-- What the DJ plays from at venues, Spotify or DJ software. Needed for step 8.
+- What the DJ plays from at venues, Spotify or DJ software. Needed for step 8, and it settles the risk ADR 0003 leaves open. Steps 2 to 7 go ahead before it's answered.
 - How a set is marked as a dedication set. Needed for step 4.
 
 Details for the spec to settle, raised in review:
@@ -143,4 +143,6 @@ Details for the spec to settle, raised in review:
 - Whether a planned set may hold a local file (items 12 and 28).
 - Whether the rename deletes the old `spotify-playlist` token cache, or tells the DJ to (item 43).
 - How long backups are kept (item 41).
+- What the mainstream and deep cut filters of the query tools (item 40, step 3) answer before Last.fm arrives in step 6. For example, unknown, as item 34 marks a song Last.fm doesn't know.
+- How a song's listener count comes from its recordings' counts on Last.fm (items 33 and 34): the sum, the highest, or the original recording's.
 - Whether a planned set outside the 100% to 110% length tolerance (item 38) is refused when it's saved, or only warned about. Needed for step 7.

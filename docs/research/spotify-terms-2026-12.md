@@ -16,7 +16,7 @@ Sources:
 - Terms IV.3.2: caching only "as strictly necessary to enhance the performance", and only for metadata and cover art.
 - Policy III.13 bars analysing Spotify Content "for any purpose".
 - Terms V.3: "You will only request the data you need to operate your SDA."
-- Terms IV.4: Spotify Content may not be input into AI-assisted development tools. Tests and examples given to an agent must use made-up data, never real playlist data.
+- Terms IV.4: Spotify Content may not be input into AI-assisted development tools. (Our reading: tests and examples given to an agent must use made-up data, never real playlist data.)
 - Policy III.10: "Spotify is for personal, non-commercial use which means it can't be broadcast or played publicly from a business."
 
 ## The Web API in December 2026

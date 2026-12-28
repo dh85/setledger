@@ -61,7 +61,7 @@ The first artist credited on a recording. Only the one-artist-per-set rule uses 
 A song a guest asks for during a set. Requests are played, so they end up in the performed set, but they aren't recorded as requests.
 
 **Repeat**:
-A song in a planned set that is also in one of the venue's eight most recent performed sets, in an earlier planned set there, or, for a themed set, in that venue's previous two sets with the same theme.
+A song in a planned set that is also in one of the venue's eight most recent performed sets, in an earlier planned set there, or, for a themed set, in that venue's previous sets with the same theme (two by default).
 
 **Fresh**:
 A song not played recently at any venue. The longer since it was last played, the fresher it is.
@@ -88,10 +88,10 @@ A song that isn't one of its artist's hits, by how many people listen to it comp
 A performer credited on recordings, known to SetLedger as one artist whichever provider credits them. Two bands with the same name are different artists.
 
 **Stand-in**:
-Another version of a song that replaces, in a set's Spotify playlist, a recording Spotify no longer has. The set still records the original as played.
+Another recording of a song that replaces, in a set's Spotify playlist, a recording Spotify no longer has. The set still records the original as played.
 
 **No longer available**:
-A track Spotify no longer has and that has no stand-in. It stays in the set as played.
+A track Spotify no longer has, which the DJ has marked as having no stand-in. It stays in the set as played.
 
 **Unknown track**:
 A position in a set whose recording Spotify no longer has and SetLedger never knew.
