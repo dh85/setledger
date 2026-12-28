@@ -130,7 +130,7 @@ def _summary(summary: ImportSummary) -> list[str]:
     if summary.set_already_archived:
         lines.append(
             f"Left out {_playlists(len(summary.set_already_archived))} naming a set already archived from another "
-            "playlist:"
+            "playlist: rename or delete it in Spotify."
         )
         lines.extend(f'  "{_one_line(name)}"' for name in summary.set_already_archived)
     return lines

@@ -252,7 +252,7 @@ def test_import_summary_names_a_set_playlist_for_a_set_already_archived_from_ano
     assert capsys.readouterr().out == (
         "Imported 0 performed sets and 0 planned sets.\n"
         "1 set playlist already in the archive.\n"
-        "Left out 1 set playlist naming a set already archived from another playlist:\n"
+        "Left out 1 set playlist naming a set already archived from another playlist: rename or delete it in Spotify.\n"
         '  "DD Rock 2020.01.07 (Xmas)"\n'
     )
 
