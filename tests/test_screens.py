@@ -1027,3 +1027,15 @@ def test_ungroup_names_a_recording_whose_artists_have_no_names_by_its_title(
         capsys.readouterr().out
         == '"Anthem - Radio Edit" is its own song now, and won\'t be grouped with that song again.\n'
     )
+
+
+def test_ungroup_says_a_recording_that_is_its_own_song_already_is(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+    main(["import"], library=_songs_library())
+    capsys.readouterr()
+
+    main(["ungroup", "4"])
+
+    assert capsys.readouterr().out == '"Artist A — Ballad" is its own song already.\n'

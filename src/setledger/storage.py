@@ -529,7 +529,7 @@ class Archive:
 
     def near_misses(self) -> list[tuple[domain.Recording, domain.Recording]]:
         """A near-miss between recordings of each two songs only the DJ can say are one, unless the DJ has kept the
-        songs apart: the first near-miss found for them, by the recordings' identities, and in that order.
+        songs apart: one near-miss for each two songs, in order of the recordings' identities.
         """
         with self._session() as session:
             recordings = [_as_recording(row) for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id))]
@@ -562,11 +562,10 @@ class Archive:
                 if same:
                     _group(session, session.get_one(RecordingRow, first), session.get_one(RecordingRow, second))
 
-    def ungroup(self, recording: int) -> domain.Recording:
-        """Make a recording its own song, kept apart from every other recording of the song it was in, and give it
-        back as it is now.
+    def ungroup(self, recording: int) -> tuple[domain.Recording, bool]:
+        """Make a recording its own song, kept apart from every other recording of the song it was in.
 
-        A recording that's its own song already stays as it is.
+        The recording as it is now, and whether it was in a song with others. One that wasn't stays as it is.
         """
         with self._session() as session, session.begin():
             found = session.get(RecordingRow, recording)
@@ -580,7 +579,7 @@ class Archive:
                     _keep_apart(session, recording, other)
                 found.song = SongRow()
                 session.flush()
-            return _as_recording(found)
+            return _as_recording(found), bool(others)
 
     def link_local_file(self, recording: int, song: int) -> None:
         """Make a local file a recording of the song."""
@@ -789,8 +788,8 @@ def _first_of_the_same_song(session: Session, recording: RecordingRow) -> Record
 
 
 def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> None:
-    """Make every track, provider ID and kept-apart pair of a recording another's, and delete it, and its song if that
-    has no other recording.
+    """Make every track, provider ID and kept-apart pair of a recording another's, group their songs unless the DJ has
+    kept them apart, and delete the recording, and its song if that has no other recording.
     """
     for track in session.scalars(select(TrackRow).where(TrackRow.recording_id == recording.id)):
         track.recording = into
@@ -809,7 +808,9 @@ def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> 
         other = pair.other_recording_id if pair.recording_id == recording.id else pair.recording_id
         if other != into.id:
             _keep_apart(session, into.id, other)
-    song = recording.song
+    # The same recording is the same song, so their songs are one, unless the DJ has kept them apart.
+    _group(session, into, recording)
+    song = session.get_one(SongRow, recording.song_id)
     session.delete(recording)
     _drop_if_empty(session, song)
 

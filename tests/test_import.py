@@ -2168,3 +2168,23 @@ def test_near_misses_are_asked_about_by_the_first_recordings_identity_and_then_t
     import_from_history(archive, library, dj, TODAY)
 
     assert dj.asked_pairs() == [frozenset({"Anthem", "Anthem - Demo"}), frozenset({"Ballad", "Ballad - Demo"})]
+
+
+def test_a_near_miss_the_dj_grouped_stays_grouped_when_its_recording_turns_out_to_be_another(archive: Archive) -> None:
+    single = made_up_track("Anthem", "Artist A")
+    library = _library(
+        ("DD Rock 2025.01.07", [single]), ("DD Rock 2025.01.14", [made_up_track("Anthem - Demo", "Artist A")])
+    )
+    import_from_history(archive, library, DJ(near_misses={frozenset({"Anthem", "Anthem - Demo"}): True}), TODAY)
+    # The album's recording is first seen with its ISRC under another title, and the single's then turns out to be it.
+    album = dataclasses.replace(single, id="album-anthem", title="Anthem (Album)", isrc="GBAAA2500001")
+    library.add(set_playlist("DD Rock 2025.01.21"), [album])
+    library.add(set_playlist("DD Rock 2025.01.28"), [dataclasses.replace(single, isrc="GBAAA2500001")])
+    again = DJ(near_misses={frozenset({"Anthem (Album)", "Anthem"}): None})
+
+    import_from_history(archive, library, again, TODAY)
+
+    anthem, demo = _song_recordings(archive)
+    assert (anthem.title, demo.title) == ("Anthem (Album)", "Anthem - Demo")
+    assert anthem.song == demo.song
+    assert frozenset({"Anthem - Demo", "Anthem (Album)"}) not in again.asked_pairs()

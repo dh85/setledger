@@ -92,7 +92,7 @@ Two recordings by the same lead artist, marked live, acoustic or unplugged alike
 _Avoid_: Odd name (an odd name is a question about a playlist's name)
 
 **Lead artist**:
-The first artist credited on a recording. Only the one-artist-per-set rule uses it. Everywhere else, all of a track's artists count equally.
+The first artist credited on a recording. Only the one-artist-per-set rule and near-misses use it. Everywhere else, all of a track's artists count equally.
 
 **Request**:
 A song a guest asks for during a set. Requests are played, so they end up in the performed set, but they aren't recorded as requests.

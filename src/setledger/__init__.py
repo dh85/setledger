@@ -392,10 +392,13 @@ def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:
     """`setledger ungroup <recording>`."""
     try:
         with open_archive() as archive:
-            found = ungroup(archive, recording)
+            done = ungroup(archive, recording)
     except (StorageError, RecordingNotFound) as error:
         command.exit(1, f"{command.prog}: error: {error.args[0]}\n")
-    print(f'"{_recording(found)}" is its own song now, and won\'t be grouped with that song again.')
+    if done.was_grouped:
+        print(f'"{_recording(done.recording)}" is its own song now, and won\'t be grouped with that song again.')
+    else:
+        print(f'"{_recording(done.recording)}" is its own song already.')
 
 
 def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> None:
