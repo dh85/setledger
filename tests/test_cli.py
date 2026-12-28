@@ -409,7 +409,7 @@ def test_import_asks_for_an_odd_names_details_again_when_the_dj_does_not_confirm
 ) -> None:
     library = FakeMusicLibrary()
     library.add(set_playlist("DD Rock 24.12.2020"), [made_up_track("Anthem")])
-    answers = ["y", "DD Rock", "2020.12.25", "", "n", "DD Rock", "2020.12.24", "", "y", "y"]
+    answers = ["y", "DD Rock", "2020.12.25", "", "n", "y", "DD Rock", "2020.12.24", "", "y", "y"]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
 
     main(["import"], library=library)
@@ -417,6 +417,21 @@ def test_import_asks_for_an_odd_names_details_again_when_the_dj_does_not_confirm
     capsys.readouterr()
     with open_archive() as archive:
         assert [found.set_date for found in sets(archive, date.today())] == [date(2020, 12, 24)]
+
+
+def test_import_lets_the_dj_leave_an_odd_name_for_later_after_starting_to_correct_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 24.12.2020"), [made_up_track("Anthem")])
+    answers = ["y", "DD Rock", "2020.12.25", "", "n", "later"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
+
+    main(["import"], library=library)
+
+    assert '"DD Rock 24.12.2020"' in capsys.readouterr().out.rsplit("Imported", 1)[1]
+    with open_archive() as archive:
+        assert sets(archive, date.today()) == []
 
 
 def test_import_with_no_answer_to_an_odd_name_stores_nothing_and_exits_with_an_error(

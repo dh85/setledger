@@ -438,6 +438,8 @@ def test_playlists_with_no_date_and_playlists_the_dj_does_not_own_are_only_count
         ("Gym Mix", [made_up_track("Anthem")]),
         ("Party 2024", [made_up_track("Anthem")]),
         ("Top 40 of May", [made_up_track("Anthem")]),
+        ("Mayhem 2024", [made_up_track("Anthem")]),
+        ("Jan Feb Mar 2024", [made_up_track("Anthem")]),
         not_owned=("DD Rock 2025.02.04", "Their Mix"),
     )
     dj = DJ()
@@ -445,7 +447,7 @@ def test_playlists_with_no_date_and_playlists_the_dj_does_not_own_are_only_count
     summary = import_from_history(archive, library, dj, TODAY)
 
     assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
-    assert (summary.undated, summary.not_owned) == (3, 2)
+    assert (summary.undated, summary.not_owned) == (5, 2)
     assert dj.asked == [ConfirmVenueNames(("DD Rock",))]
     assert dj.odd_names == []
 
@@ -463,6 +465,12 @@ def test_each_kind_of_odd_name_is_put_to_the_dj(archive: Archive) -> None:
         "DD Rock 30th September 2025",
         "DD Rock December 23, 2025",
         "DD Rock Sept 2nd 2025",
+        "DD Rock 7-Jan-2025",
+        "DD Rock 2025-Jan-07",
+        "DD Rock 7.Jan.2025",
+        "DD Rock 2025 Jan 07",
+        "DD Rock 07 - 01 - 2025",
+        "DD Rock 2025. 01. 07",
     ]
     library = FakeMusicLibrary()
     for name in odd:
@@ -681,6 +689,25 @@ def test_an_odd_name_resolved_as_a_set_no_set_playlist_could_be_named_for_is_ref
     again = DJ()
     import_from_history(archive, library, again, TODAY)
     assert again.odd_names == [OddName("DD Rock 07.01.2025")]
+
+
+def test_an_archived_set_playlist_renamed_to_a_name_with_no_date_is_not_counted_as_undated(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.listed[0] = dataclasses.replace(library.listed[0], name="Old Set")
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert (summary.already_archived, summary.undated) == (1, 0)
+
+
+def test_an_odd_name_resolved_as_a_set_in_an_early_year_keeps_a_four_digit_year(archive: Archive) -> None:
+    library = _library(("DD Rock 7.1.999", [made_up_track("Anthem")]))
+    resolved = SetName("DD Rock", date(999, 1, 7), None)
+
+    import_from_history(archive, library, DJ(resolves={"DD Rock 7.1.999": resolved}), TODAY)
+
+    assert corrected_names(archive) == [CorrectedName("DD Rock 7.1.999", "DD Rock 0999.01.07")]
 
 
 def test_two_playlists_for_one_set_are_both_left_out(archive: Archive) -> None:

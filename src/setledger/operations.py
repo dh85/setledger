@@ -173,7 +173,7 @@ def import_from_history(
         for playlist in owned
         if playlist.id not in archived and (name := parse_set_name(playlist.name)) is not None
     ]
-    undated = sum(not has_date(playlist.name) for playlist in owned)
+    undated = sum(playlist.id not in archived and not has_date(playlist.name) for playlist in owned)
     odd = sorted(
         (
             playlist

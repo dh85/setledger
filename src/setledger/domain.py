@@ -12,15 +12,17 @@ _SET_NAME = re.compile(
 )
 
 
-# Something a name may give as a date in any format, whether or not it's a possible one: three groups of digits split by
-# dots, dashes, slashes, underscores or spaces; eight digits in a row; or a day and a year with a month's name, either
-# way round. A year alone, or a month's name alone, isn't a date.
+# Something a name may give as a date in any format, whether or not it's a possible one: eight digits in a row, or three
+# parts split by a dot, dash, slash, underscore, comma or spaces, in any order, of which one may be a month's name and the
+# others are numbers, such as 07.01.2025, 2025 01 07, 7-Jan-2025 or December 23, 2025. A year alone isn't a date, and nor
+# are months' names alone.
+_NUMBER = r"[0-9]{1,4}(?:st|nd|rd|th)?"
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
-_DAY = r"[0-9]{1,2}(?:st|nd|rd|th)?"
+_SPLIT = r"(?:\s*[./_,-]\s*|\s+)"
 _DATE_LIKE = re.compile(
-    rf"(?<![0-9])(?:[0-9]{{1,4}}[./_ -][0-9]{{1,2}}[./_ -][0-9]{{1,4}}|[0-9]{{8}})(?![0-9])"
-    rf"|\b{_DAY} {_MONTH},? [0-9]{{2,4}}\b"
-    rf"|\b{_MONTH} {_DAY},? [0-9]{{2,4}}\b",
+    rf"(?<![0-9a-z])(?:[0-9]{{8}}|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER}"
+    rf"|{_MONTH}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER}|{_NUMBER}{_SPLIT}{_MONTH}{_SPLIT}{_NUMBER}"
+    rf"|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_MONTH})(?![0-9a-z])",
     re.IGNORECASE,
 )
 
@@ -36,7 +38,9 @@ class SetName:
     def playlist_name(self) -> str:
         """The name a set playlist for this set has: `<venue> <YYYY.MM.DD>`, with ` (<theme>)` for a themed set."""
         theme = "" if self.theme is None else f" ({self.theme})"
-        return f"{self.venue} {self.set_date:%Y.%m.%d}{theme}"
+        # Formatted by hand: strftime's %Y doesn't pad a year before 1000 on every platform.
+        written = f"{self.set_date.year:04}.{self.set_date.month:02}.{self.set_date.day:02}"
+        return f"{self.venue} {written}{theme}"
 
 
 def parse_set_name(name: str) -> SetName | None:

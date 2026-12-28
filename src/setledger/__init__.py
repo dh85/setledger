@@ -68,13 +68,14 @@ class _TerminalAsker:
             f"\"{_one_line(question.name)}\" looks like a set playlist's, but doesn't fit "
             '"<venue> <YYYY.MM.DD> (<theme>)". Is it a set? [y/n/later] '
         )
-        is_set = _choice(prompt, {"y": True, "yes": True, "n": False, "no": False, "l": None, "later": None})
-        if is_set is None:
-            return None
-        if not is_set:
-            return NotASet()
-        # Shown back before it's kept, since the answer is remembered: a mistyped set date would stay.
+        # Shown back before it's kept, since the answer is remembered: a mistyped set date would stay. Not confirming
+        # it asks again from the start, so the DJ can still say it isn't a set, or leave it for later.
         while True:
+            is_set = _choice(prompt, {"y": True, "yes": True, "n": False, "no": False, "l": None, "later": None})
+            if is_set is None:
+                return None
+            if not is_set:
+                return NotASet()
             answer = SetName(venue=_venue(), set_date=_set_date(), theme=_theme())
             if _yes(f'  Import it as "{_one_line(answer.playlist_name())}"? [y/n] '):
                 return answer
