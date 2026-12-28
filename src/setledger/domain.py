@@ -1,5 +1,6 @@
 """SetLedger's domain model: sets, venues, songs, recordings and artists, in SetLedger's own terms. It depends on nothing."""
 
+import functools
 import re
 import unicodedata
 from collections.abc import Sequence
@@ -184,6 +185,8 @@ class _SongTitle:
     """Which of live, acoustic and unplugged its suffixes mark it as."""
 
 
+# Cached: grouping compares every recording with many others, and an archive holds only so many titles.
+@functools.cache
 def _song_title(title: str) -> _SongTitle:
     rest = " ".join(unicodedata.normalize("NFKC", title).casefold().replace("\u2019", "'").split())
     kept: list[str] = []
@@ -236,5 +239,12 @@ def near_miss(first: Recording, second: Recording) -> bool:
     titles = _song_title(first.title), _song_title(second.title)
     if titles[0].markers != titles[1].markers:
         return False
-    likeness = SequenceMatcher(None, titles[0].version_free, titles[1].version_free).ratio()
-    return titles[0].base == titles[1].base or likeness >= _NEAR_MISS_LIKENESS
+    if titles[0].base == titles[1].base:
+        return True
+    likeness = SequenceMatcher(None, titles[0].version_free, titles[1].version_free)
+    # The quick ratios are upper bounds of the ratio, and much quicker to find.
+    return (
+        likeness.real_quick_ratio() >= _NEAR_MISS_LIKENESS
+        and likeness.quick_ratio() >= _NEAR_MISS_LIKENESS
+        and likeness.ratio() >= _NEAR_MISS_LIKENESS
+    )

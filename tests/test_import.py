@@ -2188,3 +2188,19 @@ def test_a_near_miss_the_dj_grouped_stays_grouped_when_its_recording_turns_out_t
     assert (anthem.title, demo.title) == ("Anthem (Album)", "Anthem - Demo")
     assert anthem.song == demo.song
     assert frozenset({"Anthem - Demo", "Anthem (Album)"}) not in again.asked_pairs()
+
+
+def test_near_misses_settled_by_an_earlier_batch_are_not_asked(archive: Archive) -> None:
+    titles = ["Anthem", *(f"Anthem {number}" for number in range(1, 12))]
+    library = FakeMusicLibrary()
+    for number, title in enumerate(titles, 1):
+        library.add(set_playlist(f"DD Rock 2025.02.{number:02}"), [made_up_track(title, "Artist A")])
+    dj = DJ(near_misses={frozenset(pair): True for pair in itertools.combinations(titles, 2)})
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert [len(question.pairs) for question in dj.asked_near_misses] == [10, 1]
+    assert len({recording.song for recording in _song_recordings(archive)}) == 1
+    # Each pair is shown with the songs as they are when it's asked.
+    [last] = dj.asked_near_misses[-1].pairs
+    assert last.first.song == _song_recordings(archive)[0].song

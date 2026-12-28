@@ -85,7 +85,7 @@ A piece of music by particular artists, grouping every recording of it, remixes 
 _Avoid_: Tune
 
 **Version suffix**:
-The end of a recording's title, after ` - ` or in brackets, naming another recording of the same song, such as "Remastered", "Radio Edit" or "Extended Mix". Recordings with the same artists and the same title once these are removed are one song, grouped without asking. A suffix marking a live, acoustic or unplugged recording, a demo or an instrumental isn't one.
+The end of a recording's title, after ` - ` or in brackets, naming another recording of the same song, such as "Remastered", "Radio Edit" or "Extended Mix". Recordings with the same artists and the same title once these are removed are one song, grouped without asking. A suffix marking a live, acoustic or unplugged recording, a demo, an instrumental, a karaoke or an a cappella version isn't one.
 
 **Near-miss**:
 Two recordings by the same lead artist, marked live, acoustic or unplugged alike, with nearly the same title, that only the DJ can say are one song. SetLedger asks about them in batches and remembers the answers.

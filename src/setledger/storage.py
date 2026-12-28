@@ -21,6 +21,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import (
     URL,
+    ColumnElement,
     Connection,
     Engine,
     ForeignKey,
@@ -512,27 +513,37 @@ class Archive:
 
         Each recording grouped into another song, with the recording of that song it was grouped with, by identity.
         """
-        grouped: list[tuple[RecordingRow, RecordingRow]] = []
+        grouped: list[tuple[int, int]] = []
         with self._session() as session, session.begin():
-            by_artists: dict[frozenset[int], list[tuple[RecordingRow, domain.Recording]]] = {}
-            for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id)):
-                found = _as_recording(row)
+            recordings = _plain_recordings(session)
+            song_of = {recording.id: recording.song for recording in recordings}
+            by_artists: dict[frozenset[int], list[domain.Recording]] = {}
+            for found in recordings:
                 earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])
-                for other, known in earlier:
-                    if row.song_id != other.song_id and domain.same_song_automatically(found, known):
-                        moving = session.scalars(select(RecordingRow).where(RecordingRow.song_id == row.song_id)).all()
-                        if _group(session, other, row):
-                            grouped.extend((moved, other) for moved in moving)
-                earlier.append((row, found))
+                for known in earlier:
+                    if song_of[found.id] != song_of[known.id] and domain.same_song_automatically(found, known):
+                        leaving = song_of[found.id]
+                        moving = [recording for recording, song in song_of.items() if song == leaving]
+                        into = session.get_one(RecordingRow, known.id)
+                        if _group(session, into, session.get_one(RecordingRow, found.id)):
+                            song_of.update(dict.fromkeys(moving, into.song_id))
+                            grouped.extend((moved, known.id) for moved in moving)
+                earlier.append(found)
             session.flush()
-            return [(_as_recording(moved), _as_recording(other)) for moved, other in grouped]
+            return [
+                (
+                    _as_recording(session.get_one(RecordingRow, moved)),
+                    _as_recording(session.get_one(RecordingRow, other)),
+                )
+                for moved, other in grouped
+            ]
 
     def near_misses(self) -> list[tuple[domain.Recording, domain.Recording]]:
         """A near-miss between recordings of each two songs only the DJ can say are one, unless the DJ has kept the
         songs apart: one near-miss for each two songs, in order of the recordings' identities.
         """
         with self._session() as session:
-            recordings = [_as_recording(row) for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id))]
+            recordings = _plain_recordings(session)
             apart = _songs_kept_apart(session)
         by_lead_artist: dict[domain.Artist, list[domain.Recording]] = {}
         for recording in recordings:
@@ -545,6 +556,13 @@ class Archive:
                 if len(songs) == 2 and songs not in apart and songs not in found and domain.near_miss(first, second):
                     found[songs] = (first, second)
         return sorted(found.values(), key=lambda pair: (pair[0].id, pair[1].id))
+
+    def songs(self, recordings: Iterable[int]) -> tuple[dict[int, int], set[frozenset[int]]]:
+        """The song each of the recordings is of, by their identities, and each two songs the DJ has kept apart."""
+        wanted = list(recordings)
+        with self._session() as session:
+            rows = session.execute(select(RecordingRow.id, RecordingRow.song_id).where(RecordingRow.id.in_(wanted)))
+            return dict(rows.all()), _songs_kept_apart(session)
 
     def answer_near_misses(self, answers: Iterable[tuple[int, int, bool]]) -> None:
         """Group the songs of each two recordings the DJ says are one song, and keep apart those they say aren't.
@@ -778,13 +796,52 @@ def _first_of_the_same_song(session: Session, recording: RecordingRow) -> Record
     credited = select(CreditRow.recording_id).where(
         CreditRow.artist_id.in_([credit.artist_id for credit in recording.credits])
     )
-    others = session.scalars(
-        select(RecordingRow)
-        .where(RecordingRow.id.in_(credited), RecordingRow.id != recording.id)
-        .order_by(RecordingRow.id)
-    )
+    others = _plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)
     found = _as_recording(recording)
-    return next((other for other in others if domain.same_song_automatically(found, _as_recording(other))), None)
+    same = next((other for other in others if domain.same_song_automatically(found, other)), None)
+    return None if same is None else session.get_one(RecordingRow, same.id)
+
+
+def _plain_recordings(session: Session, *conditions: ColumnElement[bool]) -> list[domain.Recording]:
+    """The recordings meeting the conditions, by identity, read in one query rather than loaded as rows: grouping
+    compares each recording with many others, and loading them all as rows is slow.
+    """
+    rows = session.execute(
+        select(
+            RecordingRow.id,
+            RecordingRow.song_id,
+            RecordingRow.title,
+            RecordingRow.isrc,
+            RecordingRow.duration_ms,
+            RecordingRow.release_date,
+            RecordingRow.local,
+            ArtistRow.id,
+            ArtistRow.name,
+        )
+        .select_from(RecordingRow)
+        .outerjoin(CreditRow, CreditRow.recording_id == RecordingRow.id)
+        .outerjoin(ArtistRow, ArtistRow.id == CreditRow.artist_id)
+        .where(*conditions)
+        .order_by(RecordingRow.id, CreditRow.position)
+    )
+    found: dict[int, tuple[tuple[int, str, str | None, int | None, str | None, bool], list[domain.Artist]]] = {}
+    for recording, song, title, isrc, duration_ms, release_date, local, artist, name in rows:
+        _, artists = found.setdefault(recording, ((song, title, isrc, duration_ms, release_date, local), []))
+        if artist is not None:
+            artists.append(domain.Artist(id=artist, name=name))
+    return [
+        domain.Recording(
+            id=recording,
+            song=song,
+            title=title,
+            artists=tuple(artists),
+            isrc=isrc,
+            duration_ms=duration_ms,
+            release_date=release_date,
+            local=local,
+        )
+        for recording, ((song, title, isrc, duration_ms, release_date, local), artists) in found.items()
+    ]
 
 
 def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> None:

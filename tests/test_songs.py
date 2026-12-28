@@ -1,6 +1,7 @@
 """The rules for grouping recordings into songs, as plain Python."""
 
 import dataclasses
+import re
 
 import pytest
 from hypothesis import given
@@ -134,7 +135,10 @@ def test_recordings_with_no_artists_are_never_one_song_automatically() -> None:
     assert not near_miss(alone, dataclasses.replace(alone, title="Song - Demo"))
 
 
-_TITLES = st.text(st.characters(categories=["L", "N", "Zs", "P"]), min_size=1, max_size=30)
+# Titles of their own, with no word that marks a recording live, acoustic or unplugged.
+_TITLES = st.text(st.characters(categories=["L", "N", "Zs", "P"]), min_size=1, max_size=30).filter(
+    lambda title: not re.search(r"live|acoustic|unplugged", title, re.IGNORECASE)
+)
 _SUFFIXES = st.lists(
     st.sampled_from(
         [" - Remastered", " (Radio Edit)", " [Extended Mix]", " - Demo", " (feat. Artist C)", " - 2011 Remaster"]

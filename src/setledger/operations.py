@@ -578,15 +578,25 @@ def import_from_history(
         if stored_set.corrected is not None:
             corrected.append(CorrectedName(playlist.name, stored_set.corrected))
 
-    # Asked once every set is read, so every recording is known. Each batch is found again after the last is answered,
-    # since grouping two songs can answer other near-misses too.
+    # Asked once every set is read, so every recording is known. They're found once: before each batch, those an
+    # earlier answer settled are left out, as grouping two songs can make two near-misses one, or answer one.
+    pending = archive.near_misses()
+
     def next_batch() -> list[NearMiss]:
-        found = [
-            NearMiss(first, second)
-            for first, second in archive.near_misses()
-            if frozenset({first.song, second.song}) not in for_later_songs
-        ]
-        return found[:NEAR_MISS_BATCH]
+        songs, apart = archive.songs(recording.id for pair in pending for recording in pair)
+        batch: list[NearMiss] = []
+        asked: set[frozenset[int]] = set()
+        for first, second in pending:
+            pair = frozenset({songs[first.id], songs[second.id]})
+            if len(pair) == 2 and pair not in apart and pair not in for_later_songs and pair not in asked:
+                asked.add(pair)
+                batch.append(
+                    NearMiss(
+                        dataclasses.replace(first, song=songs[first.id]),
+                        dataclasses.replace(second, song=songs[second.id]),
+                    )
+                )
+        return batch[:NEAR_MISS_BATCH]
 
     batch = next_batch()
     if batch:
