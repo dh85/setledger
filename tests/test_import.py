@@ -5,7 +5,7 @@ import dataclasses
 import re
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -13,14 +13,18 @@ import pytest
 from support import FakeMusicLibrary, made_up_track, set_playlist
 
 from setledger import domain
-from setledger.domain import Recording, Status, Unavailable
+from setledger.domain import NotASet, Recording, SetName, Status, Unavailable
 from setledger.music_library import Artist, Episode, Item, SourceError, UnavailableItem, UnreadableListing
 from setledger.operations import (
+    ConfirmThemes,
     ConfirmVenueNames,
     ImportSummary,
+    OddName,
     Reading,
     ReplaceUnavailable,
+    WaitingRename,
     import_from_history,
+    renames_waiting,
     sets,
 )
 from setledger.storage import Archive, StorageError, open_archive
@@ -31,12 +35,22 @@ TODAY = date(2026, 12, 28)
 class DJ:
     """Answers the import's questions as a test says, and records each question asked."""
 
-    def __init__(self, rejects: frozenset[str] = frozenset(), replaces: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self,
+        rejects: frozenset[str] = frozenset(),
+        replaces: frozenset[str] = frozenset(),
+        resolves: Mapping[str, SetName | NotASet | None] | None = None,
+    ) -> None:
         self.rejects = rejects
+        """The venue names and themes the DJ doesn't confirm."""
         self.replaces = replaces
         """The set playlists whose unavailable items the DJ can replace."""
         self.asked: list[ConfirmVenueNames] = []
         self.asked_to_replace: list[ReplaceUnavailable] = []
+        self.odd_names: list[OddName] = []
+        self.asked_themes: list[ConfirmThemes] = []
+        self.resolves = resolves or {}
+        """How the DJ answers each odd name, by the playlist's name. Any other is not a set."""
 
     def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
         self.asked.append(question)
@@ -45,6 +59,14 @@ class DJ:
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
         self.asked_to_replace.append(question)
         return question.name in self.replaces
+
+    def confirm_themes(self, question: ConfirmThemes) -> frozenset[str]:
+        self.asked_themes.append(question)
+        return frozenset(question.themes) - self.rejects
+
+    def resolve_odd_name(self, question: OddName) -> SetName | NotASet | None:
+        self.odd_names.append(question)
+        return self.resolves.get(question.name, NotASet())
 
 
 @pytest.fixture
@@ -408,6 +430,250 @@ def test_only_playlists_the_dj_owns_whose_names_strictly_name_a_set_are_imported
         (date(2025, 1, 14), "Xmas"),
     ]
     assert dj.asked == [ConfirmVenueNames(("DD Rock",))]
+
+
+def test_playlists_with_no_date_and_playlists_the_dj_does_not_own_are_only_counted(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("Gym Mix", [made_up_track("Anthem")]),
+        ("Party 2024", [made_up_track("Anthem")]),
+        not_owned=("DD Rock 2025.02.04", "Their Mix"),
+    )
+    dj = DJ()
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
+    assert (summary.undated, summary.not_owned) == (2, 2)
+    assert dj.asked == [ConfirmVenueNames(("DD Rock",))]
+    assert dj.odd_names == []
+
+
+def test_each_kind_of_odd_name_is_put_to_the_dj(archive: Archive) -> None:
+    odd = [
+        "DD Rock 07.01.2025",
+        "DD Rock 2025.02.30",
+        "2025.01.21",
+        "DD Rock 2025.01.28 extra",
+        "Pepsi Blues 2025-03-04",
+    ]
+    library = FakeMusicLibrary()
+    for name in odd:
+        library.add(set_playlist(name), [made_up_track("Anthem")])
+    dj = DJ()
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert sorted(question.name for question in dj.odd_names) == sorted(odd)
+
+
+def test_an_odd_name_resolved_as_a_set_is_stored_with_its_corrected_venue_set_date_and_theme(
+    archive: Archive,
+) -> None:
+    library = _library(
+        ("DD Rock 31.10.2025 Halloween", [made_up_track("Thriller")]),
+        ("2025.11.04", [made_up_track("Blue Song")]),
+    )
+    dj = DJ(
+        resolves={
+            "DD Rock 31.10.2025 Halloween": SetName("DD Rock", date(2025, 10, 31), "Halloween"),
+            "2025.11.04": SetName("Pepsi Blues", date(2025, 11, 4), None),
+        }
+    )
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert [
+        (found.venue, found.set_date, found.theme, [track.title for track in _recordings(found)])
+        for found in sets(archive, TODAY)
+    ] == [
+        ("DD Rock", date(2025, 10, 31), "Halloween", ["Thriller"]),
+        ("Pepsi Blues", date(2025, 11, 4), None, ["Blue Song"]),
+    ]
+    assert summary.performed == 2
+    assert dj.asked == [ConfirmVenueNames(("DD Rock", "Pepsi Blues"))]
+
+
+def test_a_playlist_marked_as_not_a_set_is_not_asked_about_again(archive: Archive) -> None:
+    library = _library(
+        ("Best of 2025.01-2025.06", [made_up_track("Anthem")]), ("Best of 2025.07-2025.12", [made_up_track("Anthem")])
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    again = DJ()
+
+    summary = import_from_history(archive, library, again, TODAY)
+
+    assert (again.odd_names, sets(archive, TODAY)) == ([], [])
+    assert summary.not_a_set == 2
+
+
+def test_answers_about_odd_names_given_at_different_imports_are_all_remembered(archive: Archive) -> None:
+    library = _library(("Best of 2025.01-2025.06", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("Best of 2025.07-2025.12"), [made_up_track("Anthem")])
+    import_from_history(archive, library, DJ(), TODAY)
+    again = DJ()
+
+    import_from_history(archive, library, again, TODAY)
+
+    assert again.odd_names == []
+
+
+def test_an_answer_about_an_odd_name_from_one_provider_is_not_taken_for_another(archive: Archive) -> None:
+    library = _library(("Best of 2025.01-2025.06", [made_up_track("Anthem")]))
+    elsewhere = _library(("Best of 2025.01-2025.06", [made_up_track("Anthem")]))
+    elsewhere.provider = "another-provider"
+    import_from_history(archive, library, DJ(), TODAY)
+    asked_elsewhere = DJ()
+    import_from_history(archive, elsewhere, asked_elsewhere, TODAY)
+    again, again_elsewhere = DJ(), DJ()
+
+    import_from_history(archive, library, again, TODAY)
+    import_from_history(archive, elsewhere, again_elsewhere, TODAY)
+
+    assert asked_elsewhere.odd_names == [OddName("Best of 2025.01-2025.06")]
+    assert (again.odd_names, again_elsewhere.odd_names) == ([], [])
+
+
+def test_an_odd_name_left_for_later_is_named_and_asked_about_again(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 07.01.2025", [made_up_track("Anthem")]), ("DD Rock 14.01.2025", [made_up_track("Anthem")])
+    )
+    dj = DJ(resolves={"DD Rock 07.01.2025": None})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+    again = DJ()
+    import_from_history(archive, library, again, TODAY)
+
+    # The odd names after one left for later are still asked about.
+    assert dj.odd_names == [OddName("DD Rock 07.01.2025"), OddName("DD Rock 14.01.2025")]
+    assert summary.odd_names_for_later == ("DD Rock 07.01.2025",)
+    assert again.odd_names == [OddName("DD Rock 07.01.2025")]
+
+
+def test_an_odd_name_resolved_as_a_set_left_out_for_its_venue_is_not_asked_about_again(archive: Archive) -> None:
+    library = _library(("DD Rock 07.01.2025", [made_up_track("Anthem")]))
+    resolved = SetName("DD Rock", date(2025, 1, 7), "Xmas")
+    import_from_history(
+        archive, library, DJ(rejects=frozenset({"DD Rock"}), resolves={"DD Rock 07.01.2025": resolved}), TODAY
+    )
+    again = DJ()
+
+    import_from_history(archive, library, again, TODAY)
+
+    assert again.odd_names == []
+    assert [(found.venue, found.set_date, found.theme) for found in sets(archive, TODAY)] == [
+        ("DD Rock", date(2025, 1, 7), "Xmas")
+    ]
+
+
+def test_a_playlist_renamed_since_its_odd_name_was_answered_is_asked_about_again(archive: Archive) -> None:
+    library = _library(("DD Rock 07.01.2025", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.listed[0] = dataclasses.replace(library.listed[0], name="DD Rock 7.1.2025")
+    again = DJ()
+
+    import_from_history(archive, library, again, TODAY)
+
+    assert again.odd_names == [OddName("DD Rock 7.1.2025")]
+
+
+def test_a_corrected_name_waits_to_be_pushed_to_spotify_and_nothing_is_written_there(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 07.01.2025 Xmas", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
+    )
+    listed = list(library.listed)
+    resolved = SetName("DD Rock", date(2025, 1, 7), "Xmas")
+
+    summary = import_from_history(archive, library, DJ(resolves={"DD Rock 07.01.2025 Xmas": resolved}), TODAY)
+
+    assert renames_waiting(archive) == [WaitingRename("DD Rock 07.01.2025 Xmas", "DD Rock 2025.01.07 (Xmas)")]
+    assert summary.corrected == (WaitingRename("DD Rock 07.01.2025 Xmas", "DD Rock 2025.01.07 (Xmas)"),)
+    assert library.listed == listed
+
+
+def test_renames_waiting_are_listed_by_the_playlists_names(archive: Archive) -> None:
+    library = _library(("Pepsi Blues 1.2.2025", [made_up_track("Anthem")]))
+    resolves = {
+        "Pepsi Blues 1.2.2025": SetName("Pepsi Blues", date(2025, 2, 1), None),
+        "DD Rock 7.1.2025": SetName("DD Rock", date(2025, 1, 7), None),
+    }
+    import_from_history(archive, library, DJ(resolves=resolves), TODAY)
+    library.add(set_playlist("DD Rock 7.1.2025"), [made_up_track("Anthem")])
+
+    import_from_history(archive, library, DJ(resolves=resolves), TODAY)
+
+    assert [rename.name for rename in renames_waiting(archive)] == ["DD Rock 7.1.2025", "Pepsi Blues 1.2.2025"]
+
+
+def test_a_new_theme_is_asked_about_once_and_a_confirmed_theme_is_not_asked_about_again(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2024.12.24 (Xmas)", [made_up_track("Anthem")]),
+        ("DD Rock 2024.10.31 (Halloween)", [made_up_track("Anthem")]),
+        ("DD Rock 2025.10.31 (Halloween)", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+    )
+    dj = DJ()
+    import_from_history(archive, library, dj, TODAY)
+    library.add(set_playlist("DD Rock 2025.12.23 (Xmas)"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2025.04.20 (Easter)"), [made_up_track("Anthem")])
+    again = DJ()
+
+    summary = import_from_history(archive, library, again, TODAY)
+
+    assert dj.asked_themes == [ConfirmThemes(("Halloween", "Xmas"))]
+    # Confirming a new theme doesn't make the DJ's earlier themes count as unconfirmed.
+    assert again.asked_themes == [ConfirmThemes(("Easter",))]
+    assert (summary.performed, summary.unconfirmed_theme) == (2, ())
+
+
+def test_a_set_with_a_theme_the_dj_does_not_confirm_is_left_out_and_asked_about_again(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2024.12.24 (Xmass)", [made_up_track("Anthem")]), ("DD Rock 2025.01.07", [made_up_track("Anthem")])
+    )
+
+    summary = import_from_history(archive, library, DJ(rejects=frozenset({"Xmass"})), TODAY)
+    again = DJ(rejects=frozenset({"Xmass"}))
+    import_from_history(archive, library, again, TODAY)
+
+    assert [found.theme for found in sets(archive, TODAY)] == [None]
+    assert summary.unconfirmed_theme == ("DD Rock 2024.12.24 (Xmass)",)
+    assert again.asked_themes == [ConfirmThemes(("Xmass",))]
+
+
+def test_the_theme_of_a_set_left_out_as_a_duplicate_is_not_asked_about(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2024.12.24", [made_up_track("Anthem")]), ("DD Rock 2024.12.24 (Xmas)", [made_up_track("Anthem")])
+    )
+    dj = DJ()
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_themes == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        SetName("", date(2025, 1, 7), None),
+        SetName(" DD Rock", date(2025, 1, 7), None),
+        SetName("DD Rock", date(2025, 1, 7), "Xmas (late)"),
+        SetName("DD Rock", date(2025, 1, 7), ""),
+    ],
+    ids=["no venue", "venue with a space at one end", "theme with brackets", "empty theme"],
+)
+def test_an_odd_name_resolved_as_a_set_no_set_playlist_could_be_named_for_is_refused_and_nothing_stored(
+    archive: Archive, answer: SetName
+) -> None:
+    library = _library(("DD Rock 07.01.2025", [made_up_track("Anthem")]))
+
+    with pytest.raises(ValueError, match=re.escape("DD Rock 07.01.2025")):
+        import_from_history(archive, library, DJ(resolves={"DD Rock 07.01.2025": answer}), TODAY)
+
+    again = DJ()
+    import_from_history(archive, library, again, TODAY)
+    assert again.odd_names == [OddName("DD Rock 07.01.2025")]
 
 
 def test_two_playlists_for_one_set_are_both_left_out(archive: Archive) -> None:

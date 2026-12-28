@@ -12,6 +12,8 @@ class Playlist:
     name: str
     owner: str
     """The provider's ID for the user who owns the playlist."""
+    owned: bool
+    """Whether the DJ owns it, rather than only following it."""
     change_marker: str
     """Changes whenever the playlist does, so an unchanged marker means an unchanged playlist."""
 
@@ -98,9 +100,9 @@ class MusicLibrary(Protocol):
         ...
 
     def playlists(self) -> list[Playlist | UnreadableListing]:
-        """The playlists the DJ owns, in the provider's order. Playlists the DJ only follows are left out.
+        """The playlists in the DJ's library, those they own and those they only follow, in the provider's order.
 
-        An entry that can't be read is listed as unreadable, unless it's known to be someone else's.
+        An entry that can't be read is listed as unreadable, unless it's known to be someone else's: then it's left out.
         """
         ...
 

@@ -7,13 +7,16 @@ from pathlib import Path
 
 import platformdirs
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
+from alembic.config import Config
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import Table, text
+from sqlalchemy import URL, Table, create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.schema import SchemaItem
 
+import setledger
 from setledger.storage import Base, StorageError, open_archive
 
 
@@ -57,6 +60,27 @@ def test_an_archive_from_before_a_migration_is_backed_up_and_then_migrated(tmp_p
     [backup] = _backups(tmp_path)
     assert _tables(backup) == {"kept_from_before"}
     assert {"kept_from_before", "sets"} <= _tables(database)
+
+
+def test_the_themes_of_sets_archived_before_themes_were_confirmed_count_as_confirmed(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    config = Config()
+    config.set_main_option("script_location", str(Path(setledger.__file__).parent / "migrations"))
+    engine = create_engine(URL.create("sqlite", database=str(database)))
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0001")
+    engine.dispose()
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.execute("INSERT INTO venues (id, name) VALUES (1, 'DD Rock')")
+        connection.executemany(
+            "INSERT INTO sets (venue_id, set_date, theme) VALUES (1, ?, ?)",
+            [("2024-12-24", "Xmas"), ("2025-12-23", "Xmas"), ("2025-01-07", None)],
+        )
+        connection.commit()
+
+    with open_archive(database) as archive:
+        assert archive.theme_names() == {"Xmas"}
 
 
 def test_an_archive_already_up_to_date_is_opened_without_a_backup(tmp_path: Path) -> None:

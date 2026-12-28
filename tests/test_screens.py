@@ -215,6 +215,62 @@ def test_import_prompts_for_each_new_venue_name_and_prints_a_summary(
     )
 
 
+def test_import_prompts_for_an_odd_name_and_a_new_theme_and_prints_what_it_skipped_and_corrected(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 24.12.2020 Xmas"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.10.31 (Halloweeen)"), [made_up_track("Anthem")])
+    library.add(set_playlist("Pepsi Blues 1.2.2020"), [made_up_track("Anthem")])
+    library.add(set_playlist("Best of 2020.01-2020.06"), [made_up_track("Anthem")])
+    library.add(set_playlist("Gym Mix"), [made_up_track("Anthem")])
+    library.add(set_playlist("Party Mix"), [made_up_track("Anthem")])
+    library.add(set_playlist("Their Mix", owner="another-dj"), [made_up_track("Anthem")])
+    answers = ["n", "y", "DD Rock", "24.12.2020", "2020.12.24", "(Xmas)", "Xmas", "later", "y", "n", "y"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
+
+    main(["import"], library=library)
+
+    odd = "looks like a set playlist's, but doesn't fit \"<venue> <YYYY.MM.DD> (<theme>)\". Is it a set? [y/n/later] "
+    assert capsys.readouterr().out == (
+        f'"Best of 2020.01-2020.06" {odd}'
+        f'"DD Rock 24.12.2020 Xmas" {odd}'
+        "  Venue: "
+        "  Set date (YYYY.MM.DD): "
+        '  "24.12.2020" isn\'t a date written YYYY.MM.DD.\n'
+        "  Set date (YYYY.MM.DD): "
+        "  Theme (leave empty for none): "
+        "  A theme can't hold brackets.\n"
+        "  Theme (leave empty for none): "
+        f'"Pepsi Blues 1.2.2020" {odd}'
+        'Is "DD Rock" a standard venue name? [y/n] '
+        'Is "Halloweeen" a theme? [y/n] '
+        'Is "Xmas" a theme? [y/n] '
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Left out 1 set playlist with a theme you didn't confirm:\n"
+        '  "DD Rock 2020.10.31 (Halloweeen)"\n'
+        "Left out 1 playlist with an odd name, to resolve at the next import:\n"
+        '  "Pepsi Blues 1.2.2020"\n'
+        "Imported 1 set playlist under a corrected name, to be renamed in Spotify once SetLedger can change playlists:\n"
+        '  "DD Rock 24.12.2020 Xmas" as "DD Rock 2020.12.24 (Xmas)"\n'
+        "Skipped 2 playlists with no date, 1 you marked as not a set and 1 you don't own.\n"
+    )
+
+
+def test_import_summary_counts_one_kind_of_skipped_playlist_on_its_own(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("Their Mix", owner="another-dj"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    main(["import"], library=library)
+
+    assert (
+        capsys.readouterr().out == "Imported 0 performed sets and 0 planned sets.\nSkipped 1 playlist you don't own.\n"
+    )
+
+
 def test_import_summary_counts_sets_already_archived_and_duplicates(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

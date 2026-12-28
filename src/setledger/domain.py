@@ -12,6 +12,11 @@ _SET_NAME = re.compile(
 )
 
 
+# Something a name may give as a date in any format: three groups of digits split by dots, dashes or slashes, or eight
+# digits in a row. A year alone isn't a date.
+_DATE_LIKE = re.compile(r"(?<![0-9])(?:[0-9]{1,4}[./-][0-9]{1,2}[./-][0-9]{1,4}|[0-9]{8})(?![0-9])")
+
+
 @dataclass(frozen=True)
 class SetName:
     """What a set playlist's name says about its set."""
@@ -19,6 +24,11 @@ class SetName:
     venue: str
     set_date: date
     theme: str | None
+
+    def playlist_name(self) -> str:
+        """The name a set playlist for this set has: `<venue> <YYYY.MM.DD>`, with ` (<theme>)` for a themed set."""
+        theme = "" if self.theme is None else f" ({self.theme})"
+        return f"{self.venue} {self.set_date:%Y.%m.%d}{theme}"
 
 
 def parse_set_name(name: str) -> SetName | None:
@@ -31,6 +41,16 @@ def parse_set_name(name: str) -> SetName | None:
     except ValueError:
         return None
     return SetName(venue=match["venue"], set_date=set_date, theme=match["theme"])
+
+
+def has_date(name: str) -> bool:
+    """Whether a playlist's name holds anything like a date, in any format and whether or not it's a possible one."""
+    return _DATE_LIKE.search(name) is not None
+
+
+@dataclass(frozen=True)
+class NotASet:
+    """The DJ's answer that a playlist whose name looks like a set's isn't one."""
 
 
 class Status(StrEnum):

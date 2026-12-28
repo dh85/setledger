@@ -20,3 +20,12 @@ changes = [
 [[harmless]]
 reason = "SQLite reads keywords whatever their case, so a transaction begins either way."
 changes = [['connection.exec_driver_sql("BEGIN")', 'connection.exec_driver_sql("begin")']]
+
+[[harmless]]
+reason = "Archive.remember_odd_names writes an answer's venue and set date together, so both are None or neither is."
+changes = [
+    [
+        "if row.venue is None or row.set_date is None:",
+        "if row.venue is None and row.set_date is None:",
+    ],
+]

@@ -30,6 +30,7 @@ def playlist(number: int, owner: str = DJ) -> Playlist:
         id=f"playlist{number}",
         name=f"DD Rock 2026.01.{number % 28 + 1:02}",
         owner=owner,
+        owned=owner == DJ,
         change_marker=f"marker{number}",
     )
 
@@ -89,12 +90,16 @@ def test_lists_the_djs_own_playlists_across_pages(library: Library) -> None:
     assert library.library.playlists() == owned
 
 
-def test_leaves_out_playlists_the_dj_only_follows(library: Library) -> None:
+def test_lists_playlists_the_dj_only_follows_as_not_owned(library: Library) -> None:
     library.add(playlist(1), [])
     library.add(playlist(2, owner="another-user"), [])
     library.add(playlist(3), [])
 
-    assert library.library.playlists() == [playlist(1), playlist(3)]
+    assert [(found.id, found.owned) for found in library.library.playlists() if isinstance(found, Playlist)] == [
+        ("playlist1", True),
+        ("playlist2", False),
+        ("playlist3", True),
+    ]
 
 
 def test_lists_no_playlists_when_the_dj_has_none(library: Library) -> None:

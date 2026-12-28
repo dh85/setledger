@@ -43,6 +43,13 @@ The date of the night a set started, even when it ran past midnight.
 An optional label for a special night, such as Xmas or Halloween. It doesn't change which set it is.
 _Avoid_: Tag, event
 
+**Odd name**:
+A playlist name that holds a date but doesn't name a set exactly as `<venue> <YYYY.MM.DD>[ (<theme>)]`: another date format, an impossible date, no venue, or extra text. The DJ says which set it is, or that it isn't a set, and the answer is kept while the playlist keeps that name. A name with no date isn't an odd name: the playlist isn't a set.
+_Avoid_: Near-miss (a near-miss is a question about grouping recordings into songs)
+
+**Corrected name**:
+The name SetLedger gives a set's playlist when the playlist's own name doesn't name the set exactly, waiting to be pushed to the provider until SetLedger can change its playlists.
+
 **Duplicate set**:
 Two sets, or a set and an incoming one, for the same venue and set date. Only the DJ decides which one is right.
 
