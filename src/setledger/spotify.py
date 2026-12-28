@@ -90,8 +90,9 @@ def _mapping(fields: dict[str, object], key: str, path: str) -> dict[str, object
     return value
 
 
-# Spotify has dropped fields before: external_ids went in February 2026 and came back in March. So a detail only the
-# archive needs is unknown when it's missing, rather than failing the track list. One that's there is still checked.
+# Spotify has dropped fields before: external_ids went in February 2026 and came back in March. So a detail the track
+# list doesn't show is unknown when it's missing or null, rather than failing the track list. One that's there is
+# still checked.
 
 
 def _detail(fields: dict[str, object], key: str, path: str) -> str | None:
@@ -129,7 +130,7 @@ def _item(entry: object) -> Item:
         raise _Malformed("item")
     kind = _string(item, "type", "type")
     if kind == "episode":
-        return Episode(title=_string(item, "name", "name"))
+        return Episode(title=_detail(item, "name", "name"))
     if kind != "track":
         # Another kind of item, such as an audiobook chapter, isn't music SetLedger can play.
         return UnavailableItem()
@@ -143,11 +144,11 @@ def _track(item: dict[str, object]) -> Track:
         raise _Malformed("artists")
     artists = tuple(_artist(index, artist) for index, artist in enumerate(credited))
     local = item.get("is_local")
-    if not isinstance(local, bool):
+    if local is not None and not isinstance(local, bool):
         raise _Malformed("is_local")
     identifier = _detail(item, "id", "id")
     duration = item.get("duration_ms")
-    if not isinstance(duration, int) or isinstance(duration, bool) or duration < 0:
+    if duration is not None and (not isinstance(duration, int) or isinstance(duration, bool) or duration < 0):
         raise _Malformed("duration_ms")
     isrc = _detail(_details(item, "external_ids", "external_ids"), "isrc", "external_ids.isrc")
     released = _detail(_details(item, "album", "album"), "release_date", "album.release_date")
@@ -243,9 +244,9 @@ class SpotifyMusicLibrary:
     def playlists(self) -> list[Playlist]:
         with _reporting():
             profile = self._client.current_user()
+            if not isinstance(profile, dict) or not isinstance(profile.get("id"), str):
+                raise SourceError("Spotify sent the signed-in user's profile in an unexpected shape")
             entries = self._entries(self._client.current_user_playlists(), "a page of playlists")
-        if not isinstance(profile, dict) or not isinstance(profile.get("id"), str):
-            raise SourceError("Spotify sent the signed-in user's profile in an unexpected shape")
         listed = [
             _at(position, entry, _playlist, "playlist {} of the user's playlists")
             for position, entry in enumerate(entries, start=1)

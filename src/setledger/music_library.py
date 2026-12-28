@@ -37,20 +37,23 @@ class Track:
     """The provider's ID for the recording. None when it's unknown, as for a local file."""
     isrc: str | None
     """None when it's unknown."""
-    duration_ms: int
+    duration_ms: int | None
+    """None when it's unknown."""
     release_date: str | None
     """When the recording's album came out, as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, whichever the provider knows.
 
     None when it's unknown.
     """
-    local: bool
+    local: bool | None
+    """Whether the track is a local file. None when it's unknown."""
 
 
 @dataclass(frozen=True)
 class Episode:
     """A podcast episode in a playlist."""
 
-    title: str
+    title: str | None
+    """None when it's unknown."""
 
 
 @dataclass(frozen=True)

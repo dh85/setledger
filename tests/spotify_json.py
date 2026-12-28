@@ -38,7 +38,7 @@ def track_entry(title: str) -> Json:
     return {"item": track(title, "Artist")}
 
 
-def episode(title: str) -> Json:
+def episode(title: str | None) -> Json:
     return {"type": "episode", "name": title, "is_local": False, "show": {"name": "A podcast"}}
 
 
@@ -134,7 +134,7 @@ def serve_answers(url: str, *bodies: object) -> None:
 
 def page(playlist_id: str, items: Sequence[Json | None], offset: int) -> Json:
     """The page of a playlist's items starting at offset, shaped like Spotify's."""
-    entries = [{"item": item, "is_local": bool(item and item["is_local"])} for item in items]
+    entries = [{"item": item, "is_local": bool(item and item.get("is_local"))} for item in items]
     return pages(f"{API}/playlists/{playlist_id}/items", entries, offset)
 
 

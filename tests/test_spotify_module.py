@@ -138,12 +138,9 @@ MALFORMED_ITEMS = {
     "artist name not a string": (_track_with(artists=[{"name": 7, "id": "artist1"}]), "artists[0].name"),
     "later artist malformed": (_track_with(artists=[DAFT_PUNK, {"name": ["Justice"], "id": "a2"}]), "artists[1].name"),
     "artist ID not a string": (_track_with(artists=[{"name": "Daft Punk", "id": 7}]), "artists[0].id"),
-    "no is_local": (_track_with(is_local=MISSING), "is_local"),
     "is_local not a boolean": (_track_with(is_local="false"), "is_local"),
     "ID not a string": (_track_with(id=7), "id"),
     "local file ID not a string": (_local_with(id=7), "id"),
-    "no duration": (_track_with(duration_ms=MISSING), "duration_ms"),
-    "null duration": (_track_with(duration_ms=None), "duration_ms"),
     "duration not a number": (_track_with(duration_ms="200000"), "duration_ms"),
     "duration a fraction": (_track_with(duration_ms=200000.5), "duration_ms"),
     "duration a boolean": (_track_with(duration_ms=True), "duration_ms"),
@@ -158,7 +155,6 @@ MALFORMED_ITEMS = {
     "release date with a short day": (_track_with(album={"release_date": "2001-03-1"}), "album.release_date"),
     "release date with more": (_track_with(album={"release_date": "2001-03-12T00:00"}), "album.release_date"),
     "release date with text first": (_track_with(album={"release_date": "c. 2001"}), "album.release_date"),
-    "episode with no title": ({"item": _with(episode("Episode 1"), name=MISSING)}, "name"),
     "episode title not a string": ({"item": episode("Episode 1") | {"name": 1}}, "name"),
 }
 
@@ -249,6 +245,10 @@ UNKNOWN_DETAILS = {
     "no external IDs": (_track_item(external_ids=MISSING), "isrc"),
     "no album": (_track_item(album=MISSING), "release_date"),
     "no release date": (_track_item(album={"name": "Discovery"}), "release_date"),
+    "no duration": (_track_item(duration_ms=MISSING), "duration_ms"),
+    "null duration": (_track_item(duration_ms=None), "duration_ms"),
+    "no is_local": (_track_item(is_local=MISSING), "local"),
+    "null is_local": (_track_item(is_local=None), "local"),
 }
 
 
@@ -275,7 +275,7 @@ def test_an_artist_with_no_id_has_none() -> None:
 
 
 @responses.activate
-def test_keeps_a_track_with_no_duration() -> None:
+def test_keeps_a_local_file_with_a_zero_duration() -> None:
     serve(_local_item(duration_ms=0))
 
     [found] = source().items(PLAYLIST_ID)
@@ -334,6 +334,14 @@ def test_reads_an_episode() -> None:
     serve(episode("Episode 1"), track("One More Time", "Daft Punk"))
 
     assert source().items(PLAYLIST_ID)[0] == Episode("Episode 1")
+
+
+@pytest.mark.parametrize("title", [MISSING, None], ids=["no title", "null title"])
+@responses.activate
+def test_an_episode_with_no_title_has_none(title: object) -> None:
+    serve(_with(episode("Episode 1"), name=title))
+
+    assert source().items(PLAYLIST_ID)[0] == Episode(None)
 
 
 @responses.activate
@@ -547,6 +555,7 @@ def test_a_malformed_profile_is_a_source_error(profile: object) -> None:
         source().playlists()
 
     assert str(error.value) == "Spotify sent the signed-in user's profile in an unexpected shape"
+    assert len(responses.calls) == 1
 
 
 @pytest.mark.parametrize("body", MALFORMED_PAGES.values(), ids=MALFORMED_PAGES.keys())
