@@ -1,8 +1,110 @@
-# Spotify Playlist
+# SetLedger
 
-Turns a Spotify playlist into a track list of now-playing lines for display as TextMeshPro rich text.
+A DJ's archive of performed sets, and a planner for new ones that avoids repeats and keeps sets fresh. Spotify is the first provider. It also turns a playlist into a track list of now-playing lines for display as TextMeshPro rich text.
+
+Only the track list exists in the code so far. The rest is agreed in `docs/setledger-decisions.md` but not yet built.
 
 ## Language
+
+### Sets
+
+**Venue**:
+A place where the DJ plays sets, known by one standard name, such as DD Rock, Pepsi Blues or Peaches & Cream.
+_Avoid_: Club, location, gig
+
+**Set**:
+An ordered selection of tracks for one DJ performance at one venue on one set date. A venue has at most one set per set date.
+_Avoid_: Setlist, gig, playlist (a playlist is where a set may come from, not the set itself)
+
+**Performed set**:
+A set that has been played, in exactly the order it was played.
+
+**Planned set**:
+A set prepared for a performance that hasn't happened yet. It becomes a performed set once its set date has passed.
+
+**Dedication set**:
+A set devoted to one artist, so that artist appears more than once. Rare.
+
+**Direction**:
+The musical style a planned set leans towards, such as alt rock or metal, chosen to differ from the venue's recent sets.
+_Avoid_: Theme (a theme is a special night's label), genre (one direction can span several)
+
+**Set length**:
+The time the DJ has for a set. A planned set's recordings must fit within it.
+
+**Slot**:
+Where the DJ's set falls in the night's line-up: first, middle or last. The first slot starts quiet for its first 15 to 20 minutes.
+_Avoid_: Position (a track has a position in a set)
+
+**Set date**:
+The date of the night a set started, even when it ran past midnight.
+
+**Theme**:
+An optional label for a special night, such as Xmas or Halloween. It doesn't change which set it is.
+_Avoid_: Tag, event
+
+**Duplicate set**:
+Two sets, or a set and an incoming one, for the same venue and set date. Only the DJ decides which one is right.
+
+**Recording**:
+One specific version of a song, such as the radio edit, the extended mix or a remaster.
+_Avoid_: Version, mix (as names for this concept)
+
+**Song**:
+A piece of music by particular artists, grouping every recording of it. A cover or a live version is a separate song.
+_Avoid_: Tune
+
+**Lead artist**:
+The first artist credited on a recording. Only the one-artist-per-set rule uses it. Everywhere else, all of a track's artists count equally.
+
+**Request**:
+A song a guest asks for during a set. Requests are played, so they end up in the performed set, but they aren't recorded as requests.
+
+**Repeat**:
+A song in a planned set that is also in one of the venue's eight most recent performed sets, in an earlier planned set there, or, for a themed set, in that venue's previous sets with the same theme (two by default).
+
+**Fresh**:
+A song not played recently at any venue. The longer since it was last played, the fresher it is.
+
+**Unplayed**:
+A song the DJ has never played in any set, however old it is.
+_Avoid_: New (ambiguous: say unplayed or new release)
+
+**New release**:
+A song first released recently.
+_Avoid_: New
+
+**Rediscovery**:
+A fresh song the DJ has played before.
+
+**Mainstream**:
+A song widely known to the public, by how many people listen to it overall.
+_Avoid_: Hit, popular (when what you mean is popular with your crowd)
+
+**Deep cut**:
+A song that isn't one of its artist's hits, by how many people listen to it compared with that artist's best-known song. A cult band's biggest song is neither mainstream nor a deep cut.
+
+**Artist**:
+A performer credited on recordings, known to SetLedger as one artist whichever provider credits them. Two bands with the same name are different artists.
+
+**Stand-in**:
+Another recording of a song that replaces, in a set's Spotify playlist, a recording Spotify no longer has. The set still records the original as played.
+
+**No longer available**:
+A track Spotify no longer has, which the DJ has marked as having no stand-in. It stays in the set as played.
+
+**Unknown track**:
+A position in a set whose recording Spotify no longer has and SetLedger never knew.
+
+**Archive**:
+Every performed set, kept as a trusted record of what has been played.
+_Avoid_: History (as a name for the store)
+
+**Provider**:
+A music service or piece of DJ software that SetLedger keeps sets in step with. Spotify is the first.
+_Avoid_: Source, platform, integration
+
+### Track lists
 
 **Playlist**:
 A Spotify playlist the signed-in user can read, named by its URL, `spotify:playlist:` URI or bare ID.
@@ -12,14 +114,13 @@ One entry in a playlist, in playlist order: a track, an episode or an unavailabl
 _Avoid_: Entry, song
 
 **Track**:
-A music item with a title and one or more artists. Local files count as tracks.
-_Avoid_: Song
+A music item with a title and one or more artists, at its place in a playlist or set. It plays one recording. Local files count as tracks.
 
 **Episode**:
 A podcast episode in a playlist. Episodes are left out of the track list.
 
 **Unavailable item**:
-An item Spotify returns with no content, for example because it was removed. Left out of the track list.
+An item Spotify returns with no content, for example because it was removed. Left out of the track list. In the archive, its position is kept.
 
 **Artists**:
 Every named artist credited on a track, in Spotify's order, joined with `, `. A local file's artist can have no name, and is left out.

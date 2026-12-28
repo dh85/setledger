@@ -4,7 +4,7 @@ A command-line app that prints a Spotify playlist as a track list of now-playing
 
 ## Setup
 
-It runs on Linux, macOS and Windows, with Python 3.15; CI tests all three. You need [uv](https://docs.astral.sh/uv/), which fetches Python 3.15 if you don't have it. If you use [mise](https://mise.jdx.dev/), this installs the right versions of uv and Python, along with the GitHub CLI:
+It runs on Linux, macOS and Windows, with Python 3.15. CI tests Linux and Windows on every pull request, and all three on `main` and weekly. You need [uv](https://docs.astral.sh/uv/), which fetches Python 3.15 if you don't have it. If you use [mise](https://mise.jdx.dev/), this installs the right versions of uv and Python, along with the GitHub CLI:
 
 ```sh
 mise install
