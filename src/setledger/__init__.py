@@ -18,6 +18,7 @@ from setledger.operations import (
     OddName,
     Reading,
     ReplaceUnavailable,
+    ThemeSpelling,
     VenueSpelling,
     import_from_history,
 )
@@ -86,6 +87,11 @@ class _TerminalAsker:
         print(f'Is "{_one_line(question.name)}" another spelling of one of these venues?')
         chosen = _numbered([_one_line(venue) for venue in question.venues])
         return None if chosen is None else question.venues[chosen]
+
+    def resolve_theme_spelling(self, question: ThemeSpelling) -> str | None:
+        print(f'Is "{_one_line(question.theme)}" another spelling of one of these themes?')
+        chosen = _numbered([_one_line(theme) for theme in question.themes])
+        return None if chosen is None else question.themes[chosen]
 
     def resolve_duplicate_set(self, question: DuplicateSet) -> int | None:
         written = written_set_date(question.set_date)

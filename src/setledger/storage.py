@@ -66,6 +66,17 @@ class ThemeRow(Base):
     """A theme the DJ has confirmed."""
 
 
+class ThemeSpellingRow(Base):
+    """Another spelling of a theme, such as a typo, that the DJ has said is that theme."""
+
+    __tablename__ = "theme_spellings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+    theme_id: Mapped[int] = mapped_column(ForeignKey("themes.id"))
+    theme: Mapped[ThemeRow] = relationship(lazy="selectin")
+
+
 class ArtistRow(Base):
     __tablename__ = "artists"
 
@@ -333,6 +344,18 @@ class Archive:
     def add_themes(self, names: Iterable[str]) -> None:
         with self._session() as session, session.begin():
             session.add_all(ThemeRow(name=name) for name in names)
+
+    def theme_spellings(self) -> dict[str, str]:
+        """Each other spelling of a theme the DJ has resolved, with the theme."""
+        with self._session() as session:
+            return {row.name: row.theme.name for row in session.scalars(select(ThemeSpellingRow))}
+
+    def add_theme_spellings(self, spellings: Iterable[tuple[str, str]]) -> None:
+        """Remember other spellings of themes, each with a theme the DJ has confirmed."""
+        with self._session() as session, session.begin():
+            for name, theme in spellings:
+                found = session.scalars(select(ThemeRow).where(ThemeRow.name == theme)).one()
+                session.add(ThemeSpellingRow(name=name, theme=found))
 
     def has_set(self, name: SetName) -> bool:
         """Whether the archive already holds a set for the venue and set date."""

@@ -243,6 +243,32 @@ def test_import_prompts_for_a_venue_spelling_until_it_has_a_venues_number_and_pr
     )
 
 
+def test_import_prompts_for_a_theme_spelling_and_prints_the_corrected_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2019.12.24 (Xmas)"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\n"))
+    main(["import"], library=library)
+    library.add(set_playlist("DD Rock 2020.12.24 (Xmass)"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("n\nXmas\n1\n"))
+    capsys.readouterr()
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        'Is "Xmass" a theme? [y/n] '
+        'Is "Xmass" another spelling of one of these themes?\n'
+        "  1. Xmas\n"
+        "Its number, or later: "
+        "Its number, or later: "
+        "Imported 1 performed set and 0 planned sets.\n"
+        "1 set playlist already in the archive.\n"
+        "Imported 1 set playlist under a corrected name, to be renamed in Spotify once SetLedger can change playlists:\n"
+        '  "DD Rock 2020.12.24 (Xmass)" as "DD Rock 2020.12.24 (Xmas)"\n'
+    )
+
+
 def test_import_prompts_for_a_duplicate_set_and_names_the_playlists_not_chosen(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -318,7 +344,7 @@ def test_import_prompts_for_an_odd_name_and_a_new_theme_and_prints_what_it_skipp
     library.add(set_playlist("Gym Mix"), [made_up_track("Anthem")])
     library.add(set_playlist("Party Mix"), [made_up_track("Anthem")])
     library.add(set_playlist("Their Mix", owner="another-dj"), [made_up_track("Anthem")])
-    answers = ["n", "y", "DD Rock", "24.12.2020", "2020.12.24", "(Xmas)", "Xmas", "y", "later", "y", "n", "y"]
+    answers = ["n", "y", "DD Rock", "24.12.2020", "2020.12.24", "(Xmas)", "Xmas", "y", "later", "y", "n", "y", "later"]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
 
     main(["import"], library=library)
@@ -339,6 +365,9 @@ def test_import_prompts_for_an_odd_name_and_a_new_theme_and_prints_what_it_skipp
         'Is "DD Rock" a standard venue name? [y/n] '
         'Is "Halloweeen" a theme? [y/n] '
         'Is "Xmas" a theme? [y/n] '
+        'Is "Halloweeen" another spelling of one of these themes?\n'
+        "  1. Xmas\n"
+        "Its number, or later: "
         "Imported 1 performed set and 0 planned sets.\n"
         "Left out 1 set playlist with a theme you didn't confirm:\n"
         '  "DD Rock 2020.10.31 (Halloweeen)"\n'

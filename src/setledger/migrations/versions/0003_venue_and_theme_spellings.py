@@ -1,5 +1,5 @@
-"""Venue spellings: other spellings of a venue's name, such as a typo or a former name, that the DJ has said are that
-venue.
+"""Venue and theme spellings: other spellings of a venue's name, such as a typo or a former name, or of a theme, that
+the DJ has said are that venue or theme.
 
 Revision ID: 0003
 Revises: 0002
@@ -23,4 +23,13 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["venue_id"], ["venues.id"], name=op.f("fk_venue_spellings_venue_id_venues")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_venue_spellings")),
         sa.UniqueConstraint("name", name=op.f("uq_venue_spellings_name")),
+    )
+    op.create_table(
+        "theme_spellings",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("theme_id", sa.Integer(), nullable=False),
+        sa.ForeignKeyConstraint(["theme_id"], ["themes.id"], name=op.f("fk_theme_spellings_theme_id_themes")),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_theme_spellings")),
+        sa.UniqueConstraint("name", name=op.f("uq_theme_spellings_name")),
     )

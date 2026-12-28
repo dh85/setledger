@@ -74,6 +74,21 @@ class VenueSpelling:
 
 
 @dataclass(frozen=True)
+class ThemeSpelling:
+    """The DJ didn't confirm this theme. Is it another spelling of a theme they use, such as a typo?
+
+    If the DJ says which theme it is, its sets are given that theme, waiting for their playlists to be renamed in the
+    provider, and the spelling is remembered. Or they leave it for later: then its sets are left out, and it's asked
+    about again at the next import.
+    """
+
+    theme: str
+    """The theme as the set playlists spell it."""
+    themes: tuple[str, ...]
+    """Every theme the DJ has confirmed, the most like it first."""
+
+
+@dataclass(frozen=True)
 class DuplicateSet:
     """These new playlists all name one set, the venue's on the set date. Which of them is the set?
 
@@ -85,7 +100,7 @@ class DuplicateSet:
     """The set's standard venue name."""
     set_date: date
     names: tuple[str, ...]
-    """The playlists' names, in alphabetical order."""
+    """The playlists' names, ordered by name and then by ID."""
     ids: tuple[str, ...]
     """The provider's IDs for the playlists, in the same order, to tell apart two with one name."""
 
@@ -117,6 +132,13 @@ class Asker(Protocol):
         """The standard name of the venue the spelling is, or None to decide later.
 
         It must be one of the question's venues. The import refuses any other with a ValueError, and stores nothing.
+        """
+        ...
+
+    def resolve_theme_spelling(self, question: ThemeSpelling) -> str | None:
+        """The confirmed theme the spelling is, or None to decide later.
+
+        It must be one of the question's themes. The import refuses any other with a ValueError, and stores nothing.
         """
         ...
 
@@ -158,7 +180,8 @@ class ImportSummary:
     unconfirmed_venue: tuple[str, ...]
     """Set playlists left out because the DJ didn't confirm their venue name, by name."""
     duplicates: tuple[str, ...]
-    """Set playlists left out because another new playlist names the same set and the DJ left it for later, by name."""
+    """Set playlists left out because another new playlist names the same set, by name: the DJ left choosing for later,
+    or the playlist they chose wasn't imported this time. Either way they're asked to choose at the next import."""
     changed_since_import: int
     """Set playlists in the archive that have changed in the provider since they were imported."""
     set_already_archived: tuple[str, ...] = ()
@@ -266,15 +289,11 @@ def import_from_history(
         confirmed = ask.confirm_venue_names(ConfirmVenueNames(proposed)) & set(proposed)
         known |= confirmed
     # A name the DJ didn't confirm may be another spelling of a venue's. With no standard name, it can't be.
-    new_spellings: list[tuple[str, str]] = []
-    for spelling in (name for name in proposed if name not in confirmed and known):
-        venues = tuple(sorted(sorted(known), key=lambda venue: _likeness(spelling, venue), reverse=True))
-        venue = ask.resolve_venue_spelling(VenueSpelling(spelling, venues))
-        if venue is None:
-            continue
-        if venue not in known:
-            raise ValueError(f"{venue!r}, given for the venue spelling {spelling!r}, isn't a standard venue name")
-        new_spellings.append((spelling, venue))
+    new_spellings = _resolve_spellings(
+        [name for name in proposed if name not in confirmed],
+        known,
+        lambda spelling, venues: ask.resolve_venue_spelling(VenueSpelling(spelling, venues)),
+    )
     resolved = dict(new_spellings)
     candidates = [
         (dataclasses.replace(name, venue=resolved[name.venue]) if name.venue in resolved else name, playlist)
@@ -314,12 +333,20 @@ def import_from_history(
     }
     new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in left_out]
     # A theme is asked about only for a set that would otherwise be imported now.
+    # A spelling the DJ has said is a theme's is given that theme, without asking again.
+    new = _respelled_themes(new, archive.theme_spellings())
     known_themes = archive.theme_names()
     new_themes = tuple(sorted({name.theme for name, _ in new if name.theme is not None} - known_themes))
     confirmed_themes: frozenset[str] = frozenset()
     if new_themes:
         confirmed_themes = ask.confirm_themes(ConfirmThemes(new_themes)) & set(new_themes)
         known_themes |= confirmed_themes
+    new_theme_spellings = _resolve_spellings(
+        [theme for theme in new_themes if theme not in confirmed_themes],
+        known_themes,
+        lambda spelling, themes: ask.resolve_theme_spelling(ThemeSpelling(spelling, themes)),
+    )
+    new = _respelled_themes(new, dict(new_theme_spellings))
     unconfirmed_theme = [
         playlist for name, playlist in new if name.theme is not None and name.theme not in known_themes
     ]
@@ -329,6 +356,7 @@ def import_from_history(
     archive.add_venues(sorted(confirmed))
     archive.add_venue_spellings(new_spellings)
     archive.add_themes(sorted(confirmed_themes))
+    archive.add_theme_spellings(new_theme_spellings)
     # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
     # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
     # the import rather than wait on every playlist left.
@@ -395,9 +423,42 @@ def import_from_history(
     return summary()
 
 
-def _likeness(spelling: str, venue: str) -> float:
-    """How alike a spelling and a venue's standard name are, from 0 to 1, whatever their case."""
-    return SequenceMatcher(None, spelling.casefold(), venue.casefold()).ratio()
+def _resolve_spellings(
+    unconfirmed: list[str],
+    known: set[str],
+    resolve: Callable[[str, tuple[str, ...]], str | None],
+) -> list[tuple[str, str]]:
+    """Each name the DJ didn't confirm that they say is another spelling of a known one, with the known one.
+
+    Each is put to the DJ with every known name, the most like it first. With no known name, nothing can be.
+    """
+    if not known:
+        return []
+    resolved: list[tuple[str, str]] = []
+    for spelling in unconfirmed:
+        likely = tuple(sorted(sorted(known), key=lambda name: _likeness(spelling, name), reverse=True))
+        answer = resolve(spelling, likely)
+        if answer is None:
+            continue
+        if answer not in known:
+            raise ValueError(f"{answer!r}, given for the spelling {spelling!r}, isn't one of the names asked about")
+        resolved.append((spelling, answer))
+    return resolved
+
+
+def _respelled_themes(
+    found: list[tuple[SetName, Playlist]], spellings: dict[str, str]
+) -> list[tuple[SetName, Playlist]]:
+    """The sets with each theme spelled another way given the theme that spelling is."""
+    return [
+        (dataclasses.replace(name, theme=spellings[name.theme]) if name.theme in spellings else name, playlist)
+        for name, playlist in found
+    ]
+
+
+def _likeness(spelling: str, name: str) -> float:
+    """How alike a spelling and a known name are, from 0 to 1, whatever their case."""
+    return SequenceMatcher(None, spelling.casefold(), name.casefold()).ratio()
 
 
 def _names(playlists: list[Playlist]) -> tuple[str, ...]:
