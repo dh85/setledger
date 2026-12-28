@@ -124,7 +124,7 @@ Another recording of a song with no preferred recording, which replaces, in a se
 A track Spotify no longer has, of a song with no preferred recording, which the DJ has marked as having no stand-in. It stays in the set as played.
 
 **Unknown track**:
-A position in a set whose recording Spotify no longer has and SetLedger never knew.
+A position in a set whose recording Spotify no longer has and SetLedger never knew, such as an unavailable item kept when a set is imported.
 
 **Archive**:
 Every performed set, kept as a trusted record of the songs played, in the order they were played. Where a song has a preferred recording, the set shows that recording, not necessarily the one played.
@@ -147,10 +147,10 @@ _Avoid_: Entry, song
 A music item with a title and one or more artists, at its place in a playlist or set. It plays one recording. Local files count as tracks.
 
 **Episode**:
-A podcast episode in a playlist. Episodes are left out of the track list. In the archive, its position is kept as an episode, with its title.
+A podcast episode in a playlist. Episodes are left out of the track list. On import, the DJ is asked about each one in a set playlist: if it's part of the set, its position is kept in the archive as an episode, with its title; if it's a mistake, it's left out.
 
 **Unavailable item**:
-An item Spotify returns with no content, for example because it was removed. Left out of the track list. On import, the DJ is asked whether they'll replace it in Spotify: if so, the set waits for the next import; if not, its position is kept in the archive, recorded as not available on Spotify.
+An item Spotify returns with no content, for example because it was removed. Left out of the track list. On import, the DJ is asked whether they'll replace it in Spotify: if so, the set waits for the next import; if not, its position is kept in the archive as an unknown track, and the import reports it.
 
 **Artists**:
 Every named artist credited on a track, in Spotify's order, joined with `, `. A local file's artist can have no name, and is left out.

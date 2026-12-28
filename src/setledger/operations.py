@@ -12,7 +12,14 @@ from typing import Protocol
 
 from setledger import domain
 from setledger.domain import NotASet, SetName, Status, has_date, parse_set_name, status_on
-from setledger.music_library import MusicLibrary, Playlist, UnavailableItem, UnreadableListing, UnreadablePlaylist
+from setledger.music_library import (
+    Episode,
+    MusicLibrary,
+    Playlist,
+    UnavailableItem,
+    UnreadableListing,
+    UnreadablePlaylist,
+)
 from setledger.storage import Archive
 
 
@@ -36,13 +43,46 @@ class ConfirmThemes:
 class ReplaceUnavailable:
     """Some of this set playlist's items aren't available in the provider. Will the DJ replace them before the next import?
 
-    If so, the set waits for the next import. If not, it's imported with those positions recorded as unavailable.
+    If so, the set waits for the next import. If not, it's imported with an unknown track at each of those positions.
     """
 
     name: str
     """The set playlist's name."""
     positions: tuple[int, ...]
     """The unavailable items' positions, counted from 1 as the DJ sees them."""
+
+
+@dataclass(frozen=True)
+class KeepEpisode:
+    """This set playlist holds a podcast episode. Is it part of the set, or a mistake?
+
+    If it's part of the set, it keeps its position. If it's a mistake, it's left out, and the tracks after it move up.
+    """
+
+    name: str
+    """The set playlist's name."""
+    position: int
+    """The episode's position, counted from 1 as the DJ sees it in the playlist."""
+    title: str | None
+    """The episode's title. None when it's unknown."""
+
+
+@dataclass(frozen=True)
+class SongTwice:
+    """This performed set's playlist holds one song at several positions. Was it played that many times?
+
+    The DJ answers with the positions that are mistakes, which are left out, so the tracks after them move up. None of
+    them means it was played at each. Or they leave it for later: then the set is left out, and it's asked about again
+    at the next import.
+    """
+
+    name: str
+    """The set playlist's name."""
+    title: str
+    artists: tuple[str, ...]
+    """The song's named artists, in credited order."""
+    positions: tuple[int, ...]
+    """Where it comes, counted from 1 as the DJ sees it in the playlist."""
 
 
 @dataclass(frozen=True)
@@ -120,6 +160,18 @@ class Asker(Protocol):
         """Whether the DJ will replace the set playlist's unavailable items before the next import."""
         ...
 
+    def keep_episode(self, question: KeepEpisode) -> bool:
+        """Whether the episode is part of the set, so it keeps its position, rather than being a mistake."""
+        ...
+
+    def resolve_song_twice(self, question: SongTwice) -> frozenset[int] | None:
+        """The positions of the song that are mistakes, none if it was played at each, or None to decide later.
+
+        At least one of the question's positions must be kept, and every one left out must be one of them. The import
+        refuses any other answer with a ValueError, and stores neither that set nor any after it.
+        """
+        ...
+
     def resolve_odd_name(self, question: OddName) -> SetName | NotASet | None:
         """The set the playlist is, NotASet if it isn't one, or None to decide later.
 
@@ -170,6 +222,16 @@ class CorrectedName:
 
 
 @dataclass(frozen=True)
+class LeadArtistTwice:
+    """A performed set whose playlist holds songs by one lead artist. Only a warning: it was probably a request."""
+
+    name: str
+    """The set playlist's name."""
+    artist: str | None
+    """The lead artist's name. None when they have none."""
+
+
+@dataclass(frozen=True)
 class ImportSummary:
     performed: int
     """Performed sets added to the archive."""
@@ -188,8 +250,8 @@ class ImportSummary:
     """Set playlists left out because they name a set the archive already holds from another playlist."""
     unreadable: tuple[Unreadable, ...] = ()
     """Set playlists left out because they couldn't be read, in the provider's order. The next import tries again."""
-    recorded_unavailable: tuple[str, ...] = ()
-    """Set playlists imported with items recorded as unavailable, because the DJ couldn't replace them."""
+    with_unknown_tracks: tuple[str, ...] = ()
+    """Set playlists imported with unknown tracks where items weren't available, because the DJ couldn't replace them."""
     unreadable_listings: tuple[UnreadableListing, ...] = ()
     """Entries in the list of the DJ's playlists that couldn't be read, so any set playlist among them was skipped."""
     to_replace: tuple[str, ...] = ()
@@ -208,6 +270,13 @@ class ImportSummary:
     """Set playlists imported under a corrected name, waiting to be renamed in the provider, by name."""
     not_chosen: tuple[str, ...] = ()
     """Set playlists left out because the DJ chose another playlist for the same set, by name."""
+    left_out_as_mistakes: tuple[str, ...] = ()
+    """Set playlists imported without the episodes or repeated songs the DJ called mistakes, by name, so they can be
+    taken out of the playlists too."""
+    songs_twice_for_later: tuple[str, ...] = ()
+    """Performed sets' playlists left out because the DJ left a song they hold twice for later, by name."""
+    lead_artists_twice: tuple[LeadArtistTwice, ...] = ()
+    """Each lead artist of more than one song in a performed set imported, by the playlist's name."""
 
 
 @dataclass(frozen=True)
@@ -365,8 +434,11 @@ def import_from_history(
     """The IDs of the playlists imported."""
     corrected: list[CorrectedName] = []
     unreadable: list[Unreadable] = []
-    recorded_unavailable: list[str] = []
+    with_unknown_tracks: list[str] = []
     to_replace: list[str] = []
+    left_out_as_mistakes: list[Playlist] = []
+    songs_twice_for_later: list[Playlist] = []
+    lead_artists_twice: list[LeadArtistTwice] = []
 
     def summary() -> ImportSummary:
         statuses = [status_on(name.set_date, today) for name in imported]
@@ -392,8 +464,11 @@ def import_from_history(
             ),
             set_already_archived=_names(set_already_archived),
             unreadable=tuple(unreadable),
-            recorded_unavailable=tuple(recorded_unavailable),
+            with_unknown_tracks=tuple(with_unknown_tracks),
             to_replace=tuple(to_replace),
+            left_out_as_mistakes=_names(left_out_as_mistakes),
+            songs_twice_for_later=_names(songs_twice_for_later),
+            lead_artists_twice=tuple(sorted(lead_artists_twice, key=lambda found: found.name)),
             undated=undated,
             not_owned=len(playlists) - len(owned),
             not_a_set=not_a_set,
@@ -409,18 +484,62 @@ def import_from_history(
             unreadable.append(Unreadable(playlist.name, str(error)))
             continue
         positions = tuple(position for position, item in enumerate(items, start=1) if isinstance(item, UnavailableItem))
-        if positions:
-            # An imported playlist isn't read again, so a set the DJ will mend waits until it's mended.
-            if ask.can_replace_unavailable(ReplaceUnavailable(playlist.name, positions)):
-                to_replace.append(playlist.name)
+        # An imported playlist isn't read again, so a set the DJ will mend waits until it's mended.
+        if positions and ask.can_replace_unavailable(ReplaceUnavailable(playlist.name, positions)):
+            to_replace.append(playlist.name)
+            continue
+        mistakes: frozenset[int] = frozenset()
+        warnings: list[LeadArtistTwice] = []
+        if status_on(name.set_date, today) is Status.PERFORMED:
+            preview = archive.preview_set(library.provider, name, items)
+            found = _mistaken_repeats(preview, playlist, ask)
+            if found is None:
+                songs_twice_for_later.append(playlist)
                 continue
-            recorded_unavailable.append(playlist.name)
-        correction = archive.add_set(library.provider, name, playlist, items)
+            mistakes = found
+            # What's left out as a mistake is only ever a song held again, so it can't change who leads twice.
+            warnings = [LeadArtistTwice(playlist.name, artist.name) for artist in domain.repeated_lead_artists(preview)]
+        # Each episode is put to the DJ by its position in the playlist, as they see it.
+        kept = [
+            item
+            for at, item in enumerate(items, start=1)
+            if at not in mistakes
+            and (not isinstance(item, Episode) or ask.keep_episode(KeepEpisode(playlist.name, at, item.title)))
+        ]
+        correction = archive.add_set(library.provider, name, playlist, kept)
+        # Only a set that's stored is reported, so one left for later isn't called imported.
+        if positions:
+            with_unknown_tracks.append(playlist.name)
+        if len(kept) < len(items):
+            left_out_as_mistakes.append(playlist)
+        lead_artists_twice.extend(warnings)
         imported.append(name)
         stored.add(playlist.id)
         if correction is not None:
             corrected.append(CorrectedName(playlist.name, correction))
     return summary()
+
+
+def _mistaken_repeats(
+    tracks: tuple[domain.Recording | domain.Episode | domain.UnknownTrack, ...], playlist: Playlist, ask: Asker
+) -> frozenset[int] | None:
+    """The positions, counted from 1, that the DJ says are mistakes among the songs a performed set holds more than
+    once, each song put to them in turn. None when they leave one for later, and then nothing more is asked.
+    """
+    mistakes: frozenset[int] = frozenset()
+    for recording, repeat in domain.repeated_recordings(tracks):
+        positions = tuple(position + 1 for position in repeat)
+        named = tuple(artist.name for artist in recording.artists if artist.name is not None)
+        answer = ask.resolve_song_twice(SongTwice(playlist.name, recording.title, named, positions))
+        if answer is None:
+            return None
+        if not answer < frozenset(positions):
+            raise ValueError(
+                f"only some of {recording.title!r} at {list(positions)} in {playlist.name!r} can be left out, "
+                f"not {sorted(answer)}"
+            )
+        mistakes |= answer
+    return mistakes
 
 
 def _resolve_spellings(

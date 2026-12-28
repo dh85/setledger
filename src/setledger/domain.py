@@ -1,6 +1,7 @@
 """SetLedger's domain model: sets, venues, recordings and artists, in SetLedger's own terms. It depends on nothing."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
@@ -112,8 +113,11 @@ class Episode:
 
 
 @dataclass(frozen=True)
-class Unavailable:
-    """A position whose item wasn't available in the provider when the set was imported, and the DJ couldn't replace."""
+class UnknownTrack:
+    """A position whose recording the provider no longer has and SetLedger never knew.
+
+    Its item wasn't available in the provider when the set was imported, and the DJ couldn't replace it.
+    """
 
 
 @dataclass(frozen=True)
@@ -122,5 +126,28 @@ class Set:
     set_date: date
     theme: str | None
     status: Status
-    tracks: tuple[Recording | Episode | Unavailable, ...]
+    tracks: tuple[Recording | Episode | UnknownTrack, ...]
     """What was at each position, in order."""
+
+
+def repeated_recordings(
+    tracks: Sequence[Recording | Episode | UnknownTrack],
+) -> list[tuple[Recording, tuple[int, ...]]]:
+    """Each recording a set holds more than once, with its positions counted from 0, by where it first comes."""
+    positions: dict[Recording, list[int]] = {}
+    for position, track in enumerate(tracks):
+        if isinstance(track, Recording):
+            positions.setdefault(track, []).append(position)
+    return [(recording, tuple(found)) for recording, found in positions.items() if len(found) > 1]
+
+
+def repeated_lead_artists(tracks: Sequence[Recording | Episode | UnknownTrack]) -> list[Artist]:
+    """Each artist who is the lead artist of more than one recording in a set, by where they first come.
+
+    A recording held twice counts once: that's the song twice, not the artist.
+    """
+    recordings: dict[Artist, set[int]] = {}
+    for track in tracks:
+        if isinstance(track, Recording) and track.artists:
+            recordings.setdefault(track.artists[0], set()).add(track.id)
+    return [artist for artist, found in recordings.items() if len(found) > 1]

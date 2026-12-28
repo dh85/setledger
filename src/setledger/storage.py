@@ -172,7 +172,7 @@ class TrackRow(Base):
     position: Mapped[int] = mapped_column(primary_key=True)
     """Counted from 0."""
     kind: Mapped[str]
-    """"track", "episode" or "unavailable"."""
+    """"track", "episode" or "unknown", for an unknown track."""
     recording_id: Mapped[int | None] = mapped_column(ForeignKey("recordings.id"))
     """The recording a track plays. None for any other kind."""
     episode_title: Mapped[str | None]
@@ -411,9 +411,7 @@ class Archive:
         """
         corrected = None if playlist.name == name.playlist_name() else name.playlist_name()
         with self._session() as session, session.begin():
-            venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
-            stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
-            session.add(stored)
+            stored = _set_row(session, provider, name, items)
             stored.playlists = [
                 PlaylistRow(
                     provider=provider,
@@ -423,17 +421,22 @@ class Archive:
                     name_to_push=corrected,
                 )
             ]
-            # One at a time, so each track is in the session when the next recording is looked up.
-            for position, item in enumerate(items):
-                stored.tracks.append(
-                    TrackRow(
-                        position=position,
-                        kind=_KINDS[type(item)],
-                        recording=_recording(session, provider, item),
-                        episode_title=item.title if isinstance(item, music_library.Episode) else None,
-                    )
-                )
         return corrected
+
+    def preview_set(
+        self, provider: str, name: SetName, items: Sequence[music_library.Item]
+    ) -> tuple[domain.Recording | domain.Episode | domain.UnknownTrack, ...]:
+        """What each position of a set would hold if it were stored, recordings and artists matched as storing matches
+        them, without storing anything. Its venue must be a standard name.
+        """
+        with self._session() as session:
+            session.begin()
+            try:
+                stored = _set_row(session, provider, name, items)
+                session.flush()
+                return tuple(_as_item(track) for track in stored.tracks)
+            finally:
+                session.rollback()
 
     def corrected_names(self) -> list[tuple[str, str]]:
         """Each playlist whose name SetLedger has corrected, by its name, with the name waiting to be given to it."""
@@ -461,6 +464,24 @@ class Archive:
             ]
 
 
+def _set_row(session: Session, provider: str, name: SetName, items: Sequence[music_library.Item]) -> SetRow:
+    """A set added to the session with its items, its recordings and artists matched or added."""
+    venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
+    stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
+    session.add(stored)
+    # One at a time, so each track is in the session when the next recording is looked up.
+    for position, item in enumerate(items):
+        stored.tracks.append(
+            TrackRow(
+                position=position,
+                kind=_KINDS[type(item)],
+                recording=_recording(session, provider, item),
+                episode_title=item.title if isinstance(item, music_library.Episode) else None,
+            )
+        )
+    return stored
+
+
 def _odd_name_answer(row: OddNameRow) -> SetName | NotASet:
     if row.venue is None or row.set_date is None:
         return NotASet()
@@ -470,15 +491,15 @@ def _odd_name_answer(row: OddNameRow) -> SetName | NotASet:
 _KINDS: dict[type, str] = {
     music_library.Track: "track",
     music_library.Episode: "episode",
-    music_library.UnavailableItem: "unavailable",
+    music_library.UnavailableItem: "unknown",
 }
 
 
-def _as_item(track: TrackRow) -> domain.Recording | domain.Episode | domain.Unavailable:
+def _as_item(track: TrackRow) -> domain.Recording | domain.Episode | domain.UnknownTrack:
     if track.kind == "episode":
         return domain.Episode(track.episode_title)
     if track.recording is None:
-        return domain.Unavailable()
+        return domain.UnknownTrack()
     row = track.recording
     return domain.Recording(
         id=row.id,
