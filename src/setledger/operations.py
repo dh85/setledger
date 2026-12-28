@@ -59,7 +59,7 @@ class ImportSummary:
     unconfirmed_venue: int
     """Set playlists left out because the DJ didn't confirm their venue name."""
     duplicates: tuple[str, ...]
-    """Set playlists left out because another playlist, or a set in the archive, names the same set."""
+    """Set playlists left out because another new playlist names the same set, by name."""
     changed_since_import: int
     """Set playlists in the archive that have changed in the provider since they were imported."""
     set_already_archived: tuple[str, ...] = ()
