@@ -41,9 +41,13 @@ class SetName:
     def playlist_name(self) -> str:
         """The name a set playlist for this set has: `<venue> <YYYY.MM.DD>`, with ` (<theme>)` for a themed set."""
         theme = "" if self.theme is None else f" ({self.theme})"
-        # Formatted by hand: strftime's %Y doesn't pad a year before 1000 on every platform.
-        written = f"{self.set_date.year:04}.{self.set_date.month:02}.{self.set_date.day:02}"
-        return f"{self.venue} {written}{theme}"
+        return f"{self.venue} {written_set_date(self.set_date)}{theme}"
+
+
+def written_set_date(set_date: date) -> str:
+    """A set date as a set playlist's name writes it: `YYYY.MM.DD`."""
+    # Formatted by hand: strftime's %Y doesn't pad a year before 1000 on every platform.
+    return f"{set_date.year:04}.{set_date.month:02}.{set_date.day:02}"
 
 
 def parse_set_name(name: str) -> SetName | None:

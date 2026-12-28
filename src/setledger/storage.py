@@ -47,12 +47,34 @@ class VenueRow(Base):
     """The venue's standard name."""
 
 
+class VenueSpellingRow(Base):
+    """Another spelling of a venue's name, such as a typo or a former name, that the DJ has said is that venue."""
+
+    __tablename__ = "venue_spellings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+    venue_id: Mapped[int] = mapped_column(ForeignKey("venues.id"))
+    venue: Mapped[VenueRow] = relationship(lazy="selectin")
+
+
 class ThemeRow(Base):
     __tablename__ = "themes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(unique=True)
     """A theme the DJ has confirmed."""
+
+
+class ThemeSpellingRow(Base):
+    """Another spelling of a theme, such as a typo, that the DJ has said is that theme."""
+
+    __tablename__ = "theme_spellings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+    theme_id: Mapped[int] = mapped_column(ForeignKey("themes.id"))
+    theme: Mapped[ThemeRow] = relationship(lazy="selectin")
 
 
 class ArtistRow(Base):
@@ -302,6 +324,18 @@ class Archive:
         with self._session() as session, session.begin():
             session.add_all(VenueRow(name=name) for name in names)
 
+    def venue_spellings(self) -> dict[str, str]:
+        """Each other spelling of a venue's name the DJ has resolved, with the venue's standard name."""
+        with self._session() as session:
+            return {row.name: row.venue.name for row in session.scalars(select(VenueSpellingRow))}
+
+    def add_venue_spellings(self, spellings: Iterable[tuple[str, str]]) -> None:
+        """Remember other spellings of venues' names, each with the standard name of a venue the archive holds."""
+        with self._session() as session, session.begin():
+            for name, venue in spellings:
+                found = session.scalars(select(VenueRow).where(VenueRow.name == venue)).one()
+                session.add(VenueSpellingRow(name=name, venue=found))
+
     def theme_names(self) -> set[str]:
         """Every theme the DJ has confirmed."""
         with self._session() as session:
@@ -310,6 +344,18 @@ class Archive:
     def add_themes(self, names: Iterable[str]) -> None:
         with self._session() as session, session.begin():
             session.add_all(ThemeRow(name=name) for name in names)
+
+    def theme_spellings(self) -> dict[str, str]:
+        """Each other spelling of a theme the DJ has resolved, with the theme."""
+        with self._session() as session:
+            return {row.name: row.theme.name for row in session.scalars(select(ThemeSpellingRow))}
+
+    def add_theme_spellings(self, spellings: Iterable[tuple[str, str]]) -> None:
+        """Remember other spellings of themes, each with a theme the DJ has confirmed."""
+        with self._session() as session, session.begin():
+            for name, theme in spellings:
+                found = session.scalars(select(ThemeRow).where(ThemeRow.name == theme)).one()
+                session.add(ThemeSpellingRow(name=name, theme=found))
 
     def has_set(self, name: SetName) -> bool:
         """Whether the archive already holds a set for the venue and set date."""
