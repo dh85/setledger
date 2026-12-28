@@ -10,7 +10,7 @@ from datetime import date
 from typing import Protocol
 
 from setledger import domain
-from setledger.domain import SetName, Status, parse_set_name, status_on
+from setledger.domain import NotASet, SetName, Status, has_date, parse_set_name, status_on
 from setledger.music_library import MusicLibrary, Playlist, UnavailableItem, UnreadableListing, UnreadablePlaylist
 from setledger.storage import Archive
 
@@ -21,6 +21,14 @@ class ConfirmVenueNames:
 
     names: tuple[str, ...]
     """New venue names, in alphabetical order."""
+
+
+@dataclass(frozen=True)
+class ConfirmThemes:
+    """Which of these themes, seen for the first time in the DJ's set playlists, are themes the DJ uses?"""
+
+    themes: tuple[str, ...]
+    """New themes, in alphabetical order."""
 
 
 @dataclass(frozen=True)
@@ -36,6 +44,18 @@ class ReplaceUnavailable:
     """The unavailable items' positions, counted from 1 as the DJ sees them."""
 
 
+@dataclass(frozen=True)
+class OddName:
+    """This playlist's name looks like a set's but doesn't fit `<venue> <YYYY.MM.DD>[ (<theme>)]`. Is it a set?
+
+    The DJ answers with the set it is, or that it isn't a set, and the answer is remembered while the playlist keeps this
+    name. Or they leave it for later: then it's left out, and asked about again at the next import.
+    """
+
+    name: str
+    """The playlist's name."""
+
+
 class Asker(Protocol):
     """Puts an operation's questions to the DJ and gives back the answers."""
 
@@ -43,8 +63,20 @@ class Asker(Protocol):
         """The proposed names the DJ confirms as standard venue names."""
         ...
 
+    def confirm_themes(self, question: ConfirmThemes) -> frozenset[str]:
+        """The proposed themes the DJ confirms."""
+        ...
+
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
         """Whether the DJ will replace the set playlist's unavailable items before the next import."""
+        ...
+
+    def resolve_odd_name(self, question: OddName) -> SetName | NotASet | None:
+        """The set the playlist is, NotASet if it isn't one, or None to decide later.
+
+        A set must be one a set playlist can be named for: a venue and theme with no space at either end, and a theme
+        that isn't empty and holds no brackets. The import refuses any other with a ValueError, and stores nothing.
+        """
         ...
 
 
@@ -54,6 +86,16 @@ class Unreadable:
 
     name: str
     reason: str
+
+
+@dataclass(frozen=True)
+class CorrectedName:
+    """A set playlist whose name SetLedger has corrected, waiting to be renamed in the provider once SetLedger can."""
+
+    name: str
+    """The playlist's name in the provider."""
+    corrected: str
+    """The name it's to be given."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +122,18 @@ class ImportSummary:
     """Entries in the list of the DJ's playlists that couldn't be read, so any set playlist among them was skipped."""
     to_replace: tuple[str, ...] = ()
     """Set playlists left out for the DJ to replace their unavailable items. The next import reads them again."""
+    undated: int = 0
+    """Playlists the DJ owns that were skipped because their names hold no date."""
+    unconfirmed_theme: tuple[str, ...] = ()
+    """Set playlists left out because the DJ didn't confirm their theme, by name."""
+    not_owned: int = 0
+    """Playlists skipped because the DJ only follows them."""
+    not_a_set: int = 0
+    """Playlists skipped because the DJ said their names, though they looked like sets', aren't."""
+    odd_names_for_later: tuple[str, ...] = ()
+    """Playlists with odd names left out for the DJ to resolve at a later import, by name."""
+    corrected: tuple[CorrectedName, ...] = ()
+    """Set playlists imported under a corrected name, waiting to be renamed in the provider, by name."""
 
 
 @dataclass(frozen=True)
@@ -112,17 +166,47 @@ def import_from_history(
     # Each playlist once, though paging can list one twice if another is added meanwhile.
     listed = library.playlists()
     unreadable_listings = tuple(entry for entry in listed if isinstance(entry, UnreadableListing))
-    owned = list({entry.id: entry for entry in listed if isinstance(entry, Playlist)}.values())
+    playlists = list({entry.id: entry for entry in listed if isinstance(entry, Playlist)}.values())
+    owned = [playlist for playlist in playlists if playlist.owned]
     candidates = [
         (name, playlist)
         for playlist in owned
         if playlist.id not in archived and (name := parse_set_name(playlist.name)) is not None
     ]
+    undated = sum(playlist.id not in archived and not has_date(playlist.name) for playlist in owned)
+    odd = sorted(
+        (
+            playlist
+            for playlist in owned
+            if playlist.id not in archived and parse_set_name(playlist.name) is None and has_date(playlist.name)
+        ),
+        key=lambda playlist: playlist.name,
+    )
+    remembered = archive.odd_name_answers(library.provider)
+    answered: list[tuple[Playlist, SetName | NotASet]] = []
+    for_later: list[Playlist] = []
+    not_a_set = 0
+    for playlist in odd:
+        # An answer holds only for the name it was given for: a renamed playlist is a new question.
+        given_for, answer = remembered.get(playlist.id, (None, None))
+        if given_for != playlist.name:
+            answer = ask.resolve_odd_name(OddName(playlist.name))
+            if answer is None:
+                for_later.append(playlist)
+                continue
+            # The set's playlist is to be renamed to name it, so it must be a name that names exactly that set.
+            if isinstance(answer, SetName) and parse_set_name(answer.playlist_name()) != answer:
+                raise ValueError(f"no set playlist could be named for the answer about {playlist.name!r}: {answer}")
+            answered.append((playlist, answer))
+        if isinstance(answer, SetName):
+            candidates.append((answer, playlist))
+        else:
+            not_a_set += 1
     known = archive.venue_names()
     proposed = tuple(sorted({name.venue for name, _ in candidates} - known))
+    confirmed: frozenset[str] = frozenset()
     if proposed:
         confirmed = ask.confirm_venue_names(ConfirmVenueNames(proposed)) & set(proposed)
-        archive.add_venues(sorted(confirmed))
         known |= confirmed
     in_known_venue = [(name, playlist) for name, playlist in candidates if name.venue in known]
     # Only the DJ can say which of two playlists for one set is right, so neither is imported yet. Nor is a new
@@ -136,10 +220,26 @@ def import_from_history(
     ]
     left_out = {playlist.id for playlist in [*set_already_archived, *duplicates]}
     new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in left_out]
+    # A theme is asked about only for a set that would otherwise be imported now.
+    known_themes = archive.theme_names()
+    new_themes = tuple(sorted({name.theme for name, _ in new if name.theme is not None} - known_themes))
+    confirmed_themes: frozenset[str] = frozenset()
+    if new_themes:
+        confirmed_themes = ask.confirm_themes(ConfirmThemes(new_themes)) & set(new_themes)
+        known_themes |= confirmed_themes
+    unconfirmed_theme = [
+        playlist for name, playlist in new if name.theme is not None and name.theme not in known_themes
+    ]
+    new = [(name, playlist) for name, playlist in new if playlist not in unconfirmed_theme]
+    # Nothing is stored until every question before reading is answered.
+    archive.remember_odd_names(library.provider, answered)
+    archive.add_venues(sorted(confirmed))
+    archive.add_themes(sorted(confirmed_themes))
     # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
     # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
     # the import rather than wait on every playlist left.
     imported: list[SetName] = []
+    corrected: list[CorrectedName] = []
     unreadable: list[Unreadable] = []
     recorded_unavailable: list[str] = []
     to_replace: list[str] = []
@@ -154,12 +254,18 @@ def import_from_history(
                 playlist.id in archived and archived[playlist.id] != playlist.change_marker for playlist in owned
             ),
             unconfirmed_venue=_names([playlist for name, playlist in candidates if name.venue not in known]),
+            unconfirmed_theme=_names(unconfirmed_theme),
             unreadable_listings=unreadable_listings,
             duplicates=_names(duplicates),
             set_already_archived=_names(set_already_archived),
             unreadable=tuple(unreadable),
             recorded_unavailable=tuple(recorded_unavailable),
             to_replace=tuple(to_replace),
+            undated=undated,
+            not_owned=len(playlists) - len(owned),
+            not_a_set=not_a_set,
+            odd_names_for_later=_names(for_later),
+            corrected=tuple(sorted(corrected, key=lambda found: found.name)),
         )
 
     for number, (name, playlist) in enumerate(new, start=1):
@@ -176,14 +282,24 @@ def import_from_history(
                 to_replace.append(playlist.name)
                 continue
             recorded_unavailable.append(playlist.name)
-        archive.add_set(library.provider, name, playlist, items)
+        correction = archive.add_set(library.provider, name, playlist, items)
         imported.append(name)
+        if correction is not None:
+            corrected.append(CorrectedName(playlist.name, correction))
     return summary()
 
 
 def _names(playlists: list[Playlist]) -> tuple[str, ...]:
     """The playlists' names, in order, so those for one set come together."""
     return tuple(sorted(playlist.name for playlist in playlists))
+
+
+def corrected_names(archive: Archive) -> list[CorrectedName]:
+    """Every set playlist whose name SetLedger has corrected, by name, waiting to be renamed in its provider.
+
+    Nothing renames them yet: SetLedger only reads from providers until two-way sync arrives.
+    """
+    return [CorrectedName(name, corrected) for name, corrected in archive.corrected_names()]
 
 
 def sets(archive: Archive, today: date) -> list[domain.Set]:

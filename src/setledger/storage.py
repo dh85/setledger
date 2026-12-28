@@ -22,7 +22,7 @@ from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 from setledger import domain, music_library
-from setledger.domain import SetName
+from setledger.domain import NotASet, SetName
 
 _MIGRATIONS = Path(__file__).parent / "migrations"
 
@@ -45,6 +45,14 @@ class VenueRow(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(unique=True)
     """The venue's standard name."""
+
+
+class ThemeRow(Base):
+    __tablename__ = "themes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+    """A theme the DJ has confirmed."""
 
 
 class ArtistRow(Base):
@@ -129,6 +137,8 @@ class PlaylistRow(Base):
     provider_id: Mapped[str]
     name: Mapped[str]
     change_marker: Mapped[str]
+    name_to_push: Mapped[str | None]
+    """The name SetLedger has corrected the playlist's to, waiting to be given it in the provider. None when there's none."""
 
 
 class TrackRow(Base):
@@ -146,6 +156,23 @@ class TrackRow(Base):
     episode_title: Mapped[str | None]
     """An episode's title, when it's known."""
     recording: Mapped[RecordingRow | None] = relationship(lazy="selectin")
+
+
+class OddNameRow(Base):
+    """The DJ's answer about a playlist whose name looked like a set's but didn't fit, for as long as it keeps that name."""
+
+    __tablename__ = "odd_names"
+    __table_args__ = (UniqueConstraint("provider", "provider_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str]
+    provider_id: Mapped[str]
+    name: Mapped[str]
+    """The playlist's name when the DJ answered."""
+    venue: Mapped[str | None]
+    """The set's venue, as the DJ gave it. None when the DJ said it isn't a set."""
+    set_date: Mapped[date | None]
+    theme: Mapped[str | None]
 
 
 def default_path() -> Path:
@@ -275,6 +302,15 @@ class Archive:
         with self._session() as session, session.begin():
             session.add_all(VenueRow(name=name) for name in names)
 
+    def theme_names(self) -> set[str]:
+        """Every theme the DJ has confirmed."""
+        with self._session() as session:
+            return set(session.scalars(select(ThemeRow.name)))
+
+    def add_themes(self, names: Iterable[str]) -> None:
+        with self._session() as session, session.begin():
+            session.add_all(ThemeRow(name=name) for name in names)
+
     def has_set(self, name: SetName) -> bool:
         """Whether the archive already holds a set for the venue and set date."""
         with self._session() as session:
@@ -284,6 +320,32 @@ class Archive:
                 .where(VenueRow.name == name.venue, SetRow.set_date == name.set_date)
             )
             return found is not None
+
+    def odd_name_answers(self, provider: str) -> dict[str, tuple[str, SetName | NotASet]]:
+        """The DJ's answers about odd names, by the provider's ID for the playlist, with the name each was given for."""
+        with self._session() as session:
+            return {
+                row.provider_id: (row.name, _odd_name_answer(row))
+                for row in session.scalars(select(OddNameRow).where(OddNameRow.provider == provider))
+            }
+
+    def remember_odd_names(
+        self, provider: str, answers: Iterable[tuple[music_library.Playlist, SetName | NotASet]]
+    ) -> None:
+        """Keep the DJ's answers about odd names, each in place of any earlier one about the same playlist."""
+        with self._session() as session, session.begin():
+            for playlist, answer in answers:
+                row = session.scalars(
+                    select(OddNameRow).where(OddNameRow.provider == provider, OddNameRow.provider_id == playlist.id)
+                ).one_or_none()
+                if row is None:
+                    row = OddNameRow(provider=provider, provider_id=playlist.id)
+                    session.add(row)
+                row.name = playlist.name
+                if isinstance(answer, SetName):
+                    row.venue, row.set_date, row.theme = answer.venue, answer.set_date, answer.theme
+                else:
+                    row.venue, row.set_date, row.theme = None, None, None
 
     def playlist_change_markers(self, provider: str) -> dict[str, str]:
         """Each archived set's playlist, by the provider's ID, with its change marker when it was last read."""
@@ -295,8 +357,13 @@ class Archive:
 
     def add_set(
         self, provider: str, name: SetName, playlist: music_library.Playlist, items: Sequence[music_library.Item]
-    ) -> None:
-        """Store a set with its playlist and its items. Its venue must be a standard name."""
+    ) -> str | None:
+        """Store a set with its playlist and its items. Its venue must be a standard name.
+
+        The name its playlist is corrected to, when the playlist's own name doesn't name the set exactly: it waits to be
+        given in the provider. None when there's no correction.
+        """
+        corrected = None if playlist.name == name.playlist_name() else name.playlist_name()
         with self._session() as session, session.begin():
             venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
             stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
@@ -307,6 +374,7 @@ class Archive:
                     provider_id=playlist.id,
                     name=playlist.name,
                     change_marker=playlist.change_marker,
+                    name_to_push=corrected,
                 )
             ]
             # One at a time, so each track is in the session when the next recording is looked up.
@@ -319,6 +387,17 @@ class Archive:
                         episode_title=item.title if isinstance(item, music_library.Episode) else None,
                     )
                 )
+        return corrected
+
+    def corrected_names(self) -> list[tuple[str, str]]:
+        """Each playlist whose name SetLedger has corrected, by its name, with the name waiting to be given to it."""
+        with self._session() as session:
+            rows = session.execute(
+                select(PlaylistRow.name, PlaylistRow.name_to_push)
+                .where(PlaylistRow.name_to_push.is_not(None))
+                .order_by(PlaylistRow.name)
+            )
+            return [(name, corrected) for name, corrected in rows if corrected is not None]
 
     def sets(self, today: date) -> list[domain.Set]:
         """Every set, by set date and then venue, with its status on the given day."""
@@ -334,6 +413,12 @@ class Archive:
                 )
                 for row in rows
             ]
+
+
+def _odd_name_answer(row: OddNameRow) -> SetName | NotASet:
+    if row.venue is None or row.set_date is None:
+        return NotASet()
+    return SetName(venue=row.venue, set_date=row.set_date, theme=row.theme)
 
 
 _KINDS: dict[type, str] = {

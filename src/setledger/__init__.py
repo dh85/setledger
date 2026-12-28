@@ -1,14 +1,24 @@
 """SetLedger, a DJ's archive of sets: it imports set playlists into the archive, and prints a playlist's track list."""
 
 import argparse
+import re
 import sys
 import unicodedata
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 from typing import NoReturn
 
+from setledger.domain import NotASet, SetName
 from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
-from setledger.operations import ConfirmVenueNames, ImportSummary, Reading, ReplaceUnavailable, import_from_history
+from setledger.operations import (
+    ConfirmThemes,
+    ConfirmVenueNames,
+    ImportSummary,
+    OddName,
+    Reading,
+    ReplaceUnavailable,
+    import_from_history,
+)
 from setledger.spotify import connect
 from setledger.storage import StorageError, open_archive
 
@@ -50,6 +60,26 @@ class _TerminalAsker:
             name for name in question.names if _yes(f'Is "{_one_line(name)}" a standard venue name? [y/n] ')
         )
 
+    def confirm_themes(self, question: ConfirmThemes) -> frozenset[str]:
+        return frozenset(theme for theme in question.themes if _yes(f'Is "{_one_line(theme)}" a theme? [y/n] '))
+
+    def resolve_odd_name(self, question: OddName) -> SetName | NotASet | None:
+        prompt = (
+            f"\"{_one_line(question.name)}\" looks like a set playlist's, but doesn't fit "
+            '"<venue> <YYYY.MM.DD> (<theme>)". Is it a set? [y/n/later] '
+        )
+        # Shown back before it's kept, since the answer is remembered: a mistyped set date would stay. Not confirming
+        # it asks again from the start, so the DJ can still say it isn't a set, or leave it for later.
+        while True:
+            is_set = _choice(prompt, {"y": True, "yes": True, "n": False, "no": False, "l": None, "later": None})
+            if is_set is None:
+                return None
+            if not is_set:
+                return NotASet()
+            answer = SetName(venue=_venue(), set_date=_set_date(), theme=_theme())
+            if _yes(f'  Import it as "{_one_line(answer.playlist_name())}"? [y/n] '):
+                return answer
+
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
         *before, last = [str(position) for position in question.positions]
         if before:
@@ -64,16 +94,52 @@ class _TerminalAsker:
 
 def _yes(prompt: str) -> bool:
     """The DJ's yes or no, asking again until it's one of them."""
+    return _choice(prompt, {"y": True, "yes": True, "n": False, "no": False})
+
+
+def _choice[T](prompt: str, choices: dict[str, T]) -> T:
+    """What the DJ's answer stands for, asking again until it's one of the choices."""
     while True:
-        try:
-            answer = input(prompt).strip().lower()
-        # Nothing is stored until every question is answered. Ctrl-C goes on up, to stop the import as it would anywhere.
-        except EOFError:
-            raise _NoAnswer from None
-        if answer in {"y", "yes"}:
-            return True
-        if answer in {"n", "no"}:
-            return False
+        answer = _answer(prompt).lower()
+        if answer in choices:
+            return choices[answer]
+
+
+def _answer(prompt: str) -> str:
+    """The DJ's answer, without spaces at either end."""
+    try:
+        return input(prompt).strip()
+    # Nothing is stored until every question is answered. Ctrl-C goes on up, to stop the import as it would anywhere.
+    except EOFError:
+        raise _NoAnswer from None
+
+
+def _venue() -> str:
+    while not (venue := _answer("  Venue: ")):
+        pass
+    return venue
+
+
+_WRITTEN_DATE = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}")
+
+
+def _set_date() -> date:
+    while True:
+        written = _answer("  Set date (YYYY.MM.DD): ")
+        if _WRITTEN_DATE.fullmatch(written):
+            try:
+                return datetime.strptime(written, "%Y.%m.%d").date()
+            except ValueError:
+                pass
+        print(f'  "{_one_line(written)}" isn\'t a date written YYYY.MM.DD.')
+
+
+def _theme() -> str | None:
+    while True:
+        theme = _answer("  Theme (leave empty for none): ")
+        if "(" not in theme and ")" not in theme:
+            return theme or None
+        print("  A theme can't hold brackets.")
 
 
 def _sets(count: int, kind: str) -> str:
@@ -82,6 +148,10 @@ def _sets(count: int, kind: str) -> str:
 
 def _playlists(count: int) -> str:
     return f"{count} set playlist{'' if count == 1 else 's'}"
+
+
+def _counted(count: int, what: str) -> str:
+    return f"{count} playlist{'' if count == 1 else 's'} {what}"
 
 
 def _summary(summary: ImportSummary) -> list[str]:
@@ -133,6 +203,33 @@ def _summary(summary: ImportSummary) -> list[str]:
             "playlist: rename or delete it in Spotify."
         )
         lines.extend(f'  "{_one_line(name)}"' for name in summary.set_already_archived)
+    if summary.unconfirmed_theme:
+        lines.append(f"Left out {_playlists(len(summary.unconfirmed_theme))} with a theme you didn't confirm:")
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.unconfirmed_theme)
+    if summary.odd_names_for_later:
+        count = len(summary.odd_names_for_later)
+        lines.append(f"Left out {_counted(count, 'with an odd name')}, to resolve at the next import:")
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.odd_names_for_later)
+    if summary.corrected:
+        lines.append(
+            f"Imported {_playlists(len(summary.corrected))} under a corrected name, "
+            "to be renamed in Spotify once SetLedger can change playlists:"
+        )
+        lines.extend(f'  "{_one_line(found.name)}" as "{_one_line(found.corrected)}"' for found in summary.corrected)
+    skipped = [
+        (count, what)
+        for count, what in [
+            (summary.undated, "with no date"),
+            (summary.not_a_set, "you marked as not a set"),
+            (summary.not_owned, "you don't own"),
+        ]
+        if count
+    ]
+    if skipped:
+        # Only the first says what's counted: "1 playlist with no date and 2 you don't own".
+        (count, what), *rest = skipped
+        *before, last = [_counted(count, what), *(f"{count} {what}" for count, what in rest)]
+        lines.append(f"Skipped {', '.join(before)}{' and ' if before else ''}{last}.")
     return lines
 
 

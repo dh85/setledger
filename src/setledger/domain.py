@@ -12,6 +12,24 @@ _SET_NAME = re.compile(
 )
 
 
+# Something a name may give as a date in any format, whether or not it's a possible one: eight digits in a row, or three
+# parts split by a dot, dash, slash, underscore, comma, spaces or "of", in any order, of which one may be a month's name
+# and the others are numbers, such as 07.01.2025, 2025 01 07, 7-Jan-2025 or 7th of January 2025. Only digits end a number,
+# so a date typed against the venue or extra text still counts. A year alone isn't a date, and nor are months' names alone.
+_NUMBER = r"[0-9]{1,4}(?:st|nd|rd|th)?"
+# A month's full name or its abbreviation, so a word that only begins like one, such as "Mayhem", isn't taken for it.
+_MONTH = (
+    r"(?<![a-z])(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])\.?"
+)
+_SPLIT = r"(?:\s*[./_,-]\s*|\s+(?:of\s+)?)"
+_DATE_LIKE = re.compile(
+    rf"(?<![0-9])(?:[0-9]{{8}}|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER}|{_NUMBER}{_SPLIT}{_MONTH}{_SPLIT}{_NUMBER}"
+    rf"|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_MONTH}|{_MONTH}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER})(?![0-9])",
+    re.IGNORECASE,
+)
+
+
 @dataclass(frozen=True)
 class SetName:
     """What a set playlist's name says about its set."""
@@ -19,6 +37,13 @@ class SetName:
     venue: str
     set_date: date
     theme: str | None
+
+    def playlist_name(self) -> str:
+        """The name a set playlist for this set has: `<venue> <YYYY.MM.DD>`, with ` (<theme>)` for a themed set."""
+        theme = "" if self.theme is None else f" ({self.theme})"
+        # Formatted by hand: strftime's %Y doesn't pad a year before 1000 on every platform.
+        written = f"{self.set_date.year:04}.{self.set_date.month:02}.{self.set_date.day:02}"
+        return f"{self.venue} {written}{theme}"
 
 
 def parse_set_name(name: str) -> SetName | None:
@@ -31,6 +56,16 @@ def parse_set_name(name: str) -> SetName | None:
     except ValueError:
         return None
     return SetName(venue=match["venue"], set_date=set_date, theme=match["theme"])
+
+
+def has_date(name: str) -> bool:
+    """Whether a playlist's name holds anything like a date, in any format and whether or not it's a possible one."""
+    return _DATE_LIKE.search(name) is not None
+
+
+@dataclass(frozen=True)
+class NotASet:
+    """The DJ's answer that a playlist whose name looks like a set's isn't one."""
 
 
 class Status(StrEnum):

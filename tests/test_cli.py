@@ -28,7 +28,7 @@ from support import (
 from setledger import main, spotify_playlist
 from setledger.domain import Status
 from setledger.music_library import Artist, Episode, Item, SourceError, Track, UnavailableItem
-from setledger.operations import sets
+from setledger.operations import corrected_names, sets
 from setledger.storage import open_archive
 
 # Any text at all: Spotify titles and local-file names aren't checked, and can hold line breaks or tags.
@@ -363,6 +363,91 @@ def test_import_again_asks_nothing(monkeypatch: pytest.MonkeyPatch, capsys: pyte
     main(["import"], library=library)
 
     assert "?" not in capsys.readouterr().out
+
+
+def test_import_resolves_an_odd_name_as_a_set_from_the_terminal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 24.12.2020 Xmas"), [made_up_track("Anthem")])
+    # The odd name is a set, at a venue given with spaces to spare, on a date first given wrongly, with a theme first
+    # given with a bracket. Then the set's name, the venue and the theme are confirmed.
+    answers = ["maybe", "Yes", "", "  DD Rock ", "24.12.2020", "2020.02.30", "2020.12.24", "(Xmas", "Xmas)", "Xmas"]
+    answers += ["y", "y", "y"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
+
+    main(["import"], library=library)
+
+    capsys.readouterr()
+    with open_archive() as archive:
+        assert [(found.venue, found.set_date, found.theme) for found in sets(archive, date.today())] == [
+            ("DD Rock", date(2020, 12, 24), "Xmas")
+        ]
+        assert [(found.name, found.corrected) for found in corrected_names(archive)] == [
+            ("DD Rock 24.12.2020 Xmas", "DD Rock 2020.12.24 (Xmas)")
+        ]
+
+
+@pytest.mark.parametrize(("answer", "asked_again"), [("n", False), ("No", False), ("later", True), ("l", True)])
+def test_import_marks_an_odd_name_as_not_a_set_or_leaves_it_for_later_from_the_terminal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str, asked_again: bool
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("Best of 2020.01-2020.06"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"{answer}\n"))
+    main(["import"], library=library)
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("later\n"))
+
+    main(["import"], library=library)
+
+    assert ("Best of 2020.01-2020.06" in capsys.readouterr().out) == asked_again
+
+
+def test_import_asks_for_an_odd_names_details_again_when_the_dj_does_not_confirm_them(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 24.12.2020"), [made_up_track("Anthem")])
+    answers = ["y", "DD Rock", "2020.12.25", "", "n", "y", "DD Rock", "2020.12.24", "", "y", "y"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
+
+    main(["import"], library=library)
+
+    capsys.readouterr()
+    with open_archive() as archive:
+        assert [found.set_date for found in sets(archive, date.today())] == [date(2020, 12, 24)]
+
+
+def test_import_lets_the_dj_leave_an_odd_name_for_later_after_starting_to_correct_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 24.12.2020"), [made_up_track("Anthem")])
+    answers = ["y", "DD Rock", "2020.12.25", "", "n", "later"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
+
+    main(["import"], library=library)
+
+    assert '"DD Rock 24.12.2020"' in capsys.readouterr().out.rsplit("Imported", 1)[1]
+    with open_archive() as archive:
+        assert sets(archive, date.today()) == []
+
+
+def test_import_with_no_answer_to_an_odd_name_stores_nothing_and_exits_with_an_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 24.12.2020"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nDD Rock\n"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=library)
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.startswith("setledger import: error:")
+    with open_archive() as archive:
+        assert sets(archive, date.today()) == []
 
 
 def test_import_that_cannot_read_the_music_library_exits_with_an_error(capsys: pytest.CaptureFixture[str]) -> None:

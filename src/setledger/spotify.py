@@ -121,16 +121,18 @@ def _loosely(raw: object, *path: str) -> str | None:
     return raw if isinstance(raw, str) else None
 
 
-def _playlist(raw: object) -> Playlist:
+def _playlist(raw: object, user: str) -> Playlist:
     if not isinstance(raw, dict):
         raise _Malformed("playlist")
     identifier = _string(raw, "id", "id")
     if not _SPOTIFY_ID.fullmatch(identifier):
         raise _Malformed("id")
+    owner = _string(_mapping(raw, "owner", "owner"), "id", "owner.id")
     return Playlist(
         id=identifier,
         name=_string(raw, "name", "name"),
-        owner=_string(_mapping(raw, "owner", "owner"), "id", "owner.id"),
+        owner=owner,
+        owned=owner == user,
         change_marker=_string(raw, "snapshot_id", "snapshot_id"),
     )
 
@@ -269,14 +271,11 @@ class SpotifyMusicLibrary:
         listed: list[Playlist | UnreadableListing] = []
         for position, entry in enumerate(entries, start=1):
             try:
-                playlist = _playlist(entry)
+                listed.append(_playlist(entry, user))
             except _Malformed as error:
-                # One bad entry doesn't hide the rest. One known to be someone else's is left out like any other.
+                # One bad entry doesn't hide the rest. One known to be someone else's could never be a set: left out.
                 if _loosely(entry, "owner", "id") in {None, user}:
                     listed.append(UnreadableListing(position, _loosely(entry, "name"), str(error)))
-                continue
-            if playlist.owner == user:
-                listed.append(playlist)
         return listed
 
     def items(self, playlist: str) -> list[Item]:

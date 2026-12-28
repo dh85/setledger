@@ -55,7 +55,7 @@ def made_up_track(title: str, *artists: str) -> Track:
 
 def set_playlist(name: str, owner: str = DJ) -> Playlist:
     """A playlist in the DJ's library with a made-up ID and change marker, found by its name."""
-    return Playlist(id=f"playlist-{name}", name=name, owner=owner, change_marker=f"marker-{name}")
+    return Playlist(id=f"playlist-{name}", name=name, owner=owner, owned=owner == DJ, change_marker=f"marker-{name}")
 
 
 class FakeMusicLibrary:
@@ -83,7 +83,7 @@ class FakeMusicLibrary:
     def playlists(self) -> list[Playlist | UnreadableListing]:
         if self.error:
             raise self.error
-        return [*(playlist for playlist in self.listed if playlist.owner == DJ), *self.unreadable_listings]
+        return [*self.listed, *self.unreadable_listings]
 
     def items(self, playlist: str) -> list[Item]:
         if self.error:
