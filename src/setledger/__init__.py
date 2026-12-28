@@ -78,6 +78,11 @@ def _summary(summary: ImportSummary) -> list[str]:
         lines.append(f"{_playlists(summary.already_archived)} already in the archive.")
     if summary.unconfirmed_venue:
         lines.append(f"Left out {_playlists(summary.unconfirmed_venue)} at a venue name you didn't confirm.")
+    if summary.changed_since_import:
+        lines.append(
+            f"Changed since their import: {_playlists(summary.changed_since_import)} in the archive, "
+            "kept as imported until syncing picks the changes up."
+        )
     if summary.duplicates:
         lines.append(f"Left out {_playlists(summary.duplicates)} naming the same set as another.")
     return lines
@@ -117,6 +122,8 @@ def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> N
         command.exit(1, f"{command.prog}: error: {error}\n")
     except _NoAnswer:
         command.exit(1, f"{command.prog}: error: no answer, so nothing was imported\n")
+    except KeyboardInterrupt:
+        command.exit(1, f"{command.prog}: error: stopped: the sets imported before it stopped are kept\n")
     for line in _summary(summary):
         print(line)
 

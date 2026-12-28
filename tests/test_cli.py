@@ -402,3 +402,21 @@ def test_import_stopped_at_a_prompt_stores_nothing_and_exits_with_an_error(
     assert capsys.readouterr().err.startswith("setledger import: error:")
     with open_archive() as archive:
         assert sets(archive, date.today()) == []
+
+
+def test_import_stopped_while_reading_playlists_keeps_what_was_imported_and_exits_with_an_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = _set_library()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\n"))
+    main(["import"], library=library)
+    library.error = KeyboardInterrupt()
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=library)
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.startswith("setledger import: error:")
+    with open_archive() as archive:
+        assert len(sets(archive, date.today())) == 2

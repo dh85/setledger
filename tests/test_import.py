@@ -177,7 +177,9 @@ def test_importing_again_changes_nothing_and_asks_nothing(archive: Archive) -> N
 
     assert sets(archive, TODAY) == before
     assert again.asked == []
-    assert summary == ImportSummary(performed=0, planned=0, already_archived=2, unconfirmed_venue=0, duplicates=0)
+    assert summary == ImportSummary(
+        performed=0, planned=0, already_archived=2, unconfirmed_venue=0, duplicates=0, changed_since_import=0
+    )
 
 
 def test_a_new_set_at_a_known_venue_is_imported_without_asking(archive: Archive) -> None:
@@ -510,4 +512,39 @@ def test_a_set_playlist_renamed_to_a_new_venue_name_after_its_import_asks_nothin
     summary = import_from_history(archive, library, again, TODAY)
 
     assert again.asked == []
-    assert summary == ImportSummary(performed=0, planned=0, already_archived=1, unconfirmed_venue=0, duplicates=0)
+    assert summary == ImportSummary(
+        performed=0, planned=0, already_archived=1, unconfirmed_venue=0, duplicates=0, changed_since_import=0
+    )
+
+
+def test_a_recording_seen_without_its_isrc_and_then_under_another_id_with_it_is_merged_into_one(
+    archive: Archive,
+) -> None:
+    single = made_up_track("Anthem", "Artist A")
+    album = dataclasses.replace(single, id="album-anthem", isrc="GBAAA2500001")
+    library = _library(
+        ("DD Rock 2025.01.07", [single, made_up_track("Other Song")]),
+        ("DD Rock 2025.01.14", [album]),
+        ("DD Rock 2025.01.21", [dataclasses.replace(single, isrc="GBAAA2500001")]),
+        ("DD Rock 2025.01.28", [single]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    archived = sets(archive, TODAY)
+    anthems = [found.tracks[0] for found in archived]
+    assert len({anthem.id for anthem in anthems if anthem}) == 1
+    assert {anthem.isrc for anthem in anthems if anthem} == {"GBAAA2500001"}
+    assert [track.title for track in archived[0].tracks if track] == ["Anthem", "Other Song"]
+
+
+def test_the_summary_counts_archived_set_playlists_that_have_changed_since_their_import(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]), ("DD Rock 2025.01.14", [made_up_track("Anthem")])
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    library.listed[0] = dataclasses.replace(library.listed[0], change_marker="changed on the night")
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert (summary.already_archived, summary.changed_since_import) == (2, 1)

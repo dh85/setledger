@@ -42,6 +42,8 @@ class ImportSummary:
     """Set playlists left out because the DJ didn't confirm their venue name."""
     duplicates: int
     """Set playlists left out because another playlist, or a set in the archive, names the same set."""
+    changed_since_import: int
+    """Set playlists in the archive that have changed in the provider since they were imported."""
 
 
 def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, today: date) -> ImportSummary:
@@ -53,7 +55,7 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
     archive.backup()
     # A playlist already archived stays as it was imported, even if it's been renamed since: syncing reports changes.
     # So it isn't asked about either.
-    archived = archive.playlist_ids(library.provider)
+    archived = archive.playlist_change_markers(library.provider)
     owned = library.playlists()
     candidates = [
         (name, playlist)
@@ -84,6 +86,9 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
         performed=statuses.count(Status.PERFORMED),
         planned=statuses.count(Status.PLANNED),
         already_archived=sum(playlist.id in archived for playlist in owned),
+        changed_since_import=sum(
+            playlist.id in archived and archived[playlist.id] != playlist.change_marker for playlist in owned
+        ),
         unconfirmed_venue=len(candidates) - len(in_known_venue),
         duplicates=len(duplicates),
     )

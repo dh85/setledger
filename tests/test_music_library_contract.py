@@ -150,3 +150,10 @@ def test_a_playlist_that_does_not_exist_is_a_source_error(library: Library) -> N
 
     with pytest.raises(SourceError):
         library.library.items("playlist2")
+
+
+def test_names_its_provider(library: Library) -> None:
+    provider = library.library.provider
+
+    assert isinstance(provider, str)
+    assert provider

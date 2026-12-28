@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import io
 import sqlite3
 import sys
@@ -290,3 +291,31 @@ def test_error_message_for_an_archive_from_a_newer_setledger(capsys: pytest.Capt
     assert capsys.readouterr().err == (
         f"setledger import: error: the archive {archive} is from a newer version of SetLedger: update SetLedger\n"
     )
+
+
+def test_import_summary_counts_archived_set_playlists_changed_since_their_import(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+    main(["import"], library=library)
+    library.listed[0] = dataclasses.replace(library.listed[0], change_marker="changed on the night")
+    capsys.readouterr()
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        "Imported 0 performed sets and 0 planned sets.\n"
+        "1 set playlist already in the archive.\n"
+        "Changed since their import: 1 set playlist in the archive, kept as imported until syncing picks the changes up.\n"
+    )
+
+
+def test_error_message_for_an_import_stopped_while_reading_playlists(capsys: pytest.CaptureFixture[str]) -> None:
+    library = FakeMusicLibrary(error=KeyboardInterrupt())
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=library)
+
+    assert capsys.readouterr().err == "setledger import: error: stopped: the sets imported before it stopped are kept\n"

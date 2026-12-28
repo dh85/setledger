@@ -55,7 +55,7 @@ class FakeMusicLibrary:
     A playlist given when it's made is found by that name, and is in no list of playlists.
     """
 
-    def __init__(self, items: Mapping[str, Sequence[Item]] | None = None, error: Exception | None = None) -> None:
+    def __init__(self, items: Mapping[str, Sequence[Item]] | None = None, error: BaseException | None = None) -> None:
         self.provider = "fake"
         self.listed: list[Playlist] = []
         self.playlist_items = {playlist: list(found) for playlist, found in (items or {}).items()}

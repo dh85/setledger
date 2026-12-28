@@ -75,7 +75,9 @@ class RecordingRow(Base):
     isrc: Mapped[str | None] = mapped_column(unique=True)
     duration_ms: Mapped[int | None]
     release_date: Mapped[str | None]
-    credits: Mapped[list[CreditRow]] = relationship(order_by="CreditRow.position", lazy="selectin")
+    credits: Mapped[list[CreditRow]] = relationship(
+        order_by="CreditRow.position", lazy="selectin", cascade="all, delete-orphan"
+    )
 
 
 class RecordingIdRow(Base):
@@ -253,10 +255,13 @@ class Archive:
             )
             return found is not None
 
-    def playlist_ids(self, provider: str) -> set[str]:
-        """The provider's IDs for every playlist that holds an archived set."""
+    def playlist_change_markers(self, provider: str) -> dict[str, str]:
+        """Each archived set's playlist, by the provider's ID, with its change marker when it was last read."""
         with self._session() as session:
-            return set(session.scalars(select(PlaylistRow.provider_id).where(PlaylistRow.provider == provider)))
+            rows = session.execute(
+                select(PlaylistRow.provider_id, PlaylistRow.change_marker).where(PlaylistRow.provider == provider)
+            )
+            return dict(rows.all())
 
     def add_set(
         self, provider: str, name: SetName, playlist: music_library.Playlist, items: Sequence[music_library.Item]
@@ -274,10 +279,9 @@ class Archive:
                     change_marker=playlist.change_marker,
                 )
             ]
-            stored.tracks = [
-                TrackRow(position=position, recording=_recording(session, provider, item))
-                for position, item in enumerate(items)
-            ]
+            # One at a time, so each track is in the session when the next recording is looked up.
+            for position, item in enumerate(items):
+                stored.tracks.append(TrackRow(position=position, recording=_recording(session, provider, item)))
 
     def sets(self, today: date) -> list[domain.Set]:
         """Every set, by set date and then venue, with its status on the given day."""
@@ -325,9 +329,13 @@ def _recording(session: Session, provider: str, item: music_library.Item) -> Rec
     if isrc is not None:
         found = session.scalars(select(RecordingRow).where(RecordingRow.isrc == isrc)).one_or_none()
         # The provider may have left out the ISRC when the recording was first seen, as Spotify did for a month in 2026.
-        if found is None and known_id is not None and known_id.recording.isrc is None:
-            found = known_id.recording
-            found.isrc = isrc
+        # The provider's ID is the same recording, so it takes the ISRC, or joins the recording found by it.
+        if known_id is not None and known_id.recording.isrc is None:
+            if found is None:
+                found = known_id.recording
+                found.isrc = isrc
+            else:
+                _merge(session, known_id.recording, into=found)
     elif known_id is not None:
         found = known_id.recording
     if found is None:
@@ -345,6 +353,15 @@ def _recording(session: Session, provider: str, item: music_library.Item) -> Rec
     if item.id is not None and known_id is None:
         session.add(RecordingIdRow(recording=found, provider=provider, provider_id=item.id))
     return found
+
+
+def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> None:
+    """Make every track and provider ID of a recording another's, and delete it."""
+    for track in session.scalars(select(TrackRow).where(TrackRow.recording_id == recording.id)):
+        track.recording = into
+    for link in session.scalars(select(RecordingIdRow).where(RecordingIdRow.recording_id == recording.id)):
+        link.recording = into
+    session.delete(recording)
 
 
 def _isrc(isrc: str | None) -> str | None:
