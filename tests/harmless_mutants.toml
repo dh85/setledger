@@ -44,17 +44,6 @@ changes = [
 ]
 
 [[harmless]]
-reason = """SQLite reads a table, and a join on a table's primary key, in the order of its rows' IDs, so recordings \
-come in order of their identities, each with its credits in credited order, with or without ORDER BY. The ORDER BY is \
-there so that doesn't rest on how SQLite plans a query."""
-changes = [
-    [".order_by(RecordingRow.id, CreditRow.position)", ".order_by(None, CreditRow.position)"],
-    [".order_by(RecordingRow.id, CreditRow.position)", ".order_by(RecordingRow.id, None)"],
-    [".order_by(RecordingRow.id, CreditRow.position)", ".order_by(CreditRow.position)"],
-    [".order_by(RecordingRow.id, CreditRow.position)", ".order_by(RecordingRow.id, )"],
-]
-
-[[harmless]]
 reason = """Grouping only compares recordings that share artists, or a lead artist for near-misses, so it needn't \
 compare every two recordings in the archive. same_song_automatically and near_miss check the artists themselves, so \
 comparing every two finds the same songs and near-misses, only more slowly."""

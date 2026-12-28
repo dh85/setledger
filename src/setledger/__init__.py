@@ -447,7 +447,7 @@ def _stop(
         command.exit(
             status,
             f"{command.prog}: error: {reason}\n"
-            "Stopped at a near-miss: every set is imported, and the next import asks about the near-misses left.\n",
+            "Stopped at a near-miss: every set playlist is read, and the next import asks about the near-misses left.\n",
         )
     command.exit(
         status,

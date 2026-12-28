@@ -202,3 +202,25 @@ def test_titles_alike_only_in_several_suffixes_they_share_are_not_a_near_miss() 
 
 def test_a_title_with_the_same_letters_in_another_order_is_not_a_near_miss() -> None:
     assert not near_miss(_recording("Anthem"), _recording("Mehtna"))
+
+
+@pytest.mark.parametrize(
+    ("original", "other"),
+    [
+        ("Sgt. Pepper's Band - Remastered 2009", "Sgt. Pepper's Band - Reprise / Remastered 2009"),
+        ("Song", "Song - Take 2 / Mono"),
+        ("Hey", "Hey - You (Remastered)"),
+    ],
+)
+def test_a_suffix_naming_a_version_and_something_else_keeps_the_something_else(original: str, other: str) -> None:
+    assert not same_song_automatically(_recording(original), _recording(other))
+    assert near_miss(_recording(original), _recording(other))
+
+
+def test_a_suffix_naming_only_versions_is_removed_whole() -> None:
+    assert same_song_automatically(_recording("Song"), _recording("Song - Mono / Remastered 2009"))
+    assert same_song_automatically(_recording("Song - Take 2 / Mono"), _recording("Song (Take 2) [Mono Version]"))
+
+
+def test_a_version_named_beside_a_live_marker_is_removed() -> None:
+    assert same_song_automatically(_recording("Song - Live"), _recording("Song - Live / Remastered 2011"))

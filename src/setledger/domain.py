@@ -165,6 +165,8 @@ def repeated_lead_artists(tracks: Sequence[Recording | Episode | UnknownTrack]) 
 # A title's suffix: its last ` - ` part, or a bracketed part at its end.
 _DASH_SUFFIX = re.compile(r"(?P<rest>.*\S)\s+-\s+(?P<suffix>\S.*)")
 _BRACKETED_SUFFIX = re.compile(r"(?P<rest>.*\S)\s*[(\[](?P<suffix>[^()\[\]]*)[)\]]")
+# What splits a suffix into the things it names.
+_PARTS = re.compile(r"\s*/\s*")
 # Words that make a suffix a version suffix, naming another recording of the same song.
 _VERSION_WORDS = re.compile(
     r"\b(?:remaster(?:ed)?|edit|mix|remix|version|mono|stereo|single|deluxe|explicit|clean|bonus)\b"
@@ -172,7 +174,7 @@ _VERSION_WORDS = re.compile(
 # Words that make a suffix name another kind of recording, which a version suffix's words don't hide.
 _KEPT_WORDS = re.compile(r"\b(?:demo|instrumental|karaoke|a cappella|acapella)\b")
 # Words that mark a recording as live, acoustic or unplugged: a separate song from any recording not marked the same.
-_MARKERS = ("live", "acoustic", "unplugged")
+_MARKED = re.compile(r"\b(?:live|acoustic|unplugged)\b")
 
 
 @dataclass(frozen=True)
@@ -192,12 +194,20 @@ def _song_title(title: str) -> _SongTitle:
     kept: list[str] = []
     """The suffixes kept, from the last."""
     markers: set[str] = set()
-    while match := _DASH_SUFFIX.fullmatch(rest) or _BRACKETED_SUFFIX.fullmatch(rest):
-        rest, suffix = match["rest"], match["suffix"].strip()
-        found = {marker for marker in _MARKERS if re.search(rf"\b{marker}\b", suffix)}
-        markers |= found
-        if found or _KEPT_WORDS.search(suffix) or not _VERSION_WORDS.search(suffix):
-            kept.append(suffix)
+    # A bracketed suffix first, so a ` - ` before it isn't taken to begin a suffix holding it.
+    while match := _BRACKETED_SUFFIX.fullmatch(rest) or _DASH_SUFFIX.fullmatch(rest):
+        rest = match["rest"]
+        # A suffix can name several things, as "Reprise / Remastered 2009" does: only those naming a version go.
+        parts = [part for part in _PARTS.split(match["suffix"].strip()) if part]
+        for part in parts:
+            markers.update(_MARKED.findall(part))
+        others = [
+            part
+            for part in parts
+            if _MARKED.search(part) or _KEPT_WORDS.search(part) or not _VERSION_WORDS.search(part)
+        ]
+        if others:
+            kept.append(" / ".join(others))
     version_free = rest + "".join(f" ({suffix})" for suffix in reversed(kept))
     return _SongTitle(base=rest, version_free=version_free, markers=frozenset(markers))
 

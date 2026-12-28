@@ -802,8 +802,8 @@ def _first_of_the_same_song(session: Session, recording: RecordingRow) -> Record
 
 
 def _plain_recordings(session: Session, *conditions: ColumnElement[bool]) -> list[domain.Recording]:
-    """The recordings meeting the conditions, by identity, read in one query rather than loaded as rows: grouping
-    compares each recording with many others, and loading them all as rows is slow.
+    """The recordings meeting the conditions, by identity, each with its artists in credited order, read in one query
+    rather than loaded as rows: grouping compares each recording with many others, and loading them all as rows is slow.
     """
     rows = session.execute(
         select(
@@ -814,6 +814,7 @@ def _plain_recordings(session: Session, *conditions: ColumnElement[bool]) -> lis
             RecordingRow.duration_ms,
             RecordingRow.release_date,
             RecordingRow.local,
+            CreditRow.position,
             ArtistRow.id,
             ArtistRow.name,
         )
@@ -822,25 +823,26 @@ def _plain_recordings(session: Session, *conditions: ColumnElement[bool]) -> lis
         .outerjoin(CreditRow)
         .outerjoin(ArtistRow)
         .where(*conditions)
-        .order_by(RecordingRow.id, CreditRow.position)
     )
-    found: dict[int, tuple[tuple[int, str, str | None, int | None, str | None, bool], list[domain.Artist]]] = {}
-    for recording, song, title, isrc, duration_ms, release_date, local, artist, name in rows:
-        _, artists = found.setdefault(recording, ((song, title, isrc, duration_ms, release_date, local), []))
+    details: dict[int, tuple[int, str, str | None, int | None, str | None, bool]] = {}
+    artists_by_position: dict[int, dict[int, domain.Artist]] = {}
+    for recording, song, title, isrc, duration_ms, release_date, local, position, artist, name in rows:
+        details[recording] = (song, title, isrc, duration_ms, release_date, local)
+        credited = artists_by_position.setdefault(recording, {})
         if artist is not None:
-            artists.append(domain.Artist(id=artist, name=name))
+            credited[position] = domain.Artist(id=artist, name=name)
     return [
         domain.Recording(
             id=recording,
             song=song,
             title=title,
-            artists=tuple(artists),
+            artists=tuple(artist for _, artist in sorted(artists_by_position[recording].items())),
             isrc=isrc,
             duration_ms=duration_ms,
             release_date=release_date,
             local=local,
         )
-        for recording, ((song, title, isrc, duration_ms, release_date, local), artists) in found.items()
+        for recording, (song, title, isrc, duration_ms, release_date, local) in sorted(details.items())
     ]
 
 

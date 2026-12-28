@@ -983,7 +983,7 @@ def test_error_message_for_an_import_with_no_answer_to_a_near_miss(
     )
     assert shown.err.endswith(
         "setledger import: error: no answer\n"
-        "Stopped at a near-miss: every set is imported, and the next import asks about the near-misses left.\n"
+        "Stopped at a near-miss: every set playlist is read, and the next import asks about the near-misses left.\n"
     )
 
 
