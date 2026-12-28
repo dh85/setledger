@@ -946,6 +946,42 @@ def test_import_summary_for_several_recordings_grouped_and_near_misses_left_for_
     )
 
 
+def test_import_summary_lists_near_misses_said_to_be_one_song_that_other_answers_keep_apart(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    for number, title in enumerate(["Anthem", "Anthem - Demo", "Anthem (Instrumental)"], 1):
+        library.add(set_playlist(f"DD Rock 2020.01.{number:02}"), [made_up_track(title, "Artist A")])
+    # The venue, then Anthem with its demo and with its instrumental, then the demo with the instrumental.
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\ny\nn\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Kept 1 near-miss as two songs, though you said it was one, as your other answers keep them apart:\n"
+        '  "Artist A — Anthem" and "Artist A — Anthem (Instrumental)"\n'
+    )
+
+
+def test_import_summary_lists_several_near_misses_said_to_be_one_song_that_other_answers_keep_apart(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    for number, title in enumerate(["Anthem", "Anthem - Demo", "Anthem (Instrumental)", "Anthem (Karaoke)"], 1):
+        library.add(set_playlist(f"DD Rock 2020.01.{number:02}"), [made_up_track(title, "Artist A")])
+    # The venue, then Anthem with its demo, its instrumental and its karaoke, then the demo with those two, then the
+    # instrumental with the karaoke.
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\ny\ny\ny\ny\ny\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Kept 2 near-misses as two songs, though you said they were one, as your other answers keep them apart:\n"
+        '  "Artist A — Anthem - Demo" and "Artist A — Anthem (Instrumental)"\n'
+        '  "Artist A — Anthem - Demo" and "Artist A — Anthem (Karaoke)"\n'
+    )
+
+
 def test_ungroup_says_the_recording_is_its_own_song(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -959,7 +995,7 @@ def test_ungroup_says_the_recording_is_its_own_song(
     assert capsys.readouterr().out == (
         '"Artist A — Anthem - Radio Edit" is grouped with:\n'
         '  "Artist A — Anthem"\n'
-        "Make it its own song? It won't be grouped with that song again, and nothing undoes this. [y/n] "
+        "Make it its own song? It won't be grouped with that song again. The archive is backed up first. [y/n] "
         '"Artist A — Anthem - Radio Edit" is its own song now, and won\'t be grouped with that song again.\n'
     )
 

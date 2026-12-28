@@ -239,7 +239,7 @@ def test_an_artist_with_no_provider_id_is_kept_by_name(archive: Archive) -> None
     demo = dataclasses.replace(
         made_up_track("Demo Take 3"), id=None, artists=(Artist("My Band", None), Artist(None, None)), local=True
     )
-    library = _library(("DD Rock 2025.01.07", [demo, demo]))
+    library = _library(("DD Rock 2025.01.07", [demo, dataclasses.replace(demo, title="Demo Take 4")]))
 
     import_from_history(archive, library, DJ(), TODAY)
 
@@ -248,7 +248,7 @@ def test_an_artist_with_no_provider_id_is_kept_by_name(archive: Archive) -> None
     assert first is not None
     assert second is not None
     assert [artist.name for artist in first.artists] == ["My Band", None]
-    # A local file is its own recording, and nothing is guessed about its artists.
+    # Two local files are two recordings, and nothing is guessed about their artists from their names.
     assert first.id != second.id
     assert first.artists[0] != second.artists[0]
 
@@ -382,16 +382,29 @@ def test_a_song_twice_is_put_to_the_dj_once_for_every_position_it_holds(archive:
     ]
 
 
-def test_a_planned_set_and_local_files_are_not_asked_about_as_a_song_twice(archive: Archive) -> None:
+def test_a_planned_set_and_two_local_files_are_not_asked_about_as_a_song_twice(archive: Archive) -> None:
     anthem = made_up_track("Anthem", "Artist A")
     demo = dataclasses.replace(made_up_track("Demo Take 3", "My Band"), id=None, local=True)
+    other_demo = dataclasses.replace(demo, title="Demo Take 4")
     dj = DJ()
 
     import_from_history(
-        archive, _library(("DD Rock 2026.12.29", [anthem, anthem]), ("DD Rock 2025.01.07", [demo, demo])), dj, TODAY
+        archive,
+        _library(("DD Rock 2026.12.29", [anthem, anthem]), ("DD Rock 2025.01.07", [demo, other_demo])),
+        dj,
+        TODAY,
     )
 
     assert dj.asked_songs_twice == []
+
+
+def test_a_local_file_played_twice_in_a_set_is_asked_about_as_a_song_twice(archive: Archive) -> None:
+    demo = dataclasses.replace(made_up_track("Demo Take 3", "My Band"), id=None, local=True)
+    dj = DJ()
+
+    import_from_history(archive, _library(("DD Rock 2025.01.07", [demo, demo])), dj, TODAY)
+
+    assert [question.title for question in dj.asked_songs_twice] == ["Demo Take 3"]
 
 
 def test_a_song_the_dj_says_was_played_twice_keeps_every_position(archive: Archive) -> None:
@@ -2295,3 +2308,146 @@ def test_a_near_miss_left_for_later_that_later_answers_settle_is_not_counted_as_
 
     assert len({recording.song for recording in _song_recordings(archive)}) == song_count
     assert summary.near_misses_for_later == 0
+
+
+def test_a_recording_grouped_after_an_isrc_merge_in_the_same_set_joins_the_merged_recordings_song(
+    archive: Archive,
+) -> None:
+    # Anthem is first seen without its ISRC, and again with one that a duet of it already has, so the two are merged.
+    anthem = made_up_track("Anthem", "Artist A")
+    duet = dataclasses.replace(
+        made_up_track("Anthem", "Artist A", "Artist B"), id="recording-duet", isrc="GBAAA2500001"
+    )
+    library = _library(
+        ("DD Rock 2025.01.07", [anthem, duet]),
+        (
+            "DD Rock 2025.01.14",
+            [
+                made_up_track("Anthem - Radio Edit", "Artist A"),
+                dataclasses.replace(anthem, isrc="GBAAA2500001"),
+                made_up_track("Anthem (Extended Mix)", "Artist A"),
+            ],
+        ),
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert summary.performed == 2
+    _, merged, extended_mix = sets(archive, TODAY)[1].tracks
+    assert isinstance(merged, Recording)
+    assert isinstance(extended_mix, Recording)
+    assert extended_mix.song == merged.song
+
+
+def test_a_near_miss_said_to_be_one_song_that_other_answers_keep_apart_is_listed_as_overruled(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem - Demo", "Artist A")]),
+        ("DD Rock 2025.01.21", [made_up_track("Anthem (Instrumental)", "Artist A")]),
+    )
+    dj = DJ(
+        near_misses={
+            frozenset({"Anthem", "Anthem - Demo"}): True,
+            frozenset({"Anthem - Demo", "Anthem (Instrumental)"}): False,
+            frozenset({"Anthem", "Anthem (Instrumental)"}): True,
+        }
+    )
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    anthem, demo, instrumental = _song_recordings(archive)
+    assert anthem.song == demo.song != instrumental.song
+    assert [(pair.first.title, pair.second.title) for pair in summary.overruled] == [
+        ("Anthem", "Anthem (Instrumental)")
+    ]
+
+
+def test_no_near_miss_is_overruled_when_the_answers_agree(archive: Archive) -> None:
+    dj = DJ(near_misses={frozenset({"Anthem", "Anthem - Demo"}): True})
+
+    summary = import_from_history(archive, _anthem_and_its_demo(), dj, TODAY)
+
+    assert summary.overruled == ()
+
+
+def test_a_local_file_played_again_is_the_same_recording(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [_local_file("anthem (my edit)")]),
+        ("DD Rock 2025.01.14", [_local_file("anthem (my edit)")]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    assert first == second
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        _local_file("ballad (my edit)"),
+        dataclasses.replace(_local_file("anthem (my edit)"), duration_ms=180000),
+        dataclasses.replace(_local_file("anthem (my edit)"), artists=(Artist("Me", None),)),
+    ],
+    ids=["another title", "another length", "another artist"],
+)
+def test_a_local_file_with_other_details_is_another_recording(archive: Archive, other: Track) -> None:
+    library = _library(("DD Rock 2025.01.07", [_local_file("anthem (my edit)")]), ("DD Rock 2025.01.14", [other]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert len(_song_recordings(archive)) == 2
+
+
+def test_a_track_with_no_id_is_a_local_file_when_the_provider_does_not_say(archive: Archive) -> None:
+    unsaid = dataclasses.replace(_local_file("anthem (my edit)"), local=None)
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]), ("DD Rock 2025.01.14", [unsaid]))
+    import_from_history(archive, library, DJ(), TODAY)
+    anthem, local = _song_recordings(archive)
+
+    link_local_file(archive, local.id, anthem.song)
+
+    assert [recording.song for recording in _song_recordings(archive)] == [anthem.song, anthem.song]
+
+
+def test_undoing_a_grouping_backs_up_the_archive_first(archive: Archive) -> None:
+    [grouped] = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY).grouped
+
+    ungroup(archive, grouped.recording.id)
+
+    *_, before_ungrouping = _backups(archive)
+    with contextlib.closing(sqlite3.connect(before_ungrouping)) as backup:
+        [[songs]] = backup.execute("SELECT count(DISTINCT song_id) FROM recordings").fetchall()
+    assert songs == 1
+    assert len(_backups(archive)) == 2
+
+
+def test_undoing_a_recording_that_is_its_own_song_makes_no_backup(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_its_demo(), DJ(), TODAY)
+
+    ungroup(archive, _song_recordings(archive)[0].id)
+
+    assert len(_backups(archive)) == 1
+
+
+def test_near_misses_all_said_to_be_one_song_are_none_of_them_overruled(archive: Archive) -> None:
+    titles = ["Anthem", "Anthem - Demo", "Anthem (Instrumental)"]
+    library = FakeMusicLibrary()
+    for day, title in enumerate(titles, 1):
+        library.add(set_playlist(f"DD Rock 2025.01.0{day}"), [made_up_track(title, "Artist A")])
+    dj = DJ(near_misses={frozenset(pair): True for pair in itertools.combinations(titles, 2)})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert len({recording.song for recording in _song_recordings(archive)}) == 1
+    assert summary.overruled == ()
+
+
+def test_a_streamed_track_with_a_local_files_details_is_another_recording(archive: Archive) -> None:
+    local = _local_file("anthem (my edit)")
+    streamed = dataclasses.replace(local, id="recording-streamed", local=False)
+    library = _library(("DD Rock 2025.01.07", [streamed]), ("DD Rock 2025.01.14", [local]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert [recording.local for recording in _song_recordings(archive)] == [False, True]

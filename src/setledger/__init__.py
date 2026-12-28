@@ -342,6 +342,13 @@ def _summary(summary: ImportSummary) -> list[str]:
     if summary.near_misses_for_later:
         count = summary.near_misses_for_later
         lines.append(f"Left {count} near-miss{'' if count == 1 else 'es'} for later, to answer at the next import.")
+    if summary.overruled:
+        count = len(summary.overruled)
+        lines.append(
+            f"Kept {count} near-miss{'' if count == 1 else 'es'} as two songs, though you said "
+            f"{'it was' if count == 1 else 'they were'} one, as your other answers keep them apart:"
+        )
+        lines.extend(f'  "{_recording(pair.first)}" and "{_recording(pair.second)}"' for pair in summary.overruled)
     skipped = [
         (count, what)
         for count, what in [
@@ -390,7 +397,7 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
 
 
 def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:
-    """`setledger ungroup <recording>`: nothing undoes it, so the DJ sees what it changes and confirms it first."""
+    """`setledger ungroup <recording>`: only a backup undoes it, so the DJ sees what it changes and confirms it first."""
     try:
         with open_archive() as archive:
             found, others = recordings_of_its_song(archive, recording)
@@ -400,7 +407,9 @@ def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:
             print(f'"{_recording(found)}" is grouped with:')
             for other in others:
                 print(f'  "{_recording(other)}"')
-            prompt = "Make it its own song? It won't be grouped with that song again, and nothing undoes this. [y/n] "
+            prompt = (
+                "Make it its own song? It won't be grouped with that song again. The archive is backed up first. [y/n] "
+            )
             if not _choice(prompt, {"y": True, "n": False}):
                 print(f'"{_recording(found)}" is still grouped.')
                 return

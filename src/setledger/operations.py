@@ -167,6 +167,8 @@ class NearMisses:
 
 NEAR_MISS_BATCH = 10
 """The most near-misses put to the DJ at once."""
+_NEAR_MISSES_READ = 100
+"""How many near-misses are read at a time to fill a batch."""
 
 
 class Asker(Protocol):
@@ -321,6 +323,8 @@ class ImportSummary:
     """Each recording grouped automatically into a song, in the order grouped, for the DJ to undo any of them."""
     near_misses_for_later: int = 0
     """Near-misses the DJ left for later, to be asked about again at the next import."""
+    overruled: tuple[NearMiss, ...] = ()
+    """Near-misses the DJ said were one song, left as two because other answers keep the songs apart."""
 
 
 @dataclass(frozen=True)
@@ -498,6 +502,7 @@ def import_from_history(
     """The recordings of each near-miss left for later, so it isn't asked about again in this import."""
     later_songs: set[frozenset[int]] = set()
     """The songs, as they are now, of the near-misses left for later that are still to be answered."""
+    overruled: list[NearMiss] = []
 
     def summary() -> ImportSummary:
         statuses = [status_on(name.set_date, today) for name in imported]
@@ -535,6 +540,7 @@ def import_from_history(
             corrected=tuple(sorted(corrected, key=lambda found: found.name)),
             grouped=tuple(grouped),
             near_misses_for_later=len(later_songs),
+            overruled=tuple(overruled),
         )
 
     for number, (name, playlist) in enumerate(new, start=1):
@@ -580,32 +586,44 @@ def import_from_history(
         if stored_set.corrected is not None:
             corrected.append(CorrectedName(playlist.name, stored_set.corrected))
 
-    # Asked once every set is read, so every recording is known. They're found once: before each batch, those an
-    # earlier answer settled are left out, as grouping two songs can make two near-misses one, or answer one.
+    # Asked once every set is read, so every recording is known. They're found once, and read in order, a few at a time:
+    # those an earlier answer settled are left out, as grouping two songs can make two near-misses one, or answer one.
+    # Each near-miss passed is settled for the rest of the import, since songs only grow and answers stay, so the next
+    # batch starts where the last stopped.
     pending = archive.near_misses()
+    read = 0
 
-    def next_batch() -> list[NearMiss]:
-        songs, apart = archive.songs(recording.id for pair in pending for recording in pair)
-        # A near-miss left for later is known by its recordings, since grouping can change the songs they're of.
+    def find_later_songs() -> None:
+        """A near-miss left for later is known by its recordings, since grouping can change the songs they're of."""
+        songs, apart = archive.songs(recording for pair in later_pairs for recording in pair)
         later_songs.clear()
         later_songs.update(
             pair
             for first, second in later_pairs
             if len(pair := frozenset({songs[first], songs[second]})) == 2 and pair not in apart
         )
+
+    def next_batch() -> list[NearMiss]:
+        nonlocal read
         batch: list[NearMiss] = []
         asked: set[frozenset[int]] = set()
-        for first, second in pending:
-            pair = frozenset({songs[first.id], songs[second.id]})
-            if len(pair) == 2 and pair not in apart and pair not in later_songs and pair not in asked:
-                asked.add(pair)
-                batch.append(
-                    NearMiss(
-                        dataclasses.replace(first, song=songs[first.id]),
-                        dataclasses.replace(second, song=songs[second.id]),
+        while read < len(pending) and len(batch) < NEAR_MISS_BATCH:
+            chunk = pending[read : read + _NEAR_MISSES_READ]
+            songs, apart = archive.songs(recording.id for pair in chunk for recording in pair)
+            for first, second in chunk:
+                if len(batch) == NEAR_MISS_BATCH:
+                    break
+                read += 1
+                pair = frozenset({songs[first.id], songs[second.id]})
+                if len(pair) == 2 and pair not in apart and pair not in later_songs and pair not in asked:
+                    asked.add(pair)
+                    batch.append(
+                        NearMiss(
+                            dataclasses.replace(first, song=songs[first.id]),
+                            dataclasses.replace(second, song=songs[second.id]),
+                        )
                     )
-                )
-        return batch[:NEAR_MISS_BATCH]
+        return batch
 
     batch = next_batch()
     if batch:
@@ -615,10 +633,20 @@ def import_from_history(
         if len(answers) != len(batch):
             raise ValueError(f"{len(answers)} answers for {len(batch)} near-misses")
         paired = [(pair, answers[at]) for at, pair in enumerate(batch)]
-        archive.answer_near_misses(
-            (pair.first.id, pair.second.id, answer) for pair, answer in paired if answer is not None
+        refused = set(
+            archive.answer_near_misses(
+                (pair.first.id, pair.second.id, answer) for pair, answer in paired if answer is not None
+            )
         )
+        overruled.extend(pair for pair, _ in paired if (pair.first.id, pair.second.id) in refused)
         later_pairs.update((pair.first.id, pair.second.id) for pair, answer in paired if answer is None)
+        # Only grouping changes songs. Without it, the songs of near-misses newly left for later are as they were asked.
+        if any(answer for _, answer in paired):
+            find_later_songs()
+        else:
+            later_songs.update(
+                frozenset({pair.first.song, pair.second.song}) for pair, answer in paired if answer is None
+            )
         batch = next_batch()
     return summary()
 
@@ -709,8 +737,11 @@ def recordings_of_its_song(archive: Archive, recording: int) -> tuple[domain.Rec
 def ungroup(archive: Archive, recording: int) -> Ungrouped:
     """Undo a grouping: make the recording its own song, never to be grouped again with the song it was in.
 
-    A recording the archive doesn't hold is refused with RecordingNotFound.
+    The archive is backed up first, since nothing else undoes it, unless the recording is its own song already. A
+    recording the archive doesn't hold is refused with RecordingNotFound.
     """
+    if archive.recordings_of_its_song(recording)[1]:
+        archive.backup()
     return Ungrouped(*archive.ungroup(recording))
 
 
