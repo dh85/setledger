@@ -90,6 +90,23 @@ def _mapping(fields: dict[str, object], key: str, path: str) -> dict[str, object
     return value
 
 
+# Spotify has dropped fields before: external_ids went in February 2026 and came back in March. So a detail only the
+# archive needs is unknown when it's missing, rather than failing the track list. One that's there is still checked.
+
+
+def _detail(fields: dict[str, object], key: str, path: str) -> str | None:
+    """A detail that's unknown when it's missing or null."""
+    value = fields.get(key)
+    if value is not None and not isinstance(value, str):
+        raise _Malformed(path)
+    return value
+
+
+def _details(fields: dict[str, object], key: str, path: str) -> dict[str, object]:
+    """Details held in an object that's unknown when it's missing or null."""
+    return {} if fields.get(key) is None else _mapping(fields, key, path)
+
+
 def _playlist(raw: object) -> Playlist:
     if not isinstance(raw, dict):
         raise _Malformed("playlist")
@@ -128,15 +145,12 @@ def _track(item: dict[str, object]) -> Track:
     local = item.get("is_local")
     if not isinstance(local, bool):
         raise _Malformed("is_local")
-    identifier = _string_or_none(item, "id", "id")
-    if identifier is None and not local:
-        raise _Malformed("id")
+    identifier = _detail(item, "id", "id")
     duration = item.get("duration_ms")
     if not isinstance(duration, int) or isinstance(duration, bool) or duration < 0:
         raise _Malformed("duration_ms")
-    external = _mapping(item, "external_ids", "external_ids")
-    isrc = _string_or_none(external, "isrc", "external_ids.isrc") if "isrc" in external else None
-    released = _string_or_none(_mapping(item, "album", "album"), "release_date", "album.release_date")
+    isrc = _detail(_details(item, "external_ids", "external_ids"), "isrc", "external_ids.isrc")
+    released = _detail(_details(item, "album", "album"), "release_date", "album.release_date")
     if released is not None and not _RELEASE_DATE.fullmatch(released):
         raise _Malformed("album.release_date")
     return Track(
@@ -156,7 +170,7 @@ def _artist(index: int, artist: object) -> Artist:
         raise _Malformed(f"artists[{index}]")
     return Artist(
         name=_string_or_none(artist, "name", f"artists[{index}].name"),
-        id=_string_or_none(artist, "id", f"artists[{index}].id"),
+        id=_detail(artist, "id", f"artists[{index}].id"),
     )
 
 

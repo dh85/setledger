@@ -23,7 +23,7 @@ class Artist:
     name: str | None
     """A local file's artist can have no name."""
     id: str | None
-    """The provider's ID for the artist. A local file's artist has none."""
+    """The provider's ID for the artist. None when it's unknown, as for a local file's artist."""
 
 
 @dataclass(frozen=True)
@@ -34,11 +34,15 @@ class Track:
     artists: tuple[Artist, ...]
     """Every credited artist, in the provider's order."""
     id: str | None
-    """The provider's ID for the recording. A local file has none."""
+    """The provider's ID for the recording. None when it's unknown, as for a local file."""
     isrc: str | None
+    """None when it's unknown."""
     duration_ms: int
     release_date: str | None
-    """When the recording's album came out, as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, whichever the provider knows."""
+    """When the recording's album came out, as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, whichever the provider knows.
+
+    None when it's unknown.
+    """
     local: bool
 
 

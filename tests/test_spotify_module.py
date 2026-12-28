@@ -137,12 +137,9 @@ MALFORMED_ITEMS = {
     "artist with no name": (_track_with(artists=[{"id": "artist1"}]), "artists[0].name"),
     "artist name not a string": (_track_with(artists=[{"name": 7, "id": "artist1"}]), "artists[0].name"),
     "later artist malformed": (_track_with(artists=[DAFT_PUNK, {"name": ["Justice"], "id": "a2"}]), "artists[1].name"),
-    "artist with no ID": (_track_with(artists=[{"name": "Daft Punk"}]), "artists[0].id"),
     "artist ID not a string": (_track_with(artists=[{"name": "Daft Punk", "id": 7}]), "artists[0].id"),
     "no is_local": (_track_with(is_local=MISSING), "is_local"),
     "is_local not a boolean": (_track_with(is_local="false"), "is_local"),
-    "no ID": (_track_with(id=MISSING), "id"),
-    "null ID on a track that is not local": (_track_with(id=None), "id"),
     "ID not a string": (_track_with(id=7), "id"),
     "local file ID not a string": (_local_with(id=7), "id"),
     "no duration": (_track_with(duration_ms=MISSING), "duration_ms"),
@@ -151,12 +148,9 @@ MALFORMED_ITEMS = {
     "duration a fraction": (_track_with(duration_ms=200000.5), "duration_ms"),
     "duration a boolean": (_track_with(duration_ms=True), "duration_ms"),
     "negative duration": (_track_with(duration_ms=-1), "duration_ms"),
-    "no external IDs": (_track_with(external_ids=MISSING), "external_ids"),
     "external IDs not a mapping": (_track_with(external_ids=[]), "external_ids"),
     "ISRC not a string": (_track_with(external_ids={"isrc": 7}), "external_ids.isrc"),
-    "no album": (_track_with(album=MISSING), "album"),
     "album not a mapping": (_track_with(album="Discovery"), "album"),
-    "no release date": (_track_with(album={"name": "Discovery"}), "album.release_date"),
     "release date not a string": (_track_with(album={"release_date": 2001}), "album.release_date"),
     "release date in another format": (_track_with(album={"release_date": "12/03/2001"}), "album.release_date"),
     "release date with a short year": (_track_with(album={"release_date": "01-03-12"}), "album.release_date"),
@@ -245,6 +239,39 @@ def test_reads_a_release_date_to_the_precision_spotify_knows(released: str) -> N
 
     assert isinstance(found, Track)
     assert found.release_date == released
+
+
+# Spotify has dropped fields before: external_ids went in February 2026 and came back in March. A field only the
+# archive needs is read as unknown when it's missing, so the track list doesn't fail over it.
+UNKNOWN_DETAILS = {
+    "no ID": (_track_item(id=MISSING), "id"),
+    "null ID on a track that is not local": (_track_item(id=None), "id"),
+    "no external IDs": (_track_item(external_ids=MISSING), "isrc"),
+    "no album": (_track_item(album=MISSING), "release_date"),
+    "no release date": (_track_item(album={"name": "Discovery"}), "release_date"),
+}
+
+
+@pytest.mark.parametrize(("item", "detail"), UNKNOWN_DETAILS.values(), ids=UNKNOWN_DETAILS.keys())
+@responses.activate
+def test_a_missing_detail_is_unknown(item: dict[str, object], detail: str) -> None:
+    serve(item)
+
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert getattr(found, detail) is None
+    assert found.title == "One More Time"
+
+
+@responses.activate
+def test_an_artist_with_no_id_has_none() -> None:
+    serve(_track_item(artists=[{"name": "Daft Punk"}]))
+
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert found.artists == (Artist("Daft Punk", None),)
 
 
 @responses.activate
