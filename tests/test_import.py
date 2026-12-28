@@ -36,6 +36,7 @@ from setledger.operations import (
     corrected_names,
     import_from_history,
     link_local_file,
+    recordings_of_its_song,
     sets,
     ungroup,
 )
@@ -1949,9 +1950,30 @@ def test_undoing_a_recording_that_is_its_own_song_changes_nothing(archive: Archi
     import_from_history(archive, _anthem_and_its_demo(), DJ(), TODAY)
     before = sets(archive, TODAY)
 
-    ungroup(archive, _song_recordings(archive)[0].id)
+    undone = ungroup(archive, _song_recordings(archive)[0].id)
 
+    assert not undone.was_grouped
     assert sets(archive, TODAY) == before
+
+
+def test_a_recordings_song_is_shown_with_the_other_recordings_of_it(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY)
+    original, radio_edit = _song_recordings(archive)
+
+    assert recordings_of_its_song(archive, radio_edit.id) == (radio_edit, [original])
+    assert sets(archive, TODAY)[1].tracks[0] == radio_edit
+
+
+def test_a_recording_that_is_its_own_song_is_shown_with_no_others(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_its_demo(), DJ(), TODAY)
+    demo = _song_recordings(archive)[1]
+
+    assert recordings_of_its_song(archive, demo.id) == (demo, [])
+
+
+def test_the_song_of_a_recording_the_archive_does_not_hold_is_refused(archive: Archive) -> None:
+    with pytest.raises(RecordingNotFound, match="7"):
+        recordings_of_its_song(archive, 7)
 
 
 def test_undoing_a_grouping_of_a_recording_the_archive_does_not_hold_is_refused(archive: Archive) -> None:
@@ -2235,3 +2257,41 @@ def test_a_near_miss_asked_after_an_earlier_batch_grouped_its_recordings_shows_t
     anthem_song = first.pairs[0].first.song
     shown = {recording.title: recording.song for pair in second.pairs for recording in (pair.first, pair.second)}
     assert (shown["Anthem 1"], shown["Anthem 10"]) == (anthem_song, anthem_song)
+
+
+def test_a_near_miss_left_for_later_is_asked_once_however_its_songs_are_grouped_meanwhile(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem Q", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Q Anthem", "Artist A")]),
+        ("DD Rock 2025.01.21", [made_up_track("Anthem", "Artist A")]),
+    )
+    dj = DJ(near_misses={frozenset({"Q Anthem", "Anthem"}): True})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_pairs().count(frozenset({"Anthem Q", "Anthem"})) == 1
+    assert summary.near_misses_for_later == 1
+
+
+def test_a_recording_taken_out_of_its_song_was_grouped(archive: Archive) -> None:
+    [grouped] = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY).grouped
+
+    assert ungroup(archive, grouped.recording.id).was_grouped
+
+
+@pytest.mark.parametrize(("b_and_c", "song_count"), [(True, 1), (False, 2)])
+def test_a_near_miss_left_for_later_that_later_answers_settle_is_not_counted_as_left(
+    archive: Archive, b_and_c: bool, song_count: int
+) -> None:
+    # A and B are left for later; A is the same song as C, and B the same as C or not: either way A and B are settled.
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem A", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem B", "Artist A")]),
+        ("DD Rock 2025.01.21", [made_up_track("Anthem C", "Artist A")]),
+    )
+    dj = DJ(near_misses={frozenset({"Anthem A", "Anthem C"}): True, frozenset({"Anthem B", "Anthem C"}): b_and_c})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert len({recording.song for recording in _song_recordings(archive)}) == song_count
+    assert summary.near_misses_for_later == 0

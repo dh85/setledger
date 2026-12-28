@@ -25,6 +25,7 @@ from setledger.operations import (
     ThemeSpelling,
     VenueSpelling,
     import_from_history,
+    recordings_of_its_song,
     ungroup,
 )
 from setledger.spotify import connect
@@ -389,16 +390,26 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
 
 
 def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:
-    """`setledger ungroup <recording>`."""
+    """`setledger ungroup <recording>`: nothing undoes it, so the DJ sees what it changes and confirms it first."""
     try:
         with open_archive() as archive:
-            done = ungroup(archive, recording)
+            found, others = recordings_of_its_song(archive, recording)
+            if not others:
+                print(f'"{_recording(found)}" is its own song already.')
+                return
+            print(f'"{_recording(found)}" is grouped with:')
+            for other in others:
+                print(f'  "{_recording(other)}"')
+            prompt = "Make it its own song? It won't be grouped with that song again, and nothing undoes this. [y/n] "
+            if not _choice(prompt, {"y": True, "n": False}):
+                print(f'"{_recording(found)}" is still grouped.')
+                return
+            ungroup(archive, recording)
     except (StorageError, RecordingNotFound) as error:
         command.exit(1, f"{command.prog}: error: {error.args[0]}\n")
-    if done.was_grouped:
-        print(f'"{_recording(done.recording)}" is its own song now, and won\'t be grouped with that song again.')
-    else:
-        print(f'"{_recording(done.recording)}" is its own song already.')
+    except _NoAnswer:
+        command.exit(1, f"{command.prog}: error: no answer, so nothing changed\n")
+    print(f'"{_recording(found)}" is its own song now, and won\'t be grouped with that song again.')
 
 
 def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> None:

@@ -224,3 +224,10 @@ def test_a_suffix_naming_only_versions_is_removed_whole() -> None:
 
 def test_a_version_named_beside_a_live_marker_is_removed() -> None:
     assert same_song_automatically(_recording("Song - Live"), _recording("Song - Live / Remastered 2011"))
+
+
+def test_a_live_marker_in_a_suffix_holding_brackets_of_its_own_is_found() -> None:
+    nested = _recording("A Very Long Song Title That Goes On (Live [Mono])")
+
+    assert not near_miss(nested, _recording("A Very Long Song Title That Goes On"))
+    assert same_song_automatically(nested, _recording("A Very Long Song Title That Goes On - Live"))

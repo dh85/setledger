@@ -579,6 +579,15 @@ class Archive:
                 if same:
                     _group(session, session.get_one(RecordingRow, first), session.get_one(RecordingRow, second))
 
+    def recordings_of_its_song(self, recording: int) -> tuple[domain.Recording, list[domain.Recording]]:
+        """A recording, and every other recording of its song, by identity."""
+        with self._session() as session:
+            found = session.get(RecordingRow, recording)
+            if found is None:
+                raise RecordingNotFound(f"the archive holds no recording {recording}")
+            others = _plain_recordings(session, RecordingRow.song_id == found.song_id, RecordingRow.id != recording)
+            return _as_recording(found), others
+
     def ungroup(self, recording: int) -> tuple[domain.Recording, bool]:
         """Make a recording its own song, kept apart from every other recording of the song it was in.
 

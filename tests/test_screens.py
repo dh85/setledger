@@ -952,12 +952,43 @@ def test_ungroup_says_the_recording_is_its_own_song(
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
     main(["import"], library=_songs_library())
     capsys.readouterr()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
 
     main(["ungroup", "2"])
 
     assert capsys.readouterr().out == (
+        '"Artist A — Anthem - Radio Edit" is grouped with:\n'
+        '  "Artist A — Anthem"\n'
+        "Make it its own song? It won't be grouped with that song again, and nothing undoes this. [y/n] "
         '"Artist A — Anthem - Radio Edit" is its own song now, and won\'t be grouped with that song again.\n'
     )
+
+
+def test_ungroup_answered_no_leaves_the_grouping(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+    main(["import"], library=_songs_library())
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
+
+    main(["ungroup", "2"])
+
+    assert capsys.readouterr().out.endswith('[y/n] "Artist A — Anthem - Radio Edit" is still grouped.\n')
+
+
+def test_error_message_for_ungroup_with_no_answer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+    main(["import"], library=_songs_library())
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    with pytest.raises(SystemExit):
+        main(["ungroup", "2"])
+
+    assert capsys.readouterr().err == "setledger ungroup: error: no answer, so nothing changed\n"
 
 
 def test_error_message_for_ungrouping_a_recording_the_archive_does_not_hold(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1020,13 +1051,11 @@ def test_ungroup_names_a_recording_whose_artists_have_no_names_by_its_title(
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
     main(["import"], library=library)
     capsys.readouterr()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
 
     main(["ungroup", "2"])
 
-    assert (
-        capsys.readouterr().out
-        == '"Anthem - Radio Edit" is its own song now, and won\'t be grouped with that song again.\n'
-    )
+    assert capsys.readouterr().out.startswith('"Anthem - Radio Edit" is grouped with:\n  "Anthem"\n')
 
 
 def test_ungroup_says_a_recording_that_is_its_own_song_already_is(

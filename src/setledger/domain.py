@@ -164,7 +164,8 @@ def repeated_lead_artists(tracks: Sequence[Recording | Episode | UnknownTrack]) 
 
 # A title's suffix: its last ` - ` part, or a bracketed part at its end.
 _DASH_SUFFIX = re.compile(r"(?P<rest>.*\S)\s+-\s+(?P<suffix>\S.*)")
-_BRACKETED_SUFFIX = re.compile(r"(?P<rest>.*\S)\s*[(\[](?P<suffix>[^()\[\]]*)[)\]]")
+# A bracketed suffix may hold brackets of its own, one level deep, as "(Live [Mono])" does.
+_BRACKETED_SUFFIX = re.compile(r"(?P<rest>.*\S)\s*[(\[](?P<suffix>(?:[^()\[\]]|[(\[][^()\[\]]*[)\]])*)[)\]]")
 # What splits a suffix into the things it names.
 _PARTS = re.compile(r"\s*/\s*")
 # Words that make a suffix a version suffix, naming another recording of the same song.
@@ -201,8 +202,9 @@ def _song_title(title: str) -> _SongTitle:
         parts = [part for part in _PARTS.split(match["suffix"].strip()) if part]
         for part in parts:
             markers.update(_MARKED.findall(part))
+        # A part kept is read as a title in its turn, so a version it names, as "Live [Mono]" does, goes too.
         others = [
-            part
+            _song_title(part).version_free
             for part in parts
             if _MARKED.search(part) or _KEPT_WORDS.search(part) or not _VERSION_WORDS.search(part)
         ]

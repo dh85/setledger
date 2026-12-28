@@ -539,6 +539,7 @@ def test_ungroup_makes_a_recording_its_own_song(monkeypatch: pytest.MonkeyPatch)
     library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
     main(["import"], library=library)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
 
     main(["ungroup", "2"])
 
@@ -547,6 +548,44 @@ def test_ungroup_makes_a_recording_its_own_song(monkeypatch: pytest.MonkeyPatch)
     assert isinstance(first, Recording)
     assert isinstance(second, Recording)
     assert first.song != second.song
+
+
+def _anthem_grouped_with_its_radio_edit(monkeypatch: pytest.MonkeyPatch) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem", "Artist A")])
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+    main(["import"], library=library)
+
+
+def _one_song() -> bool:
+    with open_archive() as archive:
+        first, second = (found.tracks[0] for found in sets(archive, date.today()))
+    assert isinstance(first, Recording)
+    assert isinstance(second, Recording)
+    return first.song == second.song
+
+
+def test_ungroup_answered_no_leaves_the_recording_in_its_song(monkeypatch: pytest.MonkeyPatch) -> None:
+    _anthem_grouped_with_its_radio_edit(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
+
+    main(["ungroup", "2"])
+
+    assert _one_song()
+
+
+def test_ungroup_with_no_answer_exits_with_an_error_and_leaves_the_recording_in_its_song(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _anthem_grouped_with_its_radio_edit(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["ungroup", "2"])
+
+    assert exit_info.value.code == 1
+    assert _one_song()
 
 
 @pytest.mark.parametrize(("argv", "code"), [(["ungroup", "7"], 1), (["ungroup", "seven"], 2), (["ungroup"], 2)])

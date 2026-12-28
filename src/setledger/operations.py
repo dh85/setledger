@@ -494,8 +494,10 @@ def import_from_history(
     left_out_as_mistakes: list[Playlist] = []
     songs_twice_for_later: list[Playlist] = []
     lead_artists_twice: list[LeadArtistTwice] = []
-    for_later_songs: set[frozenset[int]] = set()
-    """The songs of each near-miss left for later, so it isn't asked about again in this import."""
+    later_pairs: set[tuple[int, int]] = set()
+    """The recordings of each near-miss left for later, so it isn't asked about again in this import."""
+    later_songs: set[frozenset[int]] = set()
+    """The songs, as they are now, of the near-misses left for later that are still to be answered."""
 
     def summary() -> ImportSummary:
         statuses = [status_on(name.set_date, today) for name in imported]
@@ -532,7 +534,7 @@ def import_from_history(
             odd_names_for_later=_names(for_later),
             corrected=tuple(sorted(corrected, key=lambda found: found.name)),
             grouped=tuple(grouped),
-            near_misses_for_later=len(for_later_songs),
+            near_misses_for_later=len(later_songs),
         )
 
     for number, (name, playlist) in enumerate(new, start=1):
@@ -584,11 +586,18 @@ def import_from_history(
 
     def next_batch() -> list[NearMiss]:
         songs, apart = archive.songs(recording.id for pair in pending for recording in pair)
+        # A near-miss left for later is known by its recordings, since grouping can change the songs they're of.
+        later_songs.clear()
+        later_songs.update(
+            pair
+            for first, second in later_pairs
+            if len(pair := frozenset({songs[first], songs[second]})) == 2 and pair not in apart
+        )
         batch: list[NearMiss] = []
         asked: set[frozenset[int]] = set()
         for first, second in pending:
             pair = frozenset({songs[first.id], songs[second.id]})
-            if len(pair) == 2 and pair not in apart and pair not in for_later_songs and pair not in asked:
+            if len(pair) == 2 and pair not in apart and pair not in later_songs and pair not in asked:
                 asked.add(pair)
                 batch.append(
                     NearMiss(
@@ -609,7 +618,7 @@ def import_from_history(
         archive.answer_near_misses(
             (pair.first.id, pair.second.id, answer) for pair, answer in paired if answer is not None
         )
-        for_later_songs |= {frozenset({pair.first.song, pair.second.song}) for pair, answer in paired if answer is None}
+        later_pairs.update((pair.first.id, pair.second.id) for pair, answer in paired if answer is None)
         batch = next_batch()
     return summary()
 
@@ -687,6 +696,14 @@ class Ungrouped:
     """The recording, as it is now."""
     was_grouped: bool
     """Whether it was in a song with other recordings. If not, nothing changed."""
+
+
+def recordings_of_its_song(archive: Archive, recording: int) -> tuple[domain.Recording, list[domain.Recording]]:
+    """A recording, and the other recordings of its song by identity, for the DJ to see before undoing a grouping.
+
+    A recording the archive doesn't hold is refused with RecordingNotFound.
+    """
+    return archive.recordings_of_its_song(recording)
 
 
 def ungroup(archive: Archive, recording: int) -> Ungrouped:
