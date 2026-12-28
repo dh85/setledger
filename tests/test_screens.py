@@ -353,3 +353,22 @@ def test_error_message_for_an_import_stopped_at_a_prompt(
     assert capsys.readouterr().err == (
         "setledger import: error: stopped before the import finished: any sets already imported are kept\n"
     )
+
+
+def test_import_summary_names_each_set_playlist_that_could_not_be_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.14"), [])
+    del library.playlist_items["playlist-DD Rock 2020.01.14"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Left out 1 set playlist that couldn't be read, to try again next time:\n"
+        '  "DD Rock 2020.01.14": no playlist playlist-DD Rock 2020.01.14\n'
+    )

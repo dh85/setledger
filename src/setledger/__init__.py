@@ -83,6 +83,9 @@ def _summary(summary: ImportSummary) -> list[str]:
             f"Changed since their import: {_playlists(summary.changed_since_import)} in the archive, "
             "kept as imported until syncing picks the changes up."
         )
+    if summary.unreadable:
+        lines.append(f"Left out {_playlists(len(summary.unreadable))} that couldn't be read, to try again next time:")
+        lines.extend(f'  "{_one_line(found.name)}": {found.reason}' for found in summary.unreadable)
     if summary.duplicates:
         lines.append(f"Left out {_playlists(summary.duplicates)} naming the same set as another.")
     return lines

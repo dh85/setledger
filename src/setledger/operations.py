@@ -9,8 +9,8 @@ from datetime import date
 from typing import Protocol
 
 from setledger import domain
-from setledger.domain import Status, parse_set_name, status_on
-from setledger.music_library import MusicLibrary
+from setledger.domain import SetName, Status, parse_set_name, status_on
+from setledger.music_library import MusicLibrary, SourceError
 from setledger.storage import Archive
 
 
@@ -31,6 +31,14 @@ class Asker(Protocol):
 
 
 @dataclass(frozen=True)
+class Unreadable:
+    """A set playlist the import couldn't read, and why."""
+
+    name: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class ImportSummary:
     performed: int
     """Performed sets added to the archive."""
@@ -44,6 +52,8 @@ class ImportSummary:
     """Set playlists left out because another playlist, or a set in the archive, names the same set."""
     changed_since_import: int
     """Set playlists in the archive that have changed in the provider since they were imported."""
+    unreadable: tuple[Unreadable, ...] = ()
+    """Set playlists left out because they couldn't be read, in the provider's order. The next import tries again."""
 
 
 def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, today: date) -> ImportSummary:
@@ -78,10 +88,19 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
         if playlists_per_set[name.venue, name.set_date] > 1 or archive.has_set(name)
     }
     new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in duplicates]
-    # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it.
+    # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
+    # can't be read is left out, so it can't hold up the rest.
+    imported: list[SetName] = []
+    unreadable: list[Unreadable] = []
     for name, playlist in new:
-        archive.add_set(library.provider, name, playlist, library.items(playlist.id))
-    statuses = [status_on(name.set_date, today) for name, _ in new]
+        try:
+            items = library.items(playlist.id)
+        except SourceError as error:
+            unreadable.append(Unreadable(playlist.name, str(error)))
+            continue
+        archive.add_set(library.provider, name, playlist, items)
+        imported.append(name)
+    statuses = [status_on(name.set_date, today) for name in imported]
     return ImportSummary(
         performed=statuses.count(Status.PERFORMED),
         planned=statuses.count(Status.PLANNED),
@@ -91,6 +110,7 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
         ),
         unconfirmed_venue=len(candidates) - len(in_known_venue),
         duplicates=len(duplicates),
+        unreadable=tuple(unreadable),
     )
 
 

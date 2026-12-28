@@ -459,15 +459,39 @@ def test_an_empty_isrc_matches_nothing(archive: Archive) -> None:
     assert first.isrc is None
 
 
-def test_sets_read_before_the_music_library_fails_are_kept(archive: Archive) -> None:
-    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]), ("DD Rock 2025.01.14", []))
-    # The second playlist can no longer be read.
+def test_a_set_playlist_that_cannot_be_read_is_left_out_and_named_and_the_rest_are_imported(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.14", []),
+        ("DD Rock 2025.01.21", [made_up_track("Anthem")]),
+    )
+    # The middle playlist can no longer be read, as when it's deleted between listing and reading.
     del library.playlist_items["playlist-DD Rock 2025.01.14"]
 
-    with pytest.raises(SourceError):
-        import_from_history(archive, library, DJ(), TODAY)
+    summary = import_from_history(archive, library, DJ(), TODAY)
 
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7), date(2025, 1, 21)]
+    assert summary.performed == 2
+    [unreadable] = summary.unreadable
+    assert unreadable.name == "DD Rock 2025.01.14"
+    assert unreadable.reason
+
+
+def test_a_set_playlist_that_could_not_be_read_is_imported_once_it_can_be(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    del library.playlist_items["playlist-DD Rock 2025.01.07"]
+    import_from_history(archive, library, DJ(), TODAY)
+    library.playlist_items["playlist-DD Rock 2025.01.07"] = [made_up_track("Anthem")]
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert (summary.performed, summary.unreadable) == (1, ())
     assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
+
+
+def test_a_music_library_that_cannot_list_its_playlists_stops_the_import(archive: Archive) -> None:
+    with pytest.raises(SourceError):
+        import_from_history(archive, FakeMusicLibrary(error=SourceError("Spotify returned 503")), DJ(), TODAY)
 
 
 def test_a_new_playlist_naming_an_archived_set_is_left_out_as_a_duplicate(archive: Archive) -> None:
