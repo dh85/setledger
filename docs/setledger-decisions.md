@@ -6,7 +6,7 @@ Status: agreed on 2026-12-28. Nothing is implemented yet. The next steps are `/t
 
 ## Sets
 
-1. **Every dated playlist imported from history is a performed set**, and it is trusted as exactly what was played, in that order. Planned and performed are statuses of one set, not separate records: a planned set becomes a performed set once it's played.
+1. **Every dated playlist imported from history is a performed set**, and it is trusted as exactly what was played, in that order. Planned and performed are statuses of one set, not separate records: a planned set becomes a performed set once its set date has passed (item 25).
 2. **A set is identified by its venue and set date: a venue has at most one set per set date.** The set date is the night the set started, even when it ran past midnight. A theme (in practice Xmas or Halloween) is an optional label and doesn't identify the set.
 3. **Duplicate sets are never resolved automatically.** The first import from history reports every duplicate set it finds, and so does every later import or new set. The DJ decides each case.
 
@@ -19,7 +19,7 @@ Status: agreed on 2026-12-28. Nothing is implemented yet. The next steps are `/t
 ## Keeping SetLedger and Spotify in sync
 
 7. **Syncing happens only when the DJ runs a command.** Nothing runs in the background.
-8. **A playlist renamed in Spotify is picked up by SetLedger** the next time it syncs.
+8. **A playlist renamed in Spotify is picked up by SetLedger** the next time it syncs. A rename that changes the set's venue, set date or theme, or that no longer fits the pattern in item 37, is reported first, as item 37 reports odd names, and checked for duplicate sets (item 3). Only a rename that keeps all three is applied without asking.
 9. **A performed set whose playlist's tracks changed in Spotify is reported.** If the DJ accepts the change, SetLedger updates the set to match Spotify. If not, SetLedger puts the playlist in Spotify back to the set's tracks, in order.
 10. **A performed set whose playlist was deleted in Spotify is reported.** If the DJ confirms the deletion, SetLedger deletes the set too. If it was a mistake, SetLedger restores the playlist in Spotify from the archive.
 11. **When both sides changed and the difference can't be resolved automatically, the DJ reviews both versions and chooses one.**
@@ -34,7 +34,7 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
 
 ## Spotify data
 
-15. **SetLedger keeps whatever Spotify data syncing and restoring need, indefinitely, knowingly against Spotify's Developer Terms** (ADR 0003). There is no compliant way to sync or restore, because both need the Spotify IDs kept. SetLedger is a personal tool used by one person. Real Spotify data still never goes into tests or AI tools.
+15. **SetLedger keeps whatever Spotify data syncing and restoring need, indefinitely, knowingly against Spotify's Developer Terms** (ADR 0003). There is no compliant way to sync or restore, because both need the Spotify IDs kept. SetLedger is a personal tool used by one person. Real Spotify data still never goes into tests, examples or AI-assisted development tools. The DJ's own planning conversation in Claude is the exception (ADR 0004).
 
 ## Songs and recordings
 
@@ -134,4 +134,13 @@ Items 20 (no fixed cross-venue window), 35 (how a new release is dated), 41 (bac
 - What the middle and last slots should aim for: the DJ writes these descriptions before step 7.
 - What the DJ plays from at venues, Spotify or DJ software. Needed for step 8.
 - How a set is marked as a dedication set. Needed for step 4.
+
+Details for the spec to settle, raised in review:
+
+- When exactly a set date "has passed", given that sets run past midnight (items 25 and 46). For example, the morning after, or the first sync on a later day.
+- Whether an unknown track takes part in the review of disappeared tracks (item 13), given that it has no details to search on.
+- Whether "an earlier planned set" (item 17) means an earlier set date or one planned earlier.
+- Whether a planned set may hold a local file (items 12 and 28).
+- Whether the rename deletes the old `spotify-playlist` token cache, or tells the DJ to (item 43).
+- How long backups are kept (item 41).
 - Whether a planned set outside the 100% to 110% length tolerance (item 38) is refused when it's saved, or only warned about. Needed for step 7.
