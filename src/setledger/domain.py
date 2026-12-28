@@ -13,16 +13,15 @@ _SET_NAME = re.compile(
 
 
 # Something a name may give as a date in any format, whether or not it's a possible one: eight digits in a row, or three
-# parts split by a dot, dash, slash, underscore, comma or spaces, in any order, of which one may be a month's name and the
-# others are numbers, such as 07.01.2025, 2025 01 07, 7-Jan-2025 or December 23, 2025. A year alone isn't a date, and nor
-# are months' names alone.
+# parts split by a dot, dash, slash, underscore, comma, spaces or "of", in any order, of which one may be a month's name
+# and the others are numbers, such as 07.01.2025, 2025 01 07, 7-Jan-2025 or 7th of January 2025. Only digits end a number,
+# so a date typed against the venue or extra text still counts. A year alone isn't a date, and nor are months' names alone.
 _NUMBER = r"[0-9]{1,4}(?:st|nd|rd|th)?"
-_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
-_SPLIT = r"(?:\s*[./_,-]\s*|\s+)"
+_MONTH = r"(?<![a-z])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_SPLIT = r"(?:\s*[./_,-]\s*|\s+(?:of\s+)?)"
 _DATE_LIKE = re.compile(
-    rf"(?<![0-9a-z])(?:[0-9]{{8}}|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER}"
-    rf"|{_MONTH}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER}|{_NUMBER}{_SPLIT}{_MONTH}{_SPLIT}{_NUMBER}"
-    rf"|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_MONTH})(?![0-9a-z])",
+    rf"(?<![0-9])(?:[0-9]{{8}}|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER}|{_NUMBER}{_SPLIT}{_MONTH}{_SPLIT}{_NUMBER}"
+    rf"|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_MONTH}|{_MONTH}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER})(?![0-9])",
     re.IGNORECASE,
 )
 

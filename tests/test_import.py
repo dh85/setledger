@@ -471,6 +471,10 @@ def test_each_kind_of_odd_name_is_put_to_the_dj(archive: Archive) -> None:
         "DD Rock 2025 Jan 07",
         "DD Rock 07 - 01 - 2025",
         "DD Rock 2025. 01. 07",
+        "DD Rock2025.01.07",
+        "DDRock20250107",
+        "DD Rock 2025.01.07Xmas",
+        "DD Rock 7th of January 2025",
     ]
     library = FakeMusicLibrary()
     for name in odd:

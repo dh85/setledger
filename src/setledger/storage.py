@@ -357,8 +357,13 @@ class Archive:
 
     def add_set(
         self, provider: str, name: SetName, playlist: music_library.Playlist, items: Sequence[music_library.Item]
-    ) -> None:
-        """Store a set with its playlist and its items. Its venue must be a standard name."""
+    ) -> str | None:
+        """Store a set with its playlist and its items. Its venue must be a standard name.
+
+        The name its playlist is corrected to, when the playlist's own name doesn't name the set exactly: it waits to be
+        given in the provider. None when there's no correction.
+        """
+        corrected = None if playlist.name == name.playlist_name() else name.playlist_name()
         with self._session() as session, session.begin():
             venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
             stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
@@ -369,7 +374,7 @@ class Archive:
                     provider_id=playlist.id,
                     name=playlist.name,
                     change_marker=playlist.change_marker,
-                    name_to_push=None if playlist.name == name.playlist_name() else name.playlist_name(),
+                    name_to_push=corrected,
                 )
             ]
             # One at a time, so each track is in the session when the next recording is looked up.
@@ -382,6 +387,7 @@ class Archive:
                         episode_title=item.title if isinstance(item, music_library.Episode) else None,
                     )
                 )
+        return corrected
 
     def corrected_names(self) -> list[tuple[str, str]]:
         """Each playlist whose name SetLedger has corrected, by its name, with the name waiting to be given to it."""

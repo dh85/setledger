@@ -282,10 +282,10 @@ def import_from_history(
                 to_replace.append(playlist.name)
                 continue
             recorded_unavailable.append(playlist.name)
-        archive.add_set(library.provider, name, playlist, items)
+        correction = archive.add_set(library.provider, name, playlist, items)
         imported.append(name)
-        if playlist.name != name.playlist_name():
-            corrected.append(CorrectedName(playlist.name, name.playlist_name()))
+        if correction is not None:
+            corrected.append(CorrectedName(playlist.name, correction))
     return summary()
 
 
