@@ -489,6 +489,22 @@ def test_a_set_playlist_that_could_not_be_read_is_imported_once_it_can_be(archiv
     assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
 
 
+def test_a_music_library_that_cannot_be_read_at_all_stops_the_import_and_keeps_the_sets_already_imported(
+    archive: Archive,
+) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2025.01.21"), [made_up_track("Anthem")])
+    # As when the connection drops: every playlist would fail, so trying the rest would only wait on each one.
+    library.reading_error = SourceError("could not reach Spotify: connection refused")
+
+    with pytest.raises(SourceError):
+        import_from_history(archive, library, DJ(), TODAY)
+
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
+
+
 def test_a_music_library_that_cannot_list_its_playlists_stops_the_import(archive: Archive) -> None:
     with pytest.raises(SourceError):
         import_from_history(archive, FakeMusicLibrary(error=SourceError("Spotify returned 503")), DJ(), TODAY)

@@ -23,6 +23,7 @@ from setledger.music_library import (
     SourceError,
     Track,
     UnavailableItem,
+    UnreadablePlaylist,
 )
 
 # spotipy logs each HTTP error it raises. The error itself is reported, so keep the log off the terminal.
@@ -31,6 +32,8 @@ logging.getLogger("spotipy").addHandler(logging.NullHandler())
 # Read-only access to the user's public, private and collaborative playlists.
 _SCOPE = "playlist-read-private playlist-read-collaborative"
 
+# The shape of an ID Spotify gives a playlist.
+_SPOTIFY_ID = re.compile(r"[0-9A-Za-z]+")
 _PLAYLIST = re.compile(
     r"spotify:playlist:(?P<uri>[0-9A-Za-z]+)"
     r"|https://open\.spotify\.com/(?:intl-[a-z-]+/)?playlist/(?P<url>[0-9A-Za-z]+)(?:\?.*)?"
@@ -59,7 +62,7 @@ def _page(raw: object, what: str) -> _Page:
         following = raw["next"]
         if following is None or (isinstance(following, str) and following.startswith(_API)):
             return {"items": raw["items"], "next": following}
-    raise SourceError(f"Spotify sent {what} in an unexpected shape")
+    raise _AboutThePlaylist(f"Spotify sent {what} in an unexpected shape")
 
 
 class _Malformed(Exception):
@@ -111,8 +114,11 @@ def _details(fields: dict[str, object], key: str, path: str) -> dict[str, object
 def _playlist(raw: object) -> Playlist:
     if not isinstance(raw, dict):
         raise _Malformed("playlist")
+    identifier = _string(raw, "id", "id")
+    if not _SPOTIFY_ID.fullmatch(identifier):
+        raise _Malformed("id")
     return Playlist(
-        id=_string(raw, "id", "id"),
+        id=identifier,
         name=_string(raw, "name", "name"),
         owner=_string(_mapping(raw, "owner", "owner"), "id", "owner.id"),
         change_marker=_string(raw, "snapshot_id", "snapshot_id"),
@@ -257,9 +263,12 @@ class SpotifyMusicLibrary:
 
     def items(self, playlist: str) -> list[Item]:
         identifier = _playlist_id(playlist)
-        with _reporting():
-            entries = self._entries(self._client.playlist_items(identifier), "a playlist page")
-        return [_at(position, entry, _item, "playlist item {}") for position, entry in enumerate(entries, start=1)]
+        try:
+            with _reporting():
+                entries = self._entries(self._client.playlist_items(identifier), "a playlist page")
+            return [_at(position, entry, _item, "playlist item {}") for position, entry in enumerate(entries, start=1)]
+        except _AboutThePlaylist as error:
+            raise UnreadablePlaylist(str(error)) from error.__cause__
 
     def _entries(self, first: object, what: str) -> list[object]:
         page = _page(first, what)
@@ -275,7 +284,18 @@ def _at[T](position: int, entry: object, read: Callable[[object], T], what: str)
     try:
         return read(entry)
     except _Malformed as error:
-        raise SourceError(f"Spotify sent {what.format(position)} in an unexpected shape: {error}") from None
+        raise _AboutThePlaylist(f"Spotify sent {what.format(position)} in an unexpected shape: {error}") from None
+
+
+class _AboutThePlaylist(SourceError):
+    """What Spotify sent for a request is wrong, or the thing asked for wasn't found: a problem with that playlist alone
+    when it's a playlist being read, but with the whole library when it's the list of playlists."""
+
+
+def _refused(status: int | None, reason: str) -> SourceError:
+    """The error for Spotify refusing a request. Not finding what was asked for is about that thing alone."""
+    message = f"Spotify returned {status}: {reason}"
+    return _AboutThePlaylist(message) if status == HTTPStatus.NOT_FOUND else SourceError(message)
 
 
 @contextlib.contextmanager
@@ -284,7 +304,7 @@ def _reporting() -> Generator[None]:
     try:
         yield
     except spotipy.SpotifyException as error:
-        raise SourceError(f"Spotify returned {error.http_status}: {_refusal(error)}") from error
+        raise _refused(error.http_status, _refusal(error)) from error
     except spotipy.SpotifyOauthError as error:
         raise SourceError(f"could not log in to Spotify: {error.error_description or error}") from error
     except requests.RequestException as error:
@@ -296,4 +316,4 @@ def _reporting() -> Generator[None]:
         if not isinstance(refusal, requests.HTTPError) or refusal.response is None:
             raise
         status = refusal.response.status_code
-        raise SourceError(f"Spotify returned {status}: {_phrase(status)}") from refusal
+        raise _refused(status, _phrase(status)) from refusal

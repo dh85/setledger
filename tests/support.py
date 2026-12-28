@@ -15,7 +15,15 @@ import pytest
 import responses
 from spotify_json import API, page, serve_pages, track
 
-from setledger.music_library import Artist, InvalidPlaylist, Item, MusicLibrary, Playlist, SourceError, Track
+from setledger.music_library import (
+    Artist,
+    InvalidPlaylist,
+    Item,
+    MusicLibrary,
+    Playlist,
+    Track,
+    UnreadablePlaylist,
+)
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
 needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
@@ -60,6 +68,8 @@ class FakeMusicLibrary:
         self.listed: list[Playlist] = []
         self.playlist_items = {playlist: list(found) for playlist, found in (items or {}).items()}
         self.error = error
+        # Raised by every read of a playlist's items, but not by listing playlists.
+        self.reading_error: BaseException | None = None
 
     def add(self, playlist: Playlist, items: list[Item]) -> None:
         self.listed.append(playlist)
@@ -73,8 +83,10 @@ class FakeMusicLibrary:
     def items(self, playlist: str) -> list[Item]:
         if self.error:
             raise self.error
+        if self.reading_error:
+            raise self.reading_error
         if playlist not in self.playlist_items:
-            raise SourceError(f"no playlist {playlist}")
+            raise UnreadablePlaylist(f"no playlist {playlist}")
         return list(self.playlist_items[playlist])
 
 

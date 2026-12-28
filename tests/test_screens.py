@@ -21,7 +21,7 @@ from support import (
 )
 
 from setledger import main, spotify_playlist
-from setledger.music_library import SourceError
+from setledger.music_library import SourceError, UnreadablePlaylist
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
@@ -372,3 +372,16 @@ def test_import_summary_names_each_set_playlist_that_could_not_be_read(
         "Left out 1 set playlist that couldn't be read, to try again next time:\n"
         '  "DD Rock 2020.01.14": no playlist playlist-DD Rock 2020.01.14\n'
     )
+
+
+def test_import_summary_shows_why_a_set_playlist_could_not_be_read_on_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.reading_error = UnreadablePlaylist("Spotify said:\nnot here")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith('  "DD Rock 2020.01.07": Spotify said: not here\n')

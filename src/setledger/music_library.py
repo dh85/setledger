@@ -72,6 +72,10 @@ class SourceError(Exception):
     """The music library can't be read, for example because Spotify refused the request."""
 
 
+class UnreadablePlaylist(SourceError):
+    """One playlist can't be read, though the rest of the music library can: it's gone, or it came in a wrong shape."""
+
+
 class MusicLibrary(Protocol):
     @property
     def provider(self) -> str:

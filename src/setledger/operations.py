@@ -10,7 +10,7 @@ from typing import Protocol
 
 from setledger import domain
 from setledger.domain import SetName, Status, parse_set_name, status_on
-from setledger.music_library import MusicLibrary, SourceError
+from setledger.music_library import MusicLibrary, UnreadablePlaylist
 from setledger.storage import Archive
 
 
@@ -89,13 +89,14 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
     }
     new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in duplicates]
     # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
-    # can't be read is left out, so it can't hold up the rest.
+    # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
+    # the import rather than wait on every playlist left.
     imported: list[SetName] = []
     unreadable: list[Unreadable] = []
     for name, playlist in new:
         try:
             items = library.items(playlist.id)
-        except SourceError as error:
+        except UnreadablePlaylist as error:
             unreadable.append(Unreadable(playlist.name, str(error)))
             continue
         archive.add_set(library.provider, name, playlist, items)
