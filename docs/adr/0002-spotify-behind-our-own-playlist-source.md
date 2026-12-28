@@ -1,3 +1,7 @@
+---
+status: superseded by ADR 0005
+---
+
 # Spotify behind our own playlist source
 
 Only one module, the playlist source, talks to Spotify through `spotipy`, behind a small interface in our own terms: the items of a playlist. Everything else is tested against an in-memory fake of that interface, so tests are fast, need no network or credentials, and don't change when `spotipy` or the Spotify Web API does. The playlist source is tested at the HTTP level with stored Spotify JSON, so its paging and mapping run against the real `spotipy` client.

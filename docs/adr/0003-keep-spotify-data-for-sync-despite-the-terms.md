@@ -1,0 +1,12 @@
+# Keep the Spotify data that syncing and restoring need, despite Spotify's terms
+
+SetLedger keeps Spotify data indefinitely in its own store: each set's playlist and each track's Spotify identity and details, in order. With that it can find changes, put back a playlist whose tracks were changed in Spotify, and rebuild one that was deleted. Spotify's Developer Terms (IV.3.1.1) bar persistent databases of Spotify Content, and its Policy (III.13) bars analysing it. No version of syncing and restoring can work without keeping Spotify IDs, so the maintainer accepted the risk: SetLedger is a personal tool with a single user, on Spotify's Personal tier. The cost is that Spotify can revoke the app's access, which would stop syncing but not lose the archive. The quotes are in `docs/research/spotify-terms-2026-12.md`.
+
+## Considered Options
+
+- **Keep only Spotify IDs, and take track details from MusicBrainz (CC0), looked up by ISRC.** This reduces the conflict but doesn't remove it, since the IDs are still Spotify Content. It also adds a second integration limited to one request a second. Rejected as complexity that wouldn't make the tool compliant.
+
+## Consequences
+
+- Real Spotify data is never put into tests, examples or AI tools (Terms IV.4). Tests keep using made-up playlists.
+- Nothing kept from Spotify leaves the user's machine, except what the DJ's Claude conversation reads through SetLedger's tools while planning (ADR 0004): song titles, artists and play history. That also goes against Spotify's guidance not to feed its content to AI, and the maintainer accepted it in the same spirit.
