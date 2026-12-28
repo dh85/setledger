@@ -4,39 +4,40 @@ import pytest
 import requests
 import responses
 import spotipy
-from spotify_json import API, FakeSpotify, episode, page, serve_pages, track, track_entry
+from spotify_json import API, FakeSpotify, episode, page, pages, serve_answers, serve_pages, track, track_entry
 from support import PLAYLIST_ID
 
-from setledger import InvalidPlaylist, SourceError, Track
-from setledger.spotify import SpotifyPlaylistSource
+from setledger.music_library import Artist, Episode, InvalidPlaylist, Item, SourceError, Track, UnavailableItem
+from setledger.spotify import SpotifyMusicLibrary
 
 
-def source() -> SpotifyPlaylistSource:
-    return SpotifyPlaylistSource(spotipy.Spotify(auth="test-token", retries=0))
+def source() -> SpotifyMusicLibrary:
+    return SpotifyMusicLibrary(spotipy.Spotify(auth="test-token", retries=0))
 
 
 def serve(*items: dict[str, object] | None) -> None:
     FakeSpotify().add(PLAYLIST_ID, items)
 
 
+def titles(items: list[Item]) -> list[str]:
+    return [item.title for item in items if isinstance(item, Track)]
+
+
 @responses.activate
 def test_reads_a_playlists_tracks() -> None:
     serve(track("One More Time", "Daft Punk"), track("D.A.N.C.E.", "Justice"))
 
-    assert source().tracks(PLAYLIST_ID) == [
-        Track(artists=("Daft Punk",), title="One More Time"),
-        Track(artists=("Justice",), title="D.A.N.C.E."),
-    ]
+    assert titles(source().items(PLAYLIST_ID)) == ["One More Time", "D.A.N.C.E."]
 
 
 @responses.activate
 def test_reads_every_page() -> None:
     serve(*[track(f"Song {number}", "Artist") for number in range(50)], track("Last Song", "Artist"))
 
-    tracks = source().tracks(PLAYLIST_ID)
+    items = source().items(PLAYLIST_ID)
 
-    assert len(tracks) == 51
-    assert tracks[-1].title == "Last Song"
+    assert len(items) == 51
+    assert titles(items)[-1] == "Last Song"
 
 
 @responses.activate
@@ -47,14 +48,7 @@ def test_an_empty_page_with_a_continuation_is_not_the_end() -> None:
         {"items": [{"item": track("One More Time", "Daft Punk")}], "next": None},
     )
 
-    assert [found.title for found in source().tracks(PLAYLIST_ID)] == ["One More Time"]
-
-
-@responses.activate
-def test_an_empty_playlist_has_no_tracks() -> None:
-    serve()
-
-    assert source().tracks(PLAYLIST_ID) == []
+    assert titles(source().items(PLAYLIST_ID)) == ["One More Time"]
 
 
 MALFORMED_PAGES = {
@@ -78,7 +72,7 @@ def test_a_malformed_first_page_is_a_source_error(body: object) -> None:
     serve_pages(PLAYLIST_ID, body)
 
     with pytest.raises(SourceError) as error:
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
     assert str(error.value) == "Spotify sent a playlist page in an unexpected shape"
     assert len(responses.calls) == 1
@@ -91,19 +85,41 @@ def test_a_malformed_later_page_is_a_source_error(body: object) -> None:
     serve_pages(PLAYLIST_ID, first, body)
 
     with pytest.raises(SourceError) as error:
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
     assert str(error.value) == "Spotify sent a playlist page in an unexpected shape"
     assert len(responses.calls) == 2
 
 
+MISSING = object()
+
+
+def _with(item: dict[str, object], **fields: object) -> dict[str, object]:
+    """The item with some fields changed. A field given as MISSING is left out."""
+    return {key: value for key, value in (item | fields).items() if value is not MISSING}
+
+
+def _track_item(**fields: object) -> dict[str, object]:
+    """A track with some fields changed. A field given as MISSING is left out."""
+    return _with(track("One More Time", "Daft Punk"), **fields)
+
+
 def _track_with(**fields: object) -> dict[str, object]:
     """A track's entry with some fields changed. A field given as MISSING is left out."""
-    item = track("One More Time", "Daft Punk") | fields
-    return {"item": {key: value for key, value in item.items() if value is not MISSING}}
+    return {"item": _track_item(**fields)}
 
 
-MISSING = object()
+def _local_item(**fields: object) -> dict[str, object]:
+    """A local file with some fields changed. A field given as MISSING is left out."""
+    return _with(track("Demo Take 3", "My Band", is_local=True), **fields)
+
+
+def _local_with(**fields: object) -> dict[str, object]:
+    """A local file's entry with some fields changed. A field given as MISSING is left out."""
+    return {"item": _local_item(**fields)}
+
+
+DAFT_PUNK = {"name": "Daft Punk", "id": "artist1"}
 
 # Each is one playlist entry, and the field of its item that the error names.
 MALFORMED_ITEMS = {
@@ -118,9 +134,38 @@ MALFORMED_ITEMS = {
     "no artists": (_track_with(artists=MISSING), "artists"),
     "artists not a list": (_track_with(artists={"name": "Daft Punk"}), "artists"),
     "artist not a mapping": (_track_with(artists=["Daft Punk"]), "artists[0]"),
-    "artist with no name": (_track_with(artists=[{"type": "artist"}]), "artists[0].name"),
-    "artist name not a string": (_track_with(artists=[{"name": 7}]), "artists[0].name"),
-    "later artist malformed": (_track_with(artists=[{"name": "Daft Punk"}, {"name": ["Justice"]}]), "artists[1].name"),
+    "artist with no name": (_track_with(artists=[{"id": "artist1"}]), "artists[0].name"),
+    "artist name not a string": (_track_with(artists=[{"name": 7, "id": "artist1"}]), "artists[0].name"),
+    "later artist malformed": (_track_with(artists=[DAFT_PUNK, {"name": ["Justice"], "id": "a2"}]), "artists[1].name"),
+    "artist with no ID": (_track_with(artists=[{"name": "Daft Punk"}]), "artists[0].id"),
+    "artist ID not a string": (_track_with(artists=[{"name": "Daft Punk", "id": 7}]), "artists[0].id"),
+    "no is_local": (_track_with(is_local=MISSING), "is_local"),
+    "is_local not a boolean": (_track_with(is_local="false"), "is_local"),
+    "no ID": (_track_with(id=MISSING), "id"),
+    "null ID on a track that is not local": (_track_with(id=None), "id"),
+    "ID not a string": (_track_with(id=7), "id"),
+    "local file ID not a string": (_local_with(id=7), "id"),
+    "no duration": (_track_with(duration_ms=MISSING), "duration_ms"),
+    "null duration": (_track_with(duration_ms=None), "duration_ms"),
+    "duration not a number": (_track_with(duration_ms="200000"), "duration_ms"),
+    "duration a fraction": (_track_with(duration_ms=200000.5), "duration_ms"),
+    "duration a boolean": (_track_with(duration_ms=True), "duration_ms"),
+    "negative duration": (_track_with(duration_ms=-1), "duration_ms"),
+    "no external IDs": (_track_with(external_ids=MISSING), "external_ids"),
+    "external IDs not a mapping": (_track_with(external_ids=[]), "external_ids"),
+    "ISRC not a string": (_track_with(external_ids={"isrc": 7}), "external_ids.isrc"),
+    "no album": (_track_with(album=MISSING), "album"),
+    "album not a mapping": (_track_with(album="Discovery"), "album"),
+    "no release date": (_track_with(album={"name": "Discovery"}), "album.release_date"),
+    "release date not a string": (_track_with(album={"release_date": 2001}), "album.release_date"),
+    "release date in another format": (_track_with(album={"release_date": "12/03/2001"}), "album.release_date"),
+    "release date with a short year": (_track_with(album={"release_date": "01-03-12"}), "album.release_date"),
+    "release date with a short month": (_track_with(album={"release_date": "2001-3-12"}), "album.release_date"),
+    "release date with a short day": (_track_with(album={"release_date": "2001-03-1"}), "album.release_date"),
+    "release date with more": (_track_with(album={"release_date": "2001-03-12T00:00"}), "album.release_date"),
+    "release date with text first": (_track_with(album={"release_date": "c. 2001"}), "album.release_date"),
+    "episode with no title": ({"item": _with(episode("Episode 1"), name=MISSING)}, "name"),
+    "episode title not a string": ({"item": episode("Episode 1") | {"name": 1}}, "name"),
 }
 
 
@@ -130,7 +175,7 @@ def test_a_malformed_item_is_a_source_error_naming_its_position_and_field(entry:
     serve_pages(PLAYLIST_ID, {"items": [track_entry("Intro"), entry], "next": None})
 
     with pytest.raises(SourceError) as error:
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
     assert "item 2 " in str(error.value)
     assert str(error.value).endswith(f": {field}")
@@ -143,7 +188,7 @@ def test_a_malformed_item_on_a_later_page_is_a_source_error(entry: object, field
     serve_pages(PLAYLIST_ID, first, {"items": [entry], "next": None})
 
     with pytest.raises(SourceError) as error:
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
     assert "item 51 " in str(error.value)
     assert str(error.value).endswith(f": {field}")
@@ -154,7 +199,7 @@ def test_a_malformed_item_error_does_not_repeat_spotifys_data() -> None:
     serve_pages(PLAYLIST_ID, {"items": [_track_with(name=["Secret Title"])], "next": None})
 
     with pytest.raises(SourceError) as error:
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
     assert "Secret Title" not in str(error.value)
 
@@ -168,69 +213,127 @@ def test_ignores_fields_it_does_not_read() -> None:
         "id": "4tZwfgrHOc3mvqYlEYSvVi",
         "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi",
     }
-    item = track("One More Time") | {"artists": [artist], "duration_ms": 320357, "album": {"name": "Discovery"}}
+    item = track("One More Time") | {
+        "id": "0DiWol3AO6WpXZgp0goxAV",
+        "artists": [artist],
+        "duration_ms": 320357,
+        "explicit": False,
+        "external_ids": {"isrc": "GBDUW0000059", "ean": "0724384960650"},
+        "album": {"name": "Discovery", "release_date": "2001-03-12", "release_date_precision": "day"},
+    }
     serve_pages(PLAYLIST_ID, {"items": [entry | {"item": item}], "next": None})
 
-    assert source().tracks(PLAYLIST_ID) == [Track(artists=("Daft Punk",), title="One More Time")]
+    assert source().items(PLAYLIST_ID) == [
+        Track(
+            title="One More Time",
+            artists=(Artist("Daft Punk", "4tZwfgrHOc3mvqYlEYSvVi"),),
+            id="0DiWol3AO6WpXZgp0goxAV",
+            isrc="GBDUW0000059",
+            duration_ms=320357,
+            release_date="2001-03-12",
+            local=False,
+        )
+    ]
+
+
+@pytest.mark.parametrize("released", ["2001", "2001-03", "2001-03-12"])
+@responses.activate
+def test_reads_a_release_date_to_the_precision_spotify_knows(released: str) -> None:
+    serve(_track_item(album={"release_date": released}))
+
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert found.release_date == released
 
 
 @responses.activate
-def test_leaves_out_other_kinds_of_item_without_reading_them() -> None:
-    serve_pages(
-        PLAYLIST_ID,
-        {"items": [{"item": {"type": "episode"}}, {"item": {"type": "audiobook"}}, track_entry("Song")], "next": None},
-    )
+def test_keeps_a_track_with_no_duration() -> None:
+    serve(_local_item(duration_ms=0))
 
-    assert [found.title for found in source().tracks(PLAYLIST_ID)] == ["Song"]
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert found.duration_ms == 0
+
+
+@responses.activate
+def test_a_track_with_no_isrc_has_none() -> None:
+    serve(_track_item(external_ids={}), _track_item(external_ids={"isrc": None}))
+
+    assert [found.isrc for found in source().items(PLAYLIST_ID) if isinstance(found, Track)] == [None, None]
+
+
+@responses.activate
+def test_a_local_file_has_no_id() -> None:
+    serve(track("Demo Take 3", "My Band", is_local=True))
+
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert found.local
+    assert found.id is None
+
+
+@responses.activate
+def test_a_local_file_keeps_an_id_spotify_gives_it() -> None:
+    serve(_local_item(id="local1"))
+
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert found.id == "local1"
+
+
+@responses.activate
+def test_another_kind_of_item_is_unavailable_without_being_read() -> None:
+    serve_pages(PLAYLIST_ID, {"items": [{"item": {"type": "audiobook"}}, track_entry("Song")], "next": None})
+
+    items = source().items(PLAYLIST_ID)
+
+    assert items[0] == UnavailableItem()
+    assert titles(items) == ["Song"]
 
 
 @responses.activate
 def test_keeps_a_track_with_an_empty_title() -> None:
     serve(track("", "Daft Punk"))
 
-    assert source().tracks(PLAYLIST_ID) == [Track(artists=("Daft Punk",), title="")]
+    assert titles(source().items(PLAYLIST_ID)) == [""]
 
 
 @responses.activate
-def test_leaves_out_artists_with_an_empty_name() -> None:
-    serve(track("Duet", "", "Singer", is_local=True))
-
-    assert source().tracks(PLAYLIST_ID)[0].artists == ("Singer",)
-
-
-@responses.activate
-def test_leaves_out_episodes() -> None:
+def test_reads_an_episode() -> None:
     serve(episode("Episode 1"), track("One More Time", "Daft Punk"))
 
-    assert [found.title for found in source().tracks(PLAYLIST_ID)] == ["One More Time"]
+    assert source().items(PLAYLIST_ID)[0] == Episode("Episode 1")
 
 
 @responses.activate
-def test_leaves_out_unavailable_items() -> None:
+def test_reads_an_unavailable_item() -> None:
     serve(None, track("One More Time", "Daft Punk"))
 
-    assert [found.title for found in source().tracks(PLAYLIST_ID)] == ["One More Time"]
+    assert source().items(PLAYLIST_ID)[0] == UnavailableItem()
 
 
 @responses.activate
-def test_keeps_local_files() -> None:
-    serve(track("Demo Take 3", "My Band", is_local=True))
+def test_keeps_artists_with_no_name_or_an_empty_one() -> None:
+    serve(track("Duet", None, "", "Singer", is_local=True))
 
-    assert source().tracks(PLAYLIST_ID) == [Track(artists=("My Band",), title="Demo Take 3")]
+    [found] = source().items(PLAYLIST_ID)
 
-
-@responses.activate
-def test_leaves_out_artists_with_no_name() -> None:
-    serve(track("Demo Take 3", None, is_local=True), track("Duet", None, "Singer", is_local=True))
-
-    assert [found.artists for found in source().tracks(PLAYLIST_ID)] == [(), ("Singer",)]
+    assert isinstance(found, Track)
+    assert found.artists == (Artist(None, None), Artist("", None), Artist("Singer", None))
 
 
 @responses.activate
 def test_keeps_every_artist_in_spotifys_order() -> None:
     serve(track("Get Lucky", "Daft Punk", "Pharrell Williams", "Nile Rodgers"))
 
-    assert source().tracks(PLAYLIST_ID)[0].artists == ("Daft Punk", "Pharrell Williams", "Nile Rodgers")
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert [artist.name for artist in found.artists] == ["Daft Punk", "Pharrell Williams", "Nile Rodgers"]
 
 
 @pytest.mark.parametrize(
@@ -247,7 +350,7 @@ def test_keeps_every_artist_in_spotifys_order() -> None:
 def test_names_a_playlist_by_url_uri_or_id(playlist: str) -> None:
     serve(track("One More Time", "Daft Punk"))
 
-    assert [found.title for found in source().tracks(playlist)] == ["One More Time"]
+    assert titles(source().items(playlist)) == ["One More Time"]
 
 
 @pytest.mark.parametrize(
@@ -263,7 +366,7 @@ def test_names_a_playlist_by_url_uri_or_id(playlist: str) -> None:
 @responses.activate
 def test_anything_else_is_an_invalid_playlist(playlist: str) -> None:
     with pytest.raises(InvalidPlaylist, match="not a playlist URL, URI or ID"):
-        source().tracks(playlist)
+        source().items(playlist)
 
     assert len(responses.calls) == 0
 
@@ -276,7 +379,7 @@ def test_spotify_refusing_is_a_source_error(status: int, message: str) -> None:
     )
 
     with pytest.raises(SourceError) as error:
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
     assert str(error.value) == f"Spotify returned {status}: {message}"
 
@@ -285,7 +388,7 @@ def _refuse(status: int, **body: object) -> SourceError:
     """The error the Spotify adapter raises when Spotify answers the playlist's first page with this response."""
     responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", status=status, **body)
     with pytest.raises(SourceError) as error:
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
     return error.value
 
 
@@ -346,7 +449,7 @@ def test_an_attribute_error_that_is_not_a_refusal_is_not_hidden() -> None:
     responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", body=bug)
 
     with pytest.raises(AttributeError) as error:
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
     assert error.value is bug
 
@@ -356,7 +459,7 @@ def test_not_reaching_spotify_is_a_source_error() -> None:
     responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", body=requests.ConnectionError("network is unreachable"))
 
     with pytest.raises(SourceError, match="could not reach Spotify"):
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
 
 @responses.activate
@@ -368,6 +471,134 @@ def test_spotify_refusing_prints_nothing_itself(
     responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", status=404, json={"error": {"message": "Resource not found"}})
 
     with pytest.raises(SourceError):
-        source().tracks(PLAYLIST_ID)
+        source().items(PLAYLIST_ID)
 
     assert capsys.readouterr().err == ""
+
+
+PROFILE = f"{API}/me/"
+PLAYLISTS = f"{API}/me/playlists"
+
+
+def _playlist(**fields: object) -> dict[str, object]:
+    """A playlist as Spotify lists it, owned by the DJ, with some fields changed. A field given as MISSING is left out."""
+    listed = {
+        "id": "playlist1",
+        "name": "DD Rock 2026.12.22",
+        "owner": {"id": "dj", "display_name": "The DJ"},
+        "snapshot_id": "snapshot1",
+    }
+    return _with(listed, **fields)
+
+
+def _listing(*bodies: object, profile: object = MISSING) -> None:
+    """Spotify's answers for the user's profile, then each request for a page of their playlists."""
+    responses.get(PROFILE, json={"id": "dj"} if profile is MISSING else profile)
+    serve_answers(PLAYLISTS, *bodies)
+
+
+@responses.activate
+def test_lists_a_playlist_with_its_details() -> None:
+    _listing({"items": [_playlist()], "next": None})
+
+    [listed] = source().playlists()
+
+    assert (listed.id, listed.name, listed.owner, listed.change_marker) == (
+        "playlist1",
+        "DD Rock 2026.12.22",
+        "dj",
+        "snapshot1",
+    )
+
+
+@pytest.mark.parametrize("profile", [[], {}, {"id": None}, {"id": 7}], ids=["list", "no ID", "null ID", "number ID"])
+@responses.activate
+def test_a_malformed_profile_is_a_source_error(profile: object) -> None:
+    _listing({"items": [_playlist()], "next": None}, profile=profile)
+
+    with pytest.raises(SourceError) as error:
+        source().playlists()
+
+    assert str(error.value) == "Spotify sent the signed-in user's profile in an unexpected shape"
+
+
+@pytest.mark.parametrize("body", MALFORMED_PAGES.values(), ids=MALFORMED_PAGES.keys())
+@responses.activate
+def test_a_malformed_page_of_playlists_is_a_source_error(body: object) -> None:
+    _listing(body)
+
+    with pytest.raises(SourceError) as error:
+        source().playlists()
+
+    assert str(error.value) == "Spotify sent a page of playlists in an unexpected shape"
+
+
+@pytest.mark.parametrize("body", MALFORMED_PAGES.values(), ids=MALFORMED_PAGES.keys())
+@responses.activate
+def test_a_malformed_later_page_of_playlists_is_a_source_error(body: object) -> None:
+    _listing(pages(PLAYLISTS, [_playlist(id=f"playlist{number}") for number in range(51)], 0), body)
+
+    with pytest.raises(SourceError) as error:
+        source().playlists()
+
+    assert str(error.value) == "Spotify sent a page of playlists in an unexpected shape"
+    assert len(responses.calls) == 3
+
+
+# Each is one entry in the list of playlists, and the field that the error names.
+MALFORMED_PLAYLISTS = {
+    "not a mapping": ("playlist1", "playlist"),
+    "null": (None, "playlist"),
+    "no ID": (_playlist(id=MISSING), "id"),
+    "ID not a string": (_playlist(id=7), "id"),
+    "no name": (_playlist(name=MISSING), "name"),
+    "null name": (_playlist(name=None), "name"),
+    "no owner": (_playlist(owner=MISSING), "owner"),
+    "owner not a mapping": (_playlist(owner="dj"), "owner"),
+    "owner with no ID": (_playlist(owner={"display_name": "The DJ"}), "owner.id"),
+    "owner ID not a string": (_playlist(owner={"id": 7}), "owner.id"),
+    "no snapshot": (_playlist(snapshot_id=MISSING), "snapshot_id"),
+    "snapshot not a string": (_playlist(snapshot_id=7), "snapshot_id"),
+}
+
+
+@pytest.mark.parametrize(("entry", "field"), MALFORMED_PLAYLISTS.values(), ids=MALFORMED_PLAYLISTS.keys())
+@responses.activate
+def test_a_malformed_playlist_is_a_source_error_naming_its_position_and_field(entry: object, field: str) -> None:
+    _listing({"items": [_playlist(), entry], "next": None})
+
+    with pytest.raises(SourceError) as error:
+        source().playlists()
+
+    assert str(error.value) == f"Spotify sent playlist 2 of the user's playlists in an unexpected shape: {field}"
+
+
+@responses.activate
+def test_a_malformed_playlist_the_dj_only_follows_is_still_a_source_error() -> None:
+    _listing({"items": [_playlist(owner={"id": "another-user"}, name=None)], "next": None})
+
+    with pytest.raises(SourceError):
+        source().playlists()
+
+
+@pytest.mark.parametrize("url", [PROFILE, PLAYLISTS], ids=["profile", "playlists"])
+@responses.activate
+def test_spotify_refusing_to_list_playlists_is_a_source_error(url: str) -> None:
+    for answered in (PROFILE, PLAYLISTS):
+        if answered == url:
+            responses.get(url, status=403, json={"error": {"status": 403, "message": "Forbidden"}})
+        else:
+            responses.get(answered, json={"id": "dj"} if answered == PROFILE else {"items": [], "next": None})
+
+    with pytest.raises(SourceError) as error:
+        source().playlists()
+
+    assert str(error.value) == "Spotify returned 403: Forbidden"
+
+
+@responses.activate
+def test_not_reaching_spotify_to_list_playlists_is_a_source_error() -> None:
+    responses.get(PROFILE, body=requests.ConnectionError("network is unreachable"))
+
+    with pytest.raises(SourceError, match="could not reach Spotify"):
+        source().playlists()

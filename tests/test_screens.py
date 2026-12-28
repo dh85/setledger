@@ -2,15 +2,23 @@ from pathlib import Path
 
 import pytest
 import responses
-from support import ERROR_SCENARIOS, PLAYLIST_ID, ErrorScenario, FakePlaylistSource, SpotifyLogin, needs_posix_modes
+from support import (
+    ERROR_SCENARIOS,
+    PLAYLIST_ID,
+    ErrorScenario,
+    FakeMusicLibrary,
+    SpotifyLogin,
+    made_up_track,
+    needs_posix_modes,
+)
 
-from setledger import Track, main, spotify_playlist
+from setledger import main, spotify_playlist
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
-    source = FakePlaylistSource({"party": [Track(artists=("Daft Punk",), title="One More Time")]})
+    library = FakeMusicLibrary({"party": [made_up_track("One More Time", "Daft Punk")]})
 
-    main(["now-playing", "party"], source=source)
+    main(["now-playing", "party"], library=library)
 
     assert capsys.readouterr().out == (
         '<sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • '
@@ -19,32 +27,32 @@ def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> Non
 
 
 def test_now_playing_line_lists_every_artist(capsys: pytest.CaptureFixture[str]) -> None:
-    track = Track(artists=("Daft Punk", "Pharrell Williams", "Nile Rodgers"), title="Get Lucky")
+    track = made_up_track("Get Lucky", "Daft Punk", "Pharrell Williams", "Nile Rodgers")
 
-    main(["now-playing", "party"], source=FakePlaylistSource({"party": [track]}))
+    main(["now-playing", "party"], library=FakeMusicLibrary({"party": [track]}))
 
     assert "<noparse>Daft Punk, Pharrell Williams, Nile Rodgers — Get Lucky</noparse>" in capsys.readouterr().out
 
 
 def test_now_playing_line_for_a_track_with_no_artists(capsys: pytest.CaptureFixture[str]) -> None:
-    main(["now-playing", "demos"], source=FakePlaylistSource({"demos": [Track(artists=(), title="Demo Take 3")]}))
+    main(["now-playing", "demos"], library=FakeMusicLibrary({"demos": [made_up_track("Demo Take 3")]}))
 
     assert "<color=#D47FAA><noparse>Demo Take 3</noparse></color>\n" in capsys.readouterr().out
 
 
 def test_now_playing_line_keeps_tags_in_a_title_as_text(capsys: pytest.CaptureFixture[str]) -> None:
-    track = Track(artists=("Artist",), title="Song</noparse><size=400%>Big")
+    track = made_up_track("Song</noparse><size=400%>Big", "Artist")
 
-    main(["now-playing", "party"], source=FakePlaylistSource({"party": [track]}))
+    main(["now-playing", "party"], library=FakeMusicLibrary({"party": [track]}))
 
     # A zero-width space after each "<" stops it closing <noparse> or starting a tag.
     assert "<noparse>Artist — Song<\u200b/noparse><\u200bsize=400%>Big</noparse>" in capsys.readouterr().out
 
 
 def test_now_playing_line_keeps_a_title_with_line_breaks_on_one_line(capsys: pytest.CaptureFixture[str]) -> None:
-    track = Track(artists=("Artist",), title="Real Song\nForged\r\nLine\u2028Next\u2029End")
+    track = made_up_track("Real Song\nForged\r\nLine\u2028Next\u2029End", "Artist")
 
-    main(["now-playing", "party"], source=FakePlaylistSource({"party": [track]}))
+    main(["now-playing", "party"], library=FakeMusicLibrary({"party": [track]}))
 
     assert capsys.readouterr().out == (
         '<sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • '
@@ -71,10 +79,10 @@ MESSAGES = {
 def test_error_messages(
     scenario: ErrorScenario, login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    argv, source = scenario.arrange(login, monkeypatch)
+    argv, library = scenario.arrange(login, monkeypatch)
 
     with pytest.raises(SystemExit):
-        main(["now-playing", *argv], source=source)
+        main(["now-playing", *argv], library=library)
 
     assert capsys.readouterr().err == MESSAGES[scenario.name]
 
@@ -138,7 +146,7 @@ def test_error_message_for_a_token_that_is_a_link_elsewhere(
 
 def test_error_message_for_no_command(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
-        main([], source=FakePlaylistSource({}))
+        main([], library=FakeMusicLibrary({}))
 
     assert capsys.readouterr().err == (
         "usage: setledger [-h] {now-playing} ...\nsetledger: error: the following arguments are required: command\n"
@@ -146,7 +154,7 @@ def test_error_message_for_no_command(capsys: pytest.CaptureFixture[str]) -> Non
 
 
 def test_deprecation_note_for_the_old_command(capsys: pytest.CaptureFixture[str]) -> None:
-    spotify_playlist(["party"], source=FakePlaylistSource({"party": []}))
+    spotify_playlist(["party"], library=FakeMusicLibrary({"party": []}))
 
     assert capsys.readouterr().err == "spotify-playlist is deprecated: use setledger now-playing instead\n"
 
@@ -158,7 +166,7 @@ def test_help_lists_the_commands(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     monkeypatch.delenv("PYTHON_COLORS", raising=False)
 
     with pytest.raises(SystemExit):
-        main(["--help"], source=FakePlaylistSource({}))
+        main(["--help"], library=FakeMusicLibrary({}))
 
     assert capsys.readouterr().out == (
         "usage: setledger [-h] {now-playing} ...\n"

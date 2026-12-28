@@ -1,0 +1,75 @@
+"""The music library interface: what SetLedger reads from a provider, in SetLedger's own terms (ADR 0005)."""
+
+from dataclasses import dataclass
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class Playlist:
+    """A playlist in the DJ's library, as the provider lists it."""
+
+    id: str
+    name: str
+    owner: str
+    """The provider's ID for the user who owns the playlist."""
+    change_marker: str
+    """Changes whenever the playlist does, so an unchanged marker means an unchanged playlist."""
+
+
+@dataclass(frozen=True)
+class Artist:
+    """An artist credited on a track, as the provider credits them."""
+
+    name: str | None
+    """A local file's artist can have no name."""
+    id: str | None
+    """The provider's ID for the artist. A local file's artist has none."""
+
+
+@dataclass(frozen=True)
+class Track:
+    """A music item: it plays one recording. Local files count as tracks."""
+
+    title: str
+    artists: tuple[Artist, ...]
+    """Every credited artist, in the provider's order."""
+    id: str | None
+    """The provider's ID for the recording. A local file has none."""
+    isrc: str | None
+    duration_ms: int
+    release_date: str | None
+    """When the recording's album came out, as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, whichever the provider knows."""
+    local: bool
+
+
+@dataclass(frozen=True)
+class Episode:
+    """A podcast episode in a playlist."""
+
+    title: str
+
+
+@dataclass(frozen=True)
+class UnavailableItem:
+    """An item the provider returns with no content, for example because it was removed, or one SetLedger can't play."""
+
+
+type Item = Track | Episode | UnavailableItem
+
+
+class InvalidPlaylist(Exception):
+    """The playlist argument isn't a playlist URL, URI or ID."""
+
+
+class SourceError(Exception):
+    """The music library can't be read, for example because Spotify refused the request."""
+
+
+class MusicLibrary(Protocol):
+    def playlists(self) -> list[Playlist]:
+        """The playlists the DJ owns, in the provider's order. Playlists the DJ only follows are left out."""
+        ...
+
+    def items(self, playlist: str) -> list[Item]:
+        """Every item in the playlist, in playlist order, so each keeps its position."""
+        ...
