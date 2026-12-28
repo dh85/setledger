@@ -37,17 +37,18 @@ class ImportSummary:
     planned: int
     """Planned sets added to the archive."""
     already_archived: int
-    """Set playlists whose set the archive already held."""
+    """Set playlists the archive already held."""
     unconfirmed_venue: int
     """Set playlists left out because the DJ didn't confirm their venue name."""
     duplicates: int
-    """Set playlists left out because another playlist names the same set."""
+    """Set playlists left out because another playlist, or a set in the archive, names the same set."""
 
 
 def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, today: date) -> ImportSummary:
     """Import every playlist the DJ owns whose name strictly names a set, after backing up the archive.
 
-    The DJ confirms new venue names before any set is stored. A set the archive already holds is left as it is.
+    The DJ confirms new venue names before any set is stored. A set or playlist the archive already holds is left as it
+    is.
     """
     archive.backup()
     candidates = [
@@ -60,22 +61,26 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
         archive.add_venues(sorted(confirmed))
         known |= confirmed
     in_known_venue = [(name, playlist) for name, playlist in candidates if name.venue in known]
-    # Only the DJ can say which of two playlists for one set is right, so neither is imported yet.
-    playlists_per_set = Counter((name.venue, name.set_date) for name, _ in in_known_venue)
-    duplicates = [
-        (name, playlist) for name, playlist in in_known_venue if playlists_per_set[name.venue, name.set_date] > 1
-    ]
-    new = [
-        (name, playlist)
-        for name, playlist in in_known_venue
-        if playlists_per_set[name.venue, name.set_date] == 1 and not archive.has_set(name)
-    ]
-    archive.add_sets(library.provider, [(name, playlist, library.items(playlist.id)) for name, playlist in new])
+    # A playlist already archived stays as it was imported, even if it's been renamed since: syncing reports changes.
+    archived = archive.playlist_ids(library.provider)
+    unarchived = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in archived]
+    # Only the DJ can say which of two playlists for one set is right, so neither is imported yet. Nor is a new
+    # playlist for a set the archive already holds.
+    playlists_per_set = Counter((name.venue, name.set_date) for name, _ in unarchived)
+    duplicates = {
+        playlist.id
+        for name, playlist in unarchived
+        if playlists_per_set[name.venue, name.set_date] > 1 or archive.has_set(name)
+    }
+    new = [(name, playlist) for name, playlist in unarchived if playlist.id not in duplicates]
+    # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it.
+    for name, playlist in new:
+        archive.add_set(library.provider, name, playlist, library.items(playlist.id))
     statuses = [status_on(name.set_date, today) for name, _ in new]
     return ImportSummary(
         performed=statuses.count(Status.PERFORMED),
         planned=statuses.count(Status.PLANNED),
-        already_archived=len(in_known_venue) - len(duplicates) - len(new),
+        already_archived=len(in_known_venue) - len(unarchived),
         unconfirmed_venue=len(candidates) - len(in_known_venue),
         duplicates=len(duplicates),
     )

@@ -9,7 +9,7 @@ from datetime import date
 from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
 from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history
 from setledger.spotify import connect
-from setledger.storage import open_archive
+from setledger.storage import StorageError, open_archive
 
 __all__ = ["main", "spotify_playlist"]
 
@@ -46,7 +46,7 @@ class _TerminalAsker:
 
     def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
         return frozenset(
-            name for name in question.names if _yes(f'Is "{_as_line(name)}" a standard venue name? [y/n] ')
+            name for name in question.names if _yes(f'Is "{_one_line(name)}" a standard venue name? [y/n] ')
         )
 
 
@@ -61,11 +61,6 @@ def _yes(prompt: str) -> bool:
             return True
         if answer in {"n", "no"}:
             return False
-
-
-def _as_line(text: str) -> str:
-    """Text from a playlist name, for a prompt: on one line, with no control characters and single spaces."""
-    return " ".join(_one_line(text).split())
 
 
 def _sets(count: int, kind: str) -> str:
@@ -117,7 +112,7 @@ def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> N
     try:
         with open_archive() as archive:
             summary = import_from_history(archive, library or connect(), _TerminalAsker(), date.today())
-    except SourceError as error:
+    except (SourceError, StorageError) as error:
         command.exit(1, f"{command.prog}: error: {error}\n")
     except _NoAnswer:
         command.exit(1, f"{command.prog}: error: no answer, so nothing was imported\n")

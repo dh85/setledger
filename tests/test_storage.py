@@ -1,14 +1,16 @@
 """Opening the archive: where it lives, its migrations and backups, and its schema."""
 
 import contextlib
+import re
 import sqlite3
 from pathlib import Path
 
 import platformdirs
+import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 
-from setledger.storage import Base, open_archive
+from setledger.storage import Base, StorageError, open_archive
 
 
 def _backups(folder: Path) -> list[Path]:
@@ -68,3 +70,27 @@ def test_the_models_and_the_latest_migration_agree(tmp_path: Path) -> None:
         differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)
 
     assert differences == []
+
+
+def test_a_file_that_is_not_an_archive_is_a_storage_error_naming_it(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    database.write_text("not a database", encoding="utf-8")
+
+    with pytest.raises(StorageError, match=re.escape(str(database))):
+        open_archive(database)
+
+    assert database.read_text(encoding="utf-8") == "not a database"
+
+
+def test_an_archive_from_a_newer_setledger_is_a_storage_error_and_is_left_alone(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    with open_archive(database):
+        pass
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.execute("UPDATE alembic_version SET version_num = 'from-a-newer-setledger'")
+        connection.commit()
+
+    with pytest.raises(StorageError, match="newer"):
+        open_archive(database)
+
+    assert _backups(tmp_path) == []

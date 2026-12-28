@@ -18,6 +18,7 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, ForeignKey, MetaData, UniqueConstraint, create_engine, event, select
+from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 from setledger import domain, music_library
@@ -146,6 +147,10 @@ def default_path() -> Path:
     return platformdirs.user_data_path("setledger", ensure_exists=True) / "archive.db"
 
 
+class StorageError(Exception):
+    """The archive can't be opened, for example because the file isn't an archive."""
+
+
 def open_archive(path: Path | None = None) -> Archive:
     """The archive at the path, by default in the user's data folder, migrated to the latest schema.
 
@@ -154,17 +159,33 @@ def open_archive(path: Path | None = None) -> Archive:
     path = path or default_path()
     existed = path.exists()
     archive = Archive(path)
+    try:
+        _migrate(archive, existed=existed)
+    except DatabaseError as error:
+        archive.close()
+        raise StorageError(f"could not open the archive {path}: {error.orig}") from error
+    except StorageError:
+        archive.close()
+        raise
+    return archive
+
+
+def _migrate(archive: Archive, *, existed: bool) -> None:
+    """Bring the archive to the latest schema, backing it up first if it existed."""
     config = Config()
     config.set_main_option("script_location", str(_MIGRATIONS))
-    latest = ScriptDirectory.from_config(config).get_current_head()
+    script = ScriptDirectory.from_config(config)
+    known = {revision.revision for revision in script.walk_revisions()}
     with archive.engine.begin() as connection:
-        if MigrationContext.configure(connection).get_current_revision() == latest:
-            return archive
+        current = MigrationContext.configure(connection).get_current_revision()
+        if current == script.get_current_head():
+            return
+        if current is not None and current not in known:
+            raise StorageError(f"the archive {archive.path} is from a newer version of SetLedger: update SetLedger")
         if existed:
             archive.backup()
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
-    return archive
 
 
 def _enforce_foreign_keys(connection: sqlite3.Connection, _: object) -> None:
@@ -219,27 +240,31 @@ class Archive:
             )
             return found is not None
 
-    def add_sets(
-        self, provider: str, found: Sequence[tuple[SetName, music_library.Playlist, Sequence[music_library.Item]]]
+    def playlist_ids(self, provider: str) -> set[str]:
+        """The provider's IDs for every playlist that holds an archived set."""
+        with Session(self.engine) as session:
+            return set(session.scalars(select(PlaylistRow.provider_id).where(PlaylistRow.provider == provider)))
+
+    def add_set(
+        self, provider: str, name: SetName, playlist: music_library.Playlist, items: Sequence[music_library.Item]
     ) -> None:
-        """Store each set with its playlist and its items, in one transaction. Its venue must be a standard name."""
+        """Store a set with its playlist and its items. Its venue must be a standard name."""
         with Session(self.engine) as session, session.begin():
-            for name, playlist, items in found:
-                venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
-                stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
-                session.add(stored)
-                stored.playlists = [
-                    PlaylistRow(
-                        provider=provider,
-                        provider_id=playlist.id,
-                        name=playlist.name,
-                        change_marker=playlist.change_marker,
-                    )
-                ]
-                stored.tracks = [
-                    TrackRow(position=position, recording=_recording(session, provider, item))
-                    for position, item in enumerate(items)
-                ]
+            venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
+            stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
+            session.add(stored)
+            stored.playlists = [
+                PlaylistRow(
+                    provider=provider,
+                    provider_id=playlist.id,
+                    name=playlist.name,
+                    change_marker=playlist.change_marker,
+                )
+            ]
+            stored.tracks = [
+                TrackRow(position=position, recording=_recording(session, provider, item))
+                for position, item in enumerate(items)
+            ]
 
     def sets(self, today: date) -> list[domain.Set]:
         """Every set, by set date and then venue, with its status on the given day."""
@@ -277,20 +302,25 @@ def _recording(session: Session, provider: str, item: music_library.Item) -> Rec
     """
     if not isinstance(item, music_library.Track):
         return None
+    isrc = _isrc(item.isrc)
     known_id = None
     if item.id is not None:
         known_id = session.scalars(
             select(RecordingIdRow).where(RecordingIdRow.provider == provider, RecordingIdRow.provider_id == item.id)
         ).one_or_none()
     found = None
-    if item.isrc is not None:
-        found = session.scalars(select(RecordingRow).where(RecordingRow.isrc == item.isrc)).one_or_none()
+    if isrc is not None:
+        found = session.scalars(select(RecordingRow).where(RecordingRow.isrc == isrc)).one_or_none()
+        # The provider may have left out the ISRC when the recording was first seen, as Spotify did for a month in 2026.
+        if found is None and known_id is not None and known_id.recording.isrc is None:
+            found = known_id.recording
+            found.isrc = isrc
     elif known_id is not None:
         found = known_id.recording
     if found is None:
         found = RecordingRow(
             title=item.title,
-            isrc=item.isrc,
+            isrc=isrc,
             duration_ms=item.duration_ms,
             release_date=item.release_date,
             credits=[
@@ -302,6 +332,11 @@ def _recording(session: Session, provider: str, item: music_library.Item) -> Rec
     if item.id is not None and known_id is None:
         session.add(RecordingIdRow(recording=found, provider=provider, provider_id=item.id))
     return found
+
+
+def _isrc(isrc: str | None) -> str | None:
+    """An ISRC as SetLedger compares it: upper case, without spaces at either end. None for an empty one."""
+    return (isrc or "").strip().upper() or None
 
 
 def _artist(session: Session, provider: str, artist: music_library.Artist) -> ArtistRow:

@@ -12,7 +12,7 @@ import pytest
 from support import FakeMusicLibrary, made_up_track, set_playlist
 
 from setledger.domain import Status
-from setledger.music_library import Artist, Episode, Item, UnavailableItem
+from setledger.music_library import Artist, Episode, Item, SourceError, UnavailableItem
 from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history, sets
 from setledger.storage import Archive, open_archive
 
@@ -394,3 +394,89 @@ def test_a_backup_is_named_for_when_it_was_made_in_utc(archive: Archive) -> None
     [backup] = _backups(archive)
     made = datetime.strptime(backup.name, "archive-%Y%m%dT%H%M%S%fZ.db").replace(tzinfo=UTC)
     assert before <= made <= datetime.now(UTC)
+
+
+def test_a_set_playlist_renamed_after_its_import_is_left_as_it_was_and_new_sets_still_import(
+    archive: Archive,
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem")])
+    import_from_history(archive, library, DJ(), TODAY)
+    renamed = dataclasses.replace(library.listed[0], name="DD Rock 2025.01.08")
+    library.listed[0] = renamed
+    library.add(set_playlist("DD Rock 2025.02.01"), [made_up_track("Anthem")])
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7), date(2025, 2, 1)]
+    assert (summary.performed, summary.already_archived) == (1, 1)
+
+
+def test_a_recording_first_seen_without_its_isrc_keeps_one_identity_once_the_isrc_appears(archive: Archive) -> None:
+    without = made_up_track("Anthem", "Artist A")
+    with_isrc = dataclasses.replace(without, isrc="GBAAA2500001")
+    album = dataclasses.replace(with_isrc, id="album-anthem")
+    library = _library(
+        ("DD Rock 2025.01.07", [without]), ("DD Rock 2025.01.14", [with_isrc]), ("DD Rock 2025.01.21", [album])
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    recordings = [found.tracks[0] for found in sets(archive, TODAY)]
+    assert recordings[0] is not None
+    assert len({recording.id for recording in recordings if recording}) == 1
+    assert recordings[0].isrc == "GBAAA2500001"
+
+
+@pytest.mark.parametrize("written", ["gbaaa2500001", " GBAAA2500001 "])
+def test_an_isrc_matches_however_it_is_written(archive: Archive, written: str) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [dataclasses.replace(made_up_track("Anthem"), id="single", isrc="GBAAA2500001")]),
+        ("DD Rock 2025.01.14", [dataclasses.replace(made_up_track("Anthem"), id="album", isrc=written)]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    assert first == second
+
+
+def test_an_empty_isrc_matches_nothing(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [dataclasses.replace(made_up_track("Anthem"), isrc="")]),
+        ("DD Rock 2025.01.14", [dataclasses.replace(made_up_track("Other Song"), isrc="")]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    assert first is not None
+    assert second is not None
+    assert first.id != second.id
+    assert first.isrc is None
+
+
+def test_sets_read_before_the_music_library_fails_are_kept(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]), ("DD Rock 2025.01.14", []))
+    # The second playlist can no longer be read.
+    del library.playlist_items["playlist-DD Rock 2025.01.14"]
+
+    with pytest.raises(SourceError):
+        import_from_history(archive, library, DJ(), TODAY)
+
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
+
+
+def test_a_new_playlist_naming_an_archived_set_is_left_out_as_a_duplicate(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem")])
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(
+        dataclasses.replace(set_playlist("DD Rock 2025.01.07"), id="another-playlist"), [made_up_track("Other Song")]
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    [found] = sets(archive, TODAY)
+    assert [track.title for track in found.tracks if track] == ["Anthem"]
+    assert (summary.already_archived, summary.duplicates) == (1, 1)

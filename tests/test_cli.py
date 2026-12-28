@@ -370,3 +370,14 @@ def test_import_that_cannot_read_the_music_library_exits_with_an_error(capsys: p
 
     assert exit_info.value.code == 1
     assert "Spotify returned 503" in capsys.readouterr().err
+
+
+def test_import_with_an_archive_it_cannot_open_exits_with_an_error(capsys: pytest.CaptureFixture[str]) -> None:
+    archive = platformdirs.user_data_path("setledger", ensure_exists=True) / "archive.db"
+    archive.write_text("not a database", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=_set_library())
+
+    assert exit_info.value.code == 1
+    assert str(archive) in capsys.readouterr().err

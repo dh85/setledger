@@ -1,7 +1,10 @@
+import contextlib
 import io
+import sqlite3
 import sys
 from pathlib import Path
 
+import platformdirs
 import pytest
 import responses
 from support import (
@@ -229,17 +232,17 @@ def test_import_summary_counts_sets_already_archived_and_duplicates(
     )
 
 
-def test_a_venue_name_is_prompted_for_without_its_control_characters(
+def test_a_venue_name_is_prompted_for_without_its_control_characters_and_with_its_spaces(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     library = FakeMusicLibrary()
     # A tab and a terminal escape that would clear the screen.
-    library.add(set_playlist("DD\tRock\x1b[2J 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD\tRock  \x1b[2J 2020.01.07"), [made_up_track("Anthem")])
     monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
 
     main(["import"], library=library)
 
-    assert capsys.readouterr().out.startswith('Is "DD Rock [2J" a standard venue name? [y/n] Imported')
+    assert capsys.readouterr().out.startswith('Is "DD Rock   [2J" a standard venue name? [y/n] Imported')
 
 
 def test_error_message_for_an_import_with_no_answer(
@@ -260,3 +263,30 @@ def test_error_message_for_an_import_that_cannot_read_the_music_library(capsys: 
         main(["import"], library=FakeMusicLibrary(error=SourceError("Spotify returned 503: Service Unavailable")))
 
     assert capsys.readouterr().err == "setledger import: error: Spotify returned 503: Service Unavailable\n"
+
+
+def test_error_message_for_an_archive_that_cannot_be_opened(capsys: pytest.CaptureFixture[str]) -> None:
+    archive = platformdirs.user_data_path("setledger", ensure_exists=True) / "archive.db"
+    archive.write_text("not a database", encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=FakeMusicLibrary())
+
+    assert capsys.readouterr().err == (
+        f"setledger import: error: could not open the archive {archive}: file is not a database\n"
+    )
+
+
+def test_error_message_for_an_archive_from_a_newer_setledger(capsys: pytest.CaptureFixture[str]) -> None:
+    archive = platformdirs.user_data_path("setledger", ensure_exists=True) / "archive.db"
+    with contextlib.closing(sqlite3.connect(archive)) as connection:
+        connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
+        connection.execute("INSERT INTO alembic_version VALUES ('from-a-newer-setledger')")
+        connection.commit()
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=FakeMusicLibrary())
+
+    assert capsys.readouterr().err == (
+        f"setledger import: error: the archive {archive} is from a newer version of SetLedger: update SetLedger\n"
+    )
