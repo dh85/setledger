@@ -62,7 +62,7 @@ _Avoid_: Override, exception
 A recording the DJ has saved to their Liked Songs in Spotify.
 
 **Release**:
-Where a recording was put out: an album, an EP, a single or a compilation such as a greatest hits. One recording can be on several releases. An EP has four to six tracks and runs under 30 minutes. A single is anything smaller.
+Where a recording was put out: an album, an EP, a single or a compilation such as a greatest hits. One recording can be on several releases. Under 30 minutes, a release of one to three tracks is a single, unless one of its tracks runs 10 minutes or more, which makes it an EP, and one of four to six tracks is an EP. Anything longer, or with seven or more tracks, is an album.
 _Avoid_: Album (as the general word)
 
 **Song**:
@@ -106,7 +106,7 @@ A performer credited on recordings, known to SetLedger as one artist whichever p
 Another recording of a song with no preferred recording, which replaces, in a set's Spotify playlist, a recording Spotify no longer has. The set still records the original as played.
 
 **No longer available**:
-A track Spotify no longer has, which the DJ has marked as having no stand-in. It stays in the set as played.
+A track Spotify no longer has, of a song with no preferred recording, which the DJ has marked as having no stand-in. It stays in the set as played.
 
 **Unknown track**:
 A position in a set whose recording Spotify no longer has and SetLedger never knew.
