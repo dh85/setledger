@@ -158,7 +158,7 @@ def test_error_message_for_no_command(capsys: pytest.CaptureFixture[str]) -> Non
         main([], library=FakeMusicLibrary({}))
 
     assert capsys.readouterr().err == (
-        "usage: setledger [-h] {now-playing,import} ...\n"
+        "usage: setledger [-h] {now-playing,import,ungroup} ...\n"
         "setledger: error: the following arguments are required: command\n"
     )
 
@@ -179,13 +179,14 @@ def test_help_lists_the_commands(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         main(["--help"], library=FakeMusicLibrary({}))
 
     assert capsys.readouterr().out == (
-        "usage: setledger [-h] {now-playing,import} ...\n"
+        "usage: setledger [-h] {now-playing,import,ungroup} ...\n"
         "\n"
         "positional arguments:\n"
-        "  {now-playing,import}\n"
+        "  {now-playing,import,ungroup}\n"
         "    now-playing         print a Spotify playlist as a track list of now-\n"
         "                        playing lines\n"
         "    import              import your set playlists into the archive\n"
+        "    ungroup             undo a grouping, making a recording its own song\n"
         "\n"
         "options:\n"
         "  -h, --help            show this help message and exit\n"
@@ -895,4 +896,134 @@ def test_import_summary_for_one_entry_in_the_list_of_playlists_that_could_not_be
     assert capsys.readouterr().out.endswith(
         "Skipped 1 playlist Spotify sent in an unexpected shape, so any set playlist among them wasn't imported:\n"
         "  playlist 3: id\n"
+    )
+
+
+def _songs_library() -> FakeMusicLibrary:
+    """An anthem, its radio edit, its demo and a ballad by Artist A, one to a set."""
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem", "Artist A")])
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
+    library.add(set_playlist("DD Rock 2020.01.21"), [made_up_track("Anthem - Demo", "Artist A", "Artist B")])
+    library.add(set_playlist("DD Rock 2020.01.28"), [made_up_track("Ballad", "Artist A")])
+    return library
+
+
+def test_import_asks_about_near_misses_and_lists_the_recordings_it_grouped_with_how_to_undo_each(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nmaybe\nlater\n"))
+
+    main(["import"], library=_songs_library())
+
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        "Are these recordings one song? Answer y if they are, n if they're different songs, or later.\n"
+        '  "Artist A — Anthem" and "Artist A, Artist B — Anthem - Demo"? [y/n/later] '
+        '  "Artist A — Anthem" and "Artist A, Artist B — Anthem - Demo"? [y/n/later] '
+        "Imported 4 performed sets and 0 planned sets.\n"
+        "Grouped 1 recording into a song automatically. To undo a grouping, run its command:\n"
+        '  "Artist A — Anthem - Radio Edit" with "Artist A — Anthem": setledger ungroup 2\n'
+        "Left 1 near-miss for later, to answer at the next import.\n"
+    )
+
+
+def test_import_summary_for_several_recordings_grouped_and_near_misses_left_for_later(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = _songs_library()
+    library.add(set_playlist("DD Rock 2020.02.04"), [made_up_track("Anthem (Extended Mix)", "Artist A")])
+    library.add(set_playlist("DD Rock 2020.02.11"), [made_up_track("Ballad - Demo", "Artist A")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nl\nl\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Grouped 2 recordings into songs automatically. To undo a grouping, run its command:\n"
+        '  "Artist A — Anthem - Radio Edit" with "Artist A — Anthem": setledger ungroup 2\n'
+        '  "Artist A — Anthem (Extended Mix)" with "Artist A — Anthem": setledger ungroup 5\n'
+        "Left 2 near-misses for later, to answer at the next import.\n"
+    )
+
+
+def test_ungroup_says_the_recording_is_its_own_song(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+    main(["import"], library=_songs_library())
+    capsys.readouterr()
+
+    main(["ungroup", "2"])
+
+    assert capsys.readouterr().out == (
+        '"Artist A — Anthem - Radio Edit" is its own song now, and won\'t be grouped with that song again.\n'
+    )
+
+
+def test_error_message_for_ungrouping_a_recording_the_archive_does_not_hold(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["ungroup", "7"])
+
+    assert capsys.readouterr().err == "setledger ungroup: error: the archive holds no recording 7\n"
+
+
+def test_error_message_for_an_import_with_no_answer_to_a_near_miss(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=_songs_library())
+
+    shown = capsys.readouterr()
+    assert shown.out.endswith(
+        "Imported 4 performed sets and 0 planned sets.\n"
+        "Grouped 1 recording into a song automatically. To undo a grouping, run its command:\n"
+        '  "Artist A — Anthem - Radio Edit" with "Artist A — Anthem": setledger ungroup 2\n'
+    )
+    assert shown.err.endswith(
+        "setledger import: error: no answer\n"
+        "Stopped at a near-miss: every set is imported, and the next import asks about the near-misses left.\n"
+    )
+
+
+def test_ungroup_help_says_where_to_find_a_recordings_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    with pytest.raises(SystemExit):
+        main(["ungroup", "-h"])
+
+    assert capsys.readouterr().out == (
+        "usage: setledger ungroup [-h] recording\n"
+        "\n"
+        "positional arguments:\n"
+        "  recording   the recording's number, as the import's summary gives it\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
+    )
+
+
+def test_ungroup_names_a_recording_whose_artists_have_no_names_by_its_title(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    unnamed = (Artist(None, "artist-unnamed"),)
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [dataclasses.replace(made_up_track("Anthem"), artists=unnamed)])
+    library.add(
+        set_playlist("DD Rock 2020.01.14"),
+        [dataclasses.replace(made_up_track("Anthem - Radio Edit"), artists=unnamed)],
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+    main(["import"], library=library)
+    capsys.readouterr()
+
+    main(["ungroup", "2"])
+
+    assert (
+        capsys.readouterr().out
+        == '"Anthem - Radio Edit" is its own song now, and won\'t be grouped with that song again.\n'
     )

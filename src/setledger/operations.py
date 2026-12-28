@@ -4,7 +4,7 @@ Where only the DJ can decide, an operation asks a structured question and acts o
 """
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from difflib import SequenceMatcher
@@ -145,6 +145,30 @@ class DuplicateSet:
     """The provider's IDs for the playlists, in the same order, to tell apart two with one name."""
 
 
+@dataclass(frozen=True)
+class NearMiss:
+    """Two recordings by one lead artist, with nearly the same title, that only the DJ can say are one song."""
+
+    first: domain.Recording
+    second: domain.Recording
+
+
+@dataclass(frozen=True)
+class NearMisses:
+    """Is each of these pairs of recordings one song?
+
+    The DJ answers each: one song, and the songs are grouped; two songs, and they're kept apart; or later, and it's
+    asked about again at the next import. Answers are remembered, so a pair answered isn't asked about again.
+    """
+
+    pairs: tuple[NearMiss, ...]
+    """At most ten, by the recordings' identities."""
+
+
+NEAR_MISS_BATCH = 10
+"""The most near-misses put to the DJ at once."""
+
+
 class Asker(Protocol):
     """Puts an operation's questions to the DJ and gives back the answers."""
 
@@ -202,6 +226,13 @@ class Asker(Protocol):
         """
         ...
 
+    def resolve_near_misses(self, question: NearMisses) -> Sequence[bool | None]:
+        """For each pair in turn, whether it's one song, or None to decide later.
+
+        The import refuses answers that aren't one for each pair with a ValueError, and stores none of that batch.
+        """
+        ...
+
 
 @dataclass(frozen=True)
 class Unreadable:
@@ -229,6 +260,15 @@ class LeadArtistTwice:
     """The set playlist's name."""
     artist: str | None
     """The lead artist's name. None when they have none."""
+
+
+@dataclass(frozen=True)
+class Grouped:
+    """A recording the import grouped into a song automatically, which the DJ can undo."""
+
+    recording: domain.Recording
+    with_recording: domain.Recording
+    """A recording of the song it was grouped into."""
 
 
 @dataclass(frozen=True)
@@ -277,6 +317,10 @@ class ImportSummary:
     """Performed sets' playlists left out because the DJ left a song they hold twice for later, by name."""
     lead_artists_twice: tuple[LeadArtistTwice, ...] = ()
     """Each lead artist of more than one song in a performed set imported, by the playlist's name."""
+    grouped: tuple[Grouped, ...] = ()
+    """Each recording grouped automatically into a song, in the order grouped, for the DJ to undo any of them."""
+    near_misses_for_later: int = 0
+    """Near-misses the DJ left for later, to be asked about again at the next import."""
 
 
 @dataclass(frozen=True)
@@ -290,17 +334,26 @@ class Reading:
     """What the import has done before this playlist, so a stop here can still say what it did."""
 
 
+@dataclass(frozen=True)
+class AskingNearMisses:
+    """The import has read every set playlist, and is asking about near-misses."""
+
+    so_far: ImportSummary
+    """What the import has done before asking, so a stop here can still say what it did."""
+
+
 def import_from_history(
     archive: Archive,
     library: MusicLibrary,
     ask: Asker,
     today: date,
-    progress: Callable[[Reading], object] = lambda _: None,
+    progress: Callable[[Reading | AskingNearMisses], object] = lambda _: None,
 ) -> ImportSummary:
-    """Import every playlist the DJ owns whose name strictly names a set, after backing up the archive.
+    """Import every playlist the DJ owns whose name strictly names a set, after backing up the archive, then group
+    recordings into songs.
 
     The DJ confirms new venue names before any set is stored. A set or playlist the archive already holds is left as it
-    is. Progress is told of each set playlist just before it's read.
+    is. Progress is told of each set playlist just before it's read, and of near-misses just before the first is asked.
     """
     archive.backup()
     # A playlist already archived stays as it was imported, even if it's been renamed since: syncing reports changes.
@@ -426,6 +479,8 @@ def import_from_history(
     archive.add_venue_spellings(new_spellings)
     archive.add_themes(sorted(confirmed_themes))
     archive.add_theme_spellings(new_theme_spellings)
+    # Recordings archived before songs, or before a change to how they're grouped, are grouped as a new one would be.
+    grouped = [Grouped(recording, with_recording) for recording, with_recording in archive.group_songs()]
     # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
     # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
     # the import rather than wait on every playlist left.
@@ -439,6 +494,8 @@ def import_from_history(
     left_out_as_mistakes: list[Playlist] = []
     songs_twice_for_later: list[Playlist] = []
     lead_artists_twice: list[LeadArtistTwice] = []
+    for_later_songs: set[frozenset[int]] = set()
+    """The songs of each near-miss left for later, so it isn't asked about again in this import."""
 
     def summary() -> ImportSummary:
         statuses = [status_on(name.set_date, today) for name in imported]
@@ -474,6 +531,8 @@ def import_from_history(
             not_a_set=not_a_set,
             odd_names_for_later=_names(for_later),
             corrected=tuple(sorted(corrected, key=lambda found: found.name)),
+            grouped=tuple(grouped),
+            near_misses_for_later=len(for_later_songs),
         )
 
     for number, (name, playlist) in enumerate(new, start=1):
@@ -506,7 +565,8 @@ def import_from_history(
             if at not in mistakes
             and (not isinstance(item, Episode) or ask.keep_episode(KeepEpisode(playlist.name, at, item.title)))
         ]
-        correction = archive.add_set(library.provider, name, playlist, kept)
+        stored_set = archive.add_set(library.provider, name, playlist, kept)
+        grouped.extend(Grouped(recording, with_recording) for recording, with_recording in stored_set.grouped)
         # Only a set that's stored is reported, so one left for later isn't called imported.
         if positions:
             with_unknown_tracks.append(playlist.name)
@@ -515,8 +575,32 @@ def import_from_history(
         lead_artists_twice.extend(warnings)
         imported.append(name)
         stored.add(playlist.id)
-        if correction is not None:
-            corrected.append(CorrectedName(playlist.name, correction))
+        if stored_set.corrected is not None:
+            corrected.append(CorrectedName(playlist.name, stored_set.corrected))
+
+    # Asked once every set is read, so every recording is known. Each batch is found again after the last is answered,
+    # since grouping two songs can answer other near-misses too.
+    def next_batch() -> list[NearMiss]:
+        found = [
+            NearMiss(first, second)
+            for first, second in archive.near_misses()
+            if frozenset({first.song, second.song}) not in for_later_songs
+        ]
+        return found[:NEAR_MISS_BATCH]
+
+    batch = next_batch()
+    if batch:
+        progress(AskingNearMisses(summary()))
+    while batch:
+        answers = tuple(ask.resolve_near_misses(NearMisses(tuple(batch))))
+        if len(answers) != len(batch):
+            raise ValueError(f"{len(answers)} answers for {len(batch)} near-misses")
+        paired = [(pair, answers[at]) for at, pair in enumerate(batch)]
+        archive.answer_near_misses(
+            (pair.first.id, pair.second.id, answer) for pair, answer in paired if answer is not None
+        )
+        for_later_songs |= {frozenset({pair.first.song, pair.second.song}) for pair, answer in paired if answer is None}
+        batch = next_batch()
     return summary()
 
 
@@ -527,7 +611,7 @@ def _mistaken_repeats(
     once, each song put to them in turn. None when they leave one for later, and then nothing more is asked.
     """
     mistakes: frozenset[int] = frozenset()
-    for recording, repeat in domain.repeated_recordings(tracks):
+    for recording, repeat in domain.repeated_songs(tracks):
         positions = tuple(position + 1 for position in repeat)
         named = tuple(artist.name for artist in recording.artists if artist.name is not None)
         answer = ask.resolve_song_twice(SongTwice(playlist.name, recording.title, named, positions))
@@ -583,6 +667,23 @@ def _likeness(spelling: str, name: str) -> float:
 def _names(playlists: list[Playlist]) -> tuple[str, ...]:
     """The playlists' names, in order, so those for one set come together."""
     return tuple(sorted(playlist.name for playlist in playlists))
+
+
+def ungroup(archive: Archive, recording: int) -> domain.Recording:
+    """Undo a grouping: make the recording its own song, never to be grouped again with the song it was in.
+
+    The recording, as it is now. A recording the archive doesn't hold is refused with RecordingNotFound.
+    """
+    return archive.ungroup(recording)
+
+
+def link_local_file(archive: Archive, recording: int, song: int) -> None:
+    """Make a local file a recording of a song, so it counts as that song.
+
+    A recording that isn't a local file is refused with a ValueError, and one the archive doesn't hold with
+    RecordingNotFound. A song the archive doesn't hold is refused with SongNotFound.
+    """
+    archive.link_local_file(recording, song)
 
 
 def corrected_names(archive: Archive) -> list[CorrectedName]:

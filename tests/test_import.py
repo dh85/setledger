@@ -2,6 +2,7 @@
 
 import contextlib
 import dataclasses
+import itertools
 import re
 import sqlite3
 import time
@@ -10,19 +11,22 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
-from support import FakeMusicLibrary, made_up_track, set_playlist
+from support import FakeMusicLibrary, archive_from_before_songs, made_up_track, set_playlist
 
 from setledger import domain
 from setledger.domain import NotASet, Recording, SetName, Status, UnknownTrack
-from setledger.music_library import Artist, Episode, Item, SourceError, UnavailableItem, UnreadableListing
+from setledger.music_library import Artist, Episode, Item, SourceError, Track, UnavailableItem, UnreadableListing
 from setledger.operations import (
+    AskingNearMisses,
     ConfirmThemes,
     ConfirmVenueNames,
     CorrectedName,
     DuplicateSet,
+    Grouped,
     ImportSummary,
     KeepEpisode,
     LeadArtistTwice,
+    NearMisses,
     OddName,
     Reading,
     ReplaceUnavailable,
@@ -31,9 +35,11 @@ from setledger.operations import (
     VenueSpelling,
     corrected_names,
     import_from_history,
+    link_local_file,
     sets,
+    ungroup,
 )
-from setledger.storage import Archive, StorageError, open_archive
+from setledger.storage import Archive, RecordingNotFound, SongNotFound, StorageError, open_archive
 
 TODAY = date(2026, 12, 28)
 
@@ -50,6 +56,7 @@ class DJ:
         spellings: Mapping[str, str] | None = None,
         mistakes: frozenset[tuple[str, int]] = frozenset(),
         songs_twice: Mapping[str, frozenset[int] | None] | None = None,
+        near_misses: Mapping[frozenset[str], bool | None] | None = None,
     ) -> None:
         self.rejects = rejects
         """The venue names and themes the DJ doesn't confirm."""
@@ -74,6 +81,9 @@ class DJ:
         self.songs_twice = songs_twice or {}
         """The positions the DJ leaves out for a song twice, by set playlist name, or None for later. They keep any other."""
         self.asked_songs_twice: list[SongTwice] = []
+        self.near_misses = near_misses or {}
+        """Whether the DJ says each near-miss is one song, by the two recordings' titles. Any other waits for later."""
+        self.asked_near_misses: list[NearMisses] = []
 
     def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
         self.asked.append(question)
@@ -110,6 +120,18 @@ class DJ:
     def resolve_duplicate_set(self, question: DuplicateSet) -> int | None:
         self.duplicate_sets.append(question)
         return self.chooses.get((question.venue, question.set_date))
+
+    def resolve_near_misses(self, question: NearMisses) -> tuple[bool | None, ...]:
+        self.asked_near_misses.append(question)
+        return tuple(self.near_misses.get(frozenset({pair.first.title, pair.second.title})) for pair in question.pairs)
+
+    def asked_pairs(self) -> list[frozenset[str]]:
+        """Every near-miss asked about, by the two recordings' titles, in the order asked."""
+        return [
+            frozenset({pair.first.title, pair.second.title})
+            for question in self.asked_near_misses
+            for pair in question.pairs
+        ]
 
 
 @pytest.fixture
@@ -578,7 +600,7 @@ def test_progress_carries_what_the_import_has_done_so_far(archive: Archive) -> N
         ("DD Rock 2025.01.28", [made_up_track("Anthem")]),
     )
     del library.playlist_items["playlist-DD Rock 2025.01.14"]
-    reported: list[Reading] = []
+    reported: list[Reading | AskingNearMisses] = []
 
     import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
 
@@ -1377,11 +1399,11 @@ def test_a_playlist_listed_twice_is_imported_once_and_not_called_a_duplicate(arc
 
 def test_tells_how_far_through_reading_set_playlists_it_is(archive: Archive) -> None:
     library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]), ("DD Rock 2025.01.14", []))
-    reported: list[Reading] = []
+    reported: list[Reading | AskingNearMisses] = []
 
     import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
 
-    assert [(now.number, now.total, now.name) for now in reported] == [
+    assert [(now.number, now.total, now.name) if isinstance(now, Reading) else now for now in reported] == [
         (1, 2, "DD Rock 2025.01.07"),
         (2, 2, "DD Rock 2025.01.14"),
     ]
@@ -1390,7 +1412,7 @@ def test_tells_how_far_through_reading_set_playlists_it_is(archive: Archive) -> 
 def test_tells_nothing_of_reading_when_there_is_nothing_new(archive: Archive) -> None:
     library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
     import_from_history(archive, library, DJ(), TODAY)
-    reported: list[Reading] = []
+    reported: list[Reading | AskingNearMisses] = []
 
     import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
 
@@ -1736,3 +1758,413 @@ def test_a_backup_that_cannot_read_the_archive_reports_sqlites_reason(archive: A
 
     [folder] = [found for found in archive.path.parent.iterdir() if found.name == "backups"]
     assert list(folder.iterdir()) == []
+
+
+# Songs
+
+
+def _song_recordings(archive: Archive) -> list[Recording]:
+    """Every recording the archive's sets hold, once each, by where it first comes."""
+    found = [track for each in sets(archive, TODAY) for track in each.tracks if isinstance(track, Recording)]
+    return list(dict.fromkeys(found))
+
+
+def test_a_recording_with_no_similar_recording_is_its_own_song(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A"), made_up_track("Ballad", "Artist A")])
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    anthem, ballad = _song_recordings(archive)
+    assert anthem.song != ballad.song
+    assert summary.grouped == ()
+
+
+def test_recordings_differing_only_in_a_version_suffix_are_grouped_into_one_song_and_listed(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem - Radio Edit", "Artist A")]),
+        ("DD Rock 2025.01.21", [made_up_track("Anthem (Extended Mix)", "Artist A")]),
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    original, radio_edit, extended_mix = _song_recordings(archive)
+    assert original.song == radio_edit.song == extended_mix.song
+    assert summary.grouped == (Grouped(radio_edit, original), Grouped(extended_mix, original))
+
+
+def test_two_recordings_of_one_song_in_a_performed_set_are_a_song_twice(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A"), made_up_track("Anthem - Radio Edit", "Artist A")])
+    )
+    dj = DJ()
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert [(question.title, question.positions) for question in dj.asked_songs_twice] == [("Anthem", (1, 2))]
+    assert summary.lead_artists_twice == ()
+
+
+def _anthem_and_its_demo() -> FakeMusicLibrary:
+    return _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem - Demo", "Artist A")]),
+    )
+
+
+def test_a_near_miss_is_put_to_the_dj_and_one_they_say_is_one_song_is_grouped(archive: Archive) -> None:
+    dj = DJ(near_misses={frozenset({"Anthem", "Anthem - Demo"}): True})
+
+    summary = import_from_history(archive, _anthem_and_its_demo(), dj, TODAY)
+
+    original, demo = _song_recordings(archive)
+    assert [[(pair.first.id, pair.second.id) for pair in question.pairs] for question in dj.asked_near_misses] == [
+        [(original.id, demo.id)]
+    ]
+    assert original.song == demo.song
+    assert (summary.grouped, summary.near_misses_for_later) == ((), 0)
+
+
+def test_a_near_miss_the_dj_says_is_two_songs_stays_apart_and_is_not_asked_again(archive: Archive) -> None:
+    import_from_history(
+        archive, _anthem_and_its_demo(), DJ(near_misses={frozenset({"Anthem", "Anthem - Demo"}): False}), TODAY
+    )
+    again = DJ()
+    import_from_history(archive, _anthem_and_its_demo(), again, TODAY)
+
+    original, demo = _song_recordings(archive)
+    assert original.song != demo.song
+    assert again.asked_near_misses == []
+
+
+def test_a_near_miss_grouped_by_the_dj_is_not_asked_again(archive: Archive) -> None:
+    import_from_history(
+        archive, _anthem_and_its_demo(), DJ(near_misses={frozenset({"Anthem", "Anthem - Demo"}): True}), TODAY
+    )
+    again = DJ()
+    import_from_history(archive, _anthem_and_its_demo(), again, TODAY)
+
+    assert again.asked_near_misses == []
+
+
+def test_a_near_miss_left_for_later_is_counted_and_asked_again_at_the_next_import(archive: Archive) -> None:
+    summary = import_from_history(archive, _anthem_and_its_demo(), DJ(), TODAY)
+    again = DJ()
+    import_from_history(archive, _anthem_and_its_demo(), again, TODAY)
+
+    original, demo = _song_recordings(archive)
+    assert original.song != demo.song
+    assert summary.near_misses_for_later == 1
+    assert again.asked_pairs() == [frozenset({"Anthem", "Anthem - Demo"})]
+
+
+def test_near_misses_are_put_to_the_dj_in_batches_of_ten_and_each_only_once(archive: Archive) -> None:
+    # Twelve titles, each a near-miss with every other: 66 near-misses.
+    titles = ["Anthem", *(f"Anthem {number}" for number in range(1, 12))]
+    library = FakeMusicLibrary()
+    for number, title in enumerate(titles, 1):
+        library.add(set_playlist(f"DD Rock 2025.02.{number:02}"), [made_up_track(title, "Artist A")])
+    dj = DJ(near_misses={frozenset(pair): False for pair in itertools.combinations(titles, 2)})
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert [len(question.pairs) for question in dj.asked_near_misses] == [10, 10, 10, 10, 10, 10, 6]
+    assert set(dj.asked_pairs()) == {frozenset(pair) for pair in itertools.combinations(titles, 2)}
+
+
+def test_two_songs_the_dj_keeps_apart_are_not_grouped_by_way_of_a_third(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem 1", "Artist A")]),
+        ("DD Rock 2025.01.21", [made_up_track("Anthem 2", "Artist A")]),
+    )
+    dj = DJ(
+        near_misses={
+            frozenset({"Anthem", "Anthem 1"}): True,
+            frozenset({"Anthem 1", "Anthem 2"}): True,
+            frozenset({"Anthem", "Anthem 2"}): False,
+        }
+    )
+
+    import_from_history(archive, library, dj, TODAY)
+
+    anthem, first, second = _song_recordings(archive)
+    assert anthem.song == first.song != second.song
+    assert len(dj.asked_near_misses) == 1
+
+
+class _MiscountingDJ(DJ):
+    def resolve_near_misses(self, question: NearMisses) -> tuple[bool | None, ...]:
+        return (True,) * (len(question.pairs) + 1)
+
+
+def test_answers_that_are_not_one_for_each_near_miss_are_refused_and_none_stored(archive: Archive) -> None:
+    with pytest.raises(ValueError, match="near-miss"):
+        import_from_history(archive, _anthem_and_its_demo(), _MiscountingDJ(), TODAY)
+
+    original, demo = _song_recordings(archive)
+    assert original.song != demo.song
+
+
+def _anthem_and_its_radio_edit() -> FakeMusicLibrary:
+    return _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem - Radio Edit", "Artist A")]),
+    )
+
+
+def test_a_grouping_undone_makes_the_recording_its_own_song_and_it_is_not_grouped_again(archive: Archive) -> None:
+    library = _anthem_and_its_radio_edit()
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+
+    ungroup(archive, grouped.recording.id)
+    library.add(set_playlist("DD Rock 2025.01.21"), [made_up_track("Anthem - Radio Edit", "Artist A")])
+    again = DJ()
+    summary = import_from_history(archive, library, again, TODAY)
+
+    original, radio_edit = _song_recordings(archive)
+    assert original.song != radio_edit.song
+    assert summary.grouped == ()
+    assert again.asked_near_misses == []
+
+
+def test_a_recording_grouped_after_one_was_taken_out_of_its_song_joins_the_song_it_was_taken_out_of(
+    archive: Archive,
+) -> None:
+    library = _anthem_and_its_radio_edit()
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    library.add(set_playlist("DD Rock 2025.01.21"), [made_up_track("Anthem (Extended Mix)", "Artist A")])
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    original, radio_edit, extended_mix = _song_recordings(archive)
+    assert extended_mix.song == original.song != radio_edit.song
+    assert summary.grouped == (Grouped(extended_mix, original),)
+
+
+def test_undoing_a_recording_that_is_its_own_song_changes_nothing(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_its_demo(), DJ(), TODAY)
+    before = sets(archive, TODAY)
+
+    ungroup(archive, _song_recordings(archive)[0].id)
+
+    assert sets(archive, TODAY) == before
+
+
+def test_undoing_a_grouping_of_a_recording_the_archive_does_not_hold_is_refused(archive: Archive) -> None:
+    with pytest.raises(RecordingNotFound, match="7"):
+        ungroup(archive, 7)
+
+
+def _anthem_and_a_local_file() -> FakeMusicLibrary:
+    local = dataclasses.replace(made_up_track("anthem (my edit)"), id=None, artists=(Artist(None, None),), local=True)
+    return _library(("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]), ("DD Rock 2025.01.14", [local]))
+
+
+def test_a_local_file_is_its_own_song_until_the_dj_links_it_to_one(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_a_local_file(), DJ(), TODAY)
+    anthem, local = _song_recordings(archive)
+    assert local.local
+    assert local.song != anthem.song
+
+    link_local_file(archive, local.id, anthem.song)
+
+    assert [recording.song for recording in _song_recordings(archive)] == [anthem.song, anthem.song]
+
+
+def test_a_local_file_can_be_linked_to_another_song_after_one(archive: Archive) -> None:
+    library = _anthem_and_a_local_file()
+    library.add(set_playlist("DD Rock 2025.01.21"), [made_up_track("Ballad", "Artist B")])
+    import_from_history(archive, library, DJ(), TODAY)
+    anthem, local, ballad = _song_recordings(archive)
+
+    link_local_file(archive, local.id, anthem.song)
+    link_local_file(archive, local.id, ballad.song)
+
+    assert [recording.song for recording in _song_recordings(archive)] == [anthem.song, ballad.song, ballad.song]
+
+
+def test_only_a_local_file_can_be_linked_to_a_song(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_its_demo(), DJ(), TODAY)
+    anthem, demo = _song_recordings(archive)
+
+    with pytest.raises(ValueError, match="local file"):
+        link_local_file(archive, demo.id, anthem.song)
+
+    assert _song_recordings(archive)[1].song == demo.song
+
+
+def test_a_local_file_cannot_be_linked_to_a_song_the_archive_does_not_hold(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_a_local_file(), DJ(), TODAY)
+    _, local = _song_recordings(archive)
+
+    with pytest.raises(SongNotFound, match="99"):
+        link_local_file(archive, local.id, 99)
+    with pytest.raises(RecordingNotFound, match="98"):
+        link_local_file(archive, 98, local.song)
+
+
+def test_recordings_archived_before_songs_are_grouped_automatically_at_the_next_import(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    archive_from_before_songs(database)
+
+    with open_archive(database) as archive:
+        summary = import_from_history(archive, FakeMusicLibrary(), DJ(), TODAY)
+        anthem, radio_edit, local = _song_recordings(archive)
+
+    assert anthem.song == radio_edit.song != local.song
+    assert summary.grouped == (Grouped(radio_edit, anthem),)
+
+
+def test_a_recording_archived_before_songs_and_ungrouped_is_not_grouped_again(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    archive_from_before_songs(database)
+
+    with open_archive(database) as archive:
+        [grouped] = import_from_history(archive, FakeMusicLibrary(), DJ(), TODAY).grouped
+        ungroup(archive, grouped.recording.id)
+        summary = import_from_history(archive, FakeMusicLibrary(), DJ(), TODAY)
+
+    assert summary.grouped == ()
+
+
+def test_two_artists_with_one_name_and_different_provider_ids_stay_separate_artists_and_songs(archive: Archive) -> None:
+    namesake = dataclasses.replace(
+        made_up_track("Anthem", "Artist A"), id="recording-namesakes-anthem", artists=(Artist("Artist A", "namesake"),)
+    )
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]), ("DD Rock 2025.01.14", [namesake])
+    )
+    dj = DJ()
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    first, second = _song_recordings(archive)
+    assert first.artists[0].name == second.artists[0].name
+    assert first.artists[0] != second.artists[0]
+    assert first.song != second.song
+    assert (summary.grouped, dj.asked_near_misses) == ((), [])
+
+
+def test_a_recording_kept_apart_from_one_it_turns_out_to_be_is_merged_into_it(archive: Archive) -> None:
+    single = made_up_track("Anthem", "Artist A")
+    album = dataclasses.replace(single, id="album-anthem", isrc="GBAAA2500001")
+    library = _library(("DD Rock 2025.01.07", [single]), ("DD Rock 2025.01.14", [album]))
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.with_recording.id)
+    library.add(set_playlist("DD Rock 2025.01.21"), [dataclasses.replace(single, isrc="GBAAA2500001")])
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    [anthem] = _song_recordings(archive)
+    assert anthem.isrc == "GBAAA2500001"
+
+
+def test_a_recording_merged_into_another_keeps_what_it_was_kept_apart_from(archive: Archive) -> None:
+    radio_edit = made_up_track("Anthem - Radio Edit", "Artist A")
+    single = made_up_track("Anthem", "Artist A")
+    album = dataclasses.replace(single, id="album-anthem", isrc="GBAAA2500001")
+    library = _library(
+        ("DD Rock 2025.01.07", [radio_edit, made_up_track("Ballad", "Artist B")]),
+        ("DD Rock 2025.01.14", [single, made_up_track("Ballad - Radio Edit", "Artist B")]),
+        ("DD Rock 2025.01.21", [album]),
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    kept_apart, ballad_edit = (_song_recordings(archive)[at] for at in (0, 3))
+    # The radio edit is kept apart from the single and the album, and the ballad's radio edit from the ballad.
+    ungroup(archive, kept_apart.id)
+    ungroup(archive, ballad_edit.id)
+    library.add(set_playlist("DD Rock 2025.01.28"), [dataclasses.replace(single, isrc="GBAAA2500001")])
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    radio, ballad, anthem, edit = _song_recordings(archive)
+    assert (radio.title, anthem.isrc, edit.title) == ("Anthem - Radio Edit", "GBAAA2500001", "Ballad - Radio Edit")
+    assert len({radio.song, ballad.song, anthem.song, edit.song}) == 4
+    assert summary.grouped == ()
+
+
+def test_a_near_miss_answered_for_a_recording_merged_into_another_is_not_asked_again(archive: Archive) -> None:
+    single = made_up_track("Anthem", "Artist A")
+    library = _library(
+        ("DD Rock 2025.01.07", [single]), ("DD Rock 2025.01.14", [made_up_track("Anthem - Demo", "Artist A")])
+    )
+    import_from_history(archive, library, DJ(near_misses={frozenset({"Anthem", "Anthem - Demo"}): False}), TODAY)
+    # The album's recording is first seen on its own, with its ISRC, and the single's then turns out to be it.
+    library.add(
+        set_playlist("DD Rock 2025.01.21"), [dataclasses.replace(single, id="album-anthem", isrc="GBAAA2500001")]
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("DD Rock 2025.01.28"), [dataclasses.replace(single, isrc="GBAAA2500001")])
+    again = DJ()
+
+    import_from_history(archive, library, again, TODAY)
+
+    assert again.asked_near_misses == []
+
+
+def test_tells_once_that_it_is_asking_about_near_misses_after_reading_every_set_playlist(archive: Archive) -> None:
+    titles = ["Anthem", *(f"Anthem {number}" for number in range(1, 12))]
+    library = FakeMusicLibrary()
+    for number, title in enumerate(titles, 1):
+        library.add(set_playlist(f"DD Rock 2025.02.{number:02}"), [made_up_track(title, "Artist A")])
+    reported: list[Reading | AskingNearMisses] = []
+
+    import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
+
+    asking = [now for now in reported if isinstance(now, AskingNearMisses)]
+    assert reported[-1:] == asking
+    assert [now.so_far.performed for now in asking] == [12]
+
+
+def _local_file(title: str) -> Track:
+    return dataclasses.replace(made_up_track(title), id=None, artists=(Artist(None, None),), local=True)
+
+
+def test_the_song_a_local_file_was_linked_away_from_is_gone(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A"), _local_file("anthem (my edit)")]),
+        ("DD Rock 2025.01.14", [_local_file("ballad (my edit)")]),
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    anthem, linked, other = _song_recordings(archive)
+
+    link_local_file(archive, linked.id, anthem.song)
+
+    with pytest.raises(SongNotFound):
+        link_local_file(archive, other.id, linked.song)
+
+
+def test_the_song_of_a_recording_merged_into_another_is_gone(archive: Archive) -> None:
+    single = made_up_track("Anthem", "Artist A")
+    album = dataclasses.replace(single, id="album-anthem", isrc="GBAAA2500001")
+    library = _library(
+        ("DD Rock 2025.01.07", [single, _local_file("anthem (my edit)")]), ("DD Rock 2025.01.14", [album])
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    merged, local, _ = _song_recordings(archive)
+    ungroup(archive, merged.id)
+    [merged_song] = {recording.song for recording in _song_recordings(archive) if recording.id == merged.id}
+    library.add(set_playlist("DD Rock 2025.01.21"), [dataclasses.replace(single, isrc="GBAAA2500001")])
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    with pytest.raises(SongNotFound):
+        link_local_file(archive, local.id, merged_song)
+
+
+def test_near_misses_are_asked_about_by_the_first_recordings_identity_and_then_the_seconds(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Ballad", "Artist A")]),
+        ("DD Rock 2025.01.21", [made_up_track("Ballad - Demo", "Artist A")]),
+        ("DD Rock 2025.01.28", [made_up_track("Anthem - Demo", "Artist A")]),
+    )
+    dj = DJ()
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_pairs() == [frozenset({"Anthem", "Anthem - Demo"}), frozenset({"Ballad", "Ballad - Demo"})]

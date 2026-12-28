@@ -16,9 +16,10 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import URL, Table, create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.schema import SchemaItem
+from support import archive_at, archive_from_before_songs
 
 import setledger
-from setledger.domain import UnknownTrack
+from setledger.domain import Recording, UnknownTrack
 from setledger.storage import Base, StorageError, open_archive
 
 
@@ -204,3 +205,44 @@ def test_a_data_folder_that_cannot_be_made_is_a_storage_error_naming_it() -> Non
 
     with pytest.raises(StorageError, match=re.escape(str(folder))):
         open_archive()
+
+
+def test_each_recording_archived_before_songs_is_its_own_song_and_one_with_no_provider_id_is_a_local_file(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "archive.db"
+    archive_from_before_songs(database)
+
+    with open_archive(database) as archive:
+        [found] = archive.sets(date(2026, 12, 28))
+
+    assert [(track.title, track.local) for track in found.tracks if isinstance(track, Recording)] == [
+        ("Anthem", False),
+        ("Anthem - Radio Edit", False),
+        ("Anthem", True),
+    ]
+    assert len({track.song for track in found.tracks if isinstance(track, Recording)}) == 3
+
+
+def test_an_archive_referring_to_something_it_does_not_hold_is_not_migrated(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    archive_at(database, "0004")
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        # sqlite3 doesn't enforce foreign keys unless asked to, so a set at a venue the archive doesn't hold goes in.
+        connection.execute("INSERT INTO sets (id, venue_id, set_date) VALUES (1, 9, '2025-01-07')")
+        connection.commit()
+
+    with pytest.raises(StorageError, match="refers to something it doesn't hold"):
+        open_archive(database)
+
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("0004",)]
+    assert len(_backups(tmp_path)) == 1
+
+
+def test_foreign_keys_are_enforced_once_an_older_archive_is_migrated(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    archive_at(database, "0004")
+
+    with open_archive(database) as archive, archive.engine.connect() as connection, pytest.raises(IntegrityError):
+        connection.execute(text("INSERT INTO tracks (set_id, position) VALUES (1, 0)"))

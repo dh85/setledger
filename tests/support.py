@@ -1,8 +1,10 @@
 """Test helpers: an in-memory music library, the user's side of logging in to Spotify, and the ways a run fails."""
 
+import contextlib
 import errno
 import io
 import json
+import sqlite3
 import sys
 import time
 import webbrowser
@@ -13,8 +15,12 @@ from pathlib import Path
 import platformdirs
 import pytest
 import responses
+from alembic import command
+from alembic.config import Config
 from spotify_json import API, page, serve_pages, track
+from sqlalchemy import URL, create_engine
 
+import setledger
 from setledger.music_library import (
     Artist,
     InvalidPlaylist,
@@ -221,3 +227,40 @@ ERROR_SCENARIOS = [
     ErrorScenario("malformed page", _malformed_second_page),
     ErrorScenario("malformed track", _malformed_track_on_second_page),
 ]
+
+
+def archive_at(database: Path, revision: str) -> None:
+    """Make an archive at an earlier revision of the schema."""
+    config = Config()
+    config.set_main_option("script_location", str(Path(setledger.__file__).parent / "migrations"))
+    engine = create_engine(URL.create("sqlite", database=str(database)))
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, revision)
+    engine.dispose()
+
+
+def archive_from_before_songs(database: Path) -> None:
+    """An archive from before songs, holding one set: "Anthem", its radio edit and a local file, all by Artist A."""
+    archive_at(database, "0004")
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.execute("INSERT INTO venues (id, name) VALUES (1, 'DD Rock')")
+        connection.execute("INSERT INTO sets (id, venue_id, set_date) VALUES (1, 1, '2025-01-07')")
+        connection.execute("INSERT INTO artists (id, name) VALUES (1, 'Artist A')")
+        connection.execute("INSERT INTO artist_ids (artist_id, provider, provider_id) VALUES (1, 'fake', 'artist-a')")
+        connection.executemany(
+            "INSERT INTO recordings (id, title) VALUES (?, ?)",
+            [(1, "Anthem"), (2, "Anthem - Radio Edit"), (3, "Anthem")],
+        )
+        connection.executemany(
+            "INSERT INTO recording_ids (recording_id, provider, provider_id) VALUES (?, 'fake', ?)",
+            [(1, "recording-anthem"), (2, "recording-radio-edit")],
+        )
+        connection.executemany(
+            "INSERT INTO credits (recording_id, position, artist_id) VALUES (?, 0, 1)", [(1,), (2,), (3,)]
+        )
+        connection.executemany(
+            "INSERT INTO tracks (set_id, position, kind, recording_id) VALUES (1, ?, 'track', ?)",
+            [(0, 1), (1, 2), (2, 3)],
+        )
+        connection.commit()

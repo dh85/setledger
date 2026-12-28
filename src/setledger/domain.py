@@ -1,9 +1,11 @@
-"""SetLedger's domain model: sets, venues, recordings and artists, in SetLedger's own terms. It depends on nothing."""
+"""SetLedger's domain model: sets, venues, songs, recordings and artists, in SetLedger's own terms. It depends on nothing."""
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from difflib import SequenceMatcher
 from enum import StrEnum
 
 # `<venue> <YYYY.MM.DD>`, with an optional ` (<theme>)`, and no space to spare at either end of the venue or theme.
@@ -95,6 +97,8 @@ class Artist:
 class Recording:
     id: int
     """SetLedger's own identity for the recording."""
+    song: int
+    """SetLedger's own identity for the song the recording is of."""
     title: str
     artists: tuple[Artist, ...]
     """Every credited artist, in the provider's order."""
@@ -102,6 +106,8 @@ class Recording:
     duration_ms: int | None
     release_date: str | None
     """When the recording's album came out, as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, whichever the provider knew."""
+    local: bool
+    """Whether it's a local file, which the DJ can link to a song."""
 
 
 @dataclass(frozen=True)
@@ -130,24 +136,105 @@ class Set:
     """What was at each position, in order."""
 
 
-def repeated_recordings(
+def repeated_songs(
     tracks: Sequence[Recording | Episode | UnknownTrack],
 ) -> list[tuple[Recording, tuple[int, ...]]]:
-    """Each recording a set holds more than once, with its positions counted from 0, by where it first comes."""
-    positions: dict[Recording, list[int]] = {}
+    """Each song a set holds more than once, by its recording at the first of its positions, with its positions counted
+    from 0, by where it first comes.
+    """
+    positions: dict[int, tuple[Recording, list[int]]] = {}
     for position, track in enumerate(tracks):
         if isinstance(track, Recording):
-            positions.setdefault(track, []).append(position)
-    return [(recording, tuple(found)) for recording, found in positions.items() if len(found) > 1]
+            positions.setdefault(track.song, (track, []))[1].append(position)
+    return [(recording, tuple(found)) for recording, found in positions.values() if len(found) > 1]
 
 
 def repeated_lead_artists(tracks: Sequence[Recording | Episode | UnknownTrack]) -> list[Artist]:
-    """Each artist who is the lead artist of more than one recording in a set, by where they first come.
+    """Each artist who is the lead artist of more than one song in a set, by where they first come.
 
-    A recording held twice counts once: that's the song twice, not the artist.
+    A song held twice counts once: that's the song twice, not the artist.
     """
-    recordings: dict[Artist, set[int]] = {}
+    songs: dict[Artist, set[int]] = {}
     for track in tracks:
         if isinstance(track, Recording) and track.artists:
-            recordings.setdefault(track.artists[0], set()).add(track.id)
-    return [artist for artist, found in recordings.items() if len(found) > 1]
+            songs.setdefault(track.artists[0], set()).add(track.song)
+    return [artist for artist, found in songs.items() if len(found) > 1]
+
+
+# A title's suffix: its last ` - ` part, or a bracketed part at its end.
+_DASH_SUFFIX = re.compile(r"(?P<rest>.*\S)\s+-\s+(?P<suffix>\S.*)")
+_BRACKETED_SUFFIX = re.compile(r"(?P<rest>.*\S)\s*[(\[](?P<suffix>[^()\[\]]*)[)\]]")
+# Words that make a suffix a version suffix, naming another recording of the same song.
+_VERSION_WORDS = re.compile(
+    r"\b(?:remaster(?:ed)?|edit|mix|remix|version|mono|stereo|single|deluxe|explicit|clean|bonus)\b"
+)
+# Words that make a suffix name another kind of recording, which a version suffix's words don't hide.
+_KEPT_WORDS = re.compile(r"\b(?:demo|instrumental|karaoke|a cappella|acapella)\b")
+# Words that mark a recording as live, acoustic or unplugged: a separate song from any recording not marked the same.
+_MARKERS = ("live", "acoustic", "unplugged")
+
+
+@dataclass(frozen=True)
+class _SongTitle:
+    base: str
+    """The title with every suffix removed, in lower case and single-spaced."""
+    version_free: str
+    """The title without its version suffixes, its other suffixes each bracketed, in lower case and single-spaced."""
+    markers: frozenset[str]
+    """Which of live, acoustic and unplugged its suffixes mark it as."""
+
+
+def _song_title(title: str) -> _SongTitle:
+    rest = " ".join(unicodedata.normalize("NFKC", title).casefold().replace("\u2019", "'").split())
+    kept: list[str] = []
+    """The suffixes kept, from the last."""
+    markers: set[str] = set()
+    while match := _DASH_SUFFIX.fullmatch(rest) or _BRACKETED_SUFFIX.fullmatch(rest):
+        rest, suffix = match["rest"], match["suffix"].strip()
+        found = {marker for marker in _MARKERS if re.search(rf"\b{marker}\b", suffix)}
+        markers |= found
+        if found or _KEPT_WORDS.search(suffix) or not _VERSION_WORDS.search(suffix):
+            kept.append(suffix)
+    version_free = rest + "".join(f" ({suffix})" for suffix in reversed(kept))
+    return _SongTitle(base=rest, version_free=version_free, markers=frozenset(markers))
+
+
+def same_song_automatically(first: Recording, second: Recording) -> bool:
+    """Whether two recordings are one song without asking: the same artists, and the same title once version suffixes,
+    such as "Remastered", "Radio Edit" or "Extended Mix", are removed.
+
+    A recording marked live, acoustic or unplugged keeps that suffix, so it's never one song with a recording that isn't.
+    A local file is never one song with anything automatically.
+    """
+    # A local file is linked to a song only by the DJ. With no artist to go by, two recordings with one title may be
+    # any two songs.
+    return (
+        not first.local
+        and not second.local
+        and bool(first.artists)
+        and set(first.artists) == set(second.artists)
+        and _song_title(first.title) == _song_title(second.title)
+    )
+
+
+# How alike, from 0 to 1, two titles must be for recordings by one lead artist to be a near-miss.
+_NEAR_MISS_LIKENESS = 0.8
+
+
+def near_miss(first: Recording, second: Recording) -> bool:
+    """Whether only the DJ can say if two recordings are one song: they aren't one song automatically, but they have
+    the same lead artist, are marked live, acoustic or unplugged alike, and have nearly the same title, or the same
+    title once every suffix is removed.
+
+    So a cover, by another lead artist, is never a near-miss, and nor is a live version of a recording that isn't live.
+    Nor is a local file, which only the DJ links to a song.
+    """
+    if first.local or second.local or not first.artists or not second.artists or first.artists[0] != second.artists[0]:
+        return False
+    if same_song_automatically(first, second):
+        return False
+    titles = _song_title(first.title), _song_title(second.title)
+    if titles[0].markers != titles[1].markers:
+        return False
+    likeness = SequenceMatcher(None, titles[0].version_free, titles[1].version_free).ratio()
+    return titles[0].base == titles[1].base or likeness >= _NEAR_MISS_LIKENESS

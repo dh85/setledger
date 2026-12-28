@@ -29,3 +29,50 @@ changes = [
         "if row.venue is None and row.set_date is None:",
     ],
 ]
+
+[[harmless]]
+reason = "SQLite reads pragma names whatever their case, so the migration's foreign keys are checked either way."
+changes = [
+    [
+        'if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:',
+        'if connection.exec_driver_sql("pragma foreign_key_check").first() is not None:',
+    ],
+    [
+        'if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:',
+        'if connection.exec_driver_sql("PRAGMA FOREIGN_KEY_CHECK").first() is not None:',
+    ],
+]
+
+[[harmless]]
+reason = """SQLite reads a table with no index to use in the order of its rows' IDs, so recordings come in order of their \
+identities with or without ORDER BY. The ORDER BY is there so that doesn't rest on how SQLite plans a query."""
+changes = [
+    [
+        "for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id)):",
+        "for row in session.scalars(select(RecordingRow).order_by(None)):",
+    ],
+    [
+        "recordings = [_as_recording(row) for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id))]",
+        "recordings = [_as_recording(row) for row in session.scalars(select(RecordingRow).order_by(None))]",
+    ],
+    [".order_by(RecordingRow.id)", ".order_by(None)"],
+]
+
+[[harmless]]
+reason = """Grouping only compares recordings that share artists, or a lead artist for near-misses, so it needn't \
+compare every two recordings in the archive. same_song_automatically and near_miss check the artists themselves, so \
+comparing every two finds the same songs and near-misses, only more slowly."""
+changes = [
+    [
+        "earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])",
+        "earlier = by_artists.setdefault(None, [])",
+    ],
+    [
+        "by_lead_artist.setdefault(recording.artists[0], []).append(recording)",
+        "by_lead_artist.setdefault(None, []).append(recording)",
+    ],
+    [
+        ".where(RecordingRow.id.in_(credited), RecordingRow.id != recording.id)",
+        ".where(RecordingRow.id != recording.id)",
+    ],
+]

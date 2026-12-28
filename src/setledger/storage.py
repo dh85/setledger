@@ -1,12 +1,14 @@
 """The archive's storage: SQLite through SQLAlchemy's typed ORM, with Alembic migrations run whenever it's opened.
 
-Recordings and artists have SetLedger's own identity. Each provider's IDs for them are kept in their own tables, so a
+Songs, recordings and artists have SetLedger's own identity. Each provider's IDs for them are kept in their own tables, so a
 new provider needs no change to the schema.
 """
 
 import contextlib
+import itertools
 import sqlite3
 from collections.abc import Generator, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import TracebackType
@@ -17,9 +19,21 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Connection, Engine, ForeignKey, MetaData, UniqueConstraint, create_engine, event, select
+from sqlalchemy import (
+    URL,
+    Connection,
+    Engine,
+    ForeignKey,
+    MetaData,
+    UniqueConstraint,
+    create_engine,
+    event,
+    exists,
+    select,
+)
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import DatabaseError
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, aliased, mapped_column, relationship
 
 from setledger import domain, music_library
 from setledger.domain import NotASet, SetName
@@ -97,14 +111,26 @@ class ArtistIdRow(Base):
     artist: Mapped[ArtistRow] = relationship()
 
 
+class SongRow(Base):
+    """A song, grouping every recording of it."""
+
+    __tablename__ = "songs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+
 class RecordingRow(Base):
     __tablename__ = "recordings"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    song_id: Mapped[int] = mapped_column(ForeignKey("songs.id"))
     title: Mapped[str]
     isrc: Mapped[str | None] = mapped_column(unique=True)
     duration_ms: Mapped[int | None]
     release_date: Mapped[str | None]
+    local: Mapped[bool]
+    """Whether it's a local file."""
+    song: Mapped[SongRow] = relationship()
     credits: Mapped[list[CreditRow]] = relationship(
         order_by="CreditRow.position", lazy="selectin", cascade="all, delete-orphan"
     )
@@ -121,6 +147,15 @@ class RecordingIdRow(Base):
     provider: Mapped[str]
     provider_id: Mapped[str]
     recording: Mapped[RecordingRow] = relationship()
+
+
+class KeptApartRow(Base):
+    """Two recordings the DJ has said are of different songs, so their songs are never grouped. The lower ID first."""
+
+    __tablename__ = "kept_apart"
+
+    recording_id: Mapped[int] = mapped_column(ForeignKey("recordings.id"), primary_key=True)
+    other_recording_id: Mapped[int] = mapped_column(ForeignKey("recordings.id"), primary_key=True)
 
 
 class CreditRow(Base):
@@ -197,6 +232,17 @@ class OddNameRow(Base):
     theme: Mapped[str | None]
 
 
+@dataclass(frozen=True)
+class StoredSet:
+    """What storing a set did besides storing it."""
+
+    corrected: str | None
+    """The name its playlist is corrected to, when the playlist's own name doesn't name the set exactly: it waits to be
+    given in the provider. None when there's no correction."""
+    grouped: tuple[tuple[domain.Recording, domain.Recording], ...]
+    """Each new recording grouped automatically into another's song, with the recording it was grouped with."""
+
+
 def default_path() -> Path:
     """The archive in the user's data folder."""
     return platformdirs.user_data_path("setledger", ensure_exists=True) / "archive.db"
@@ -204,6 +250,14 @@ def default_path() -> Path:
 
 class StorageError(Exception):
     """The archive can't be opened, for example because the file isn't an archive."""
+
+
+class RecordingNotFound(LookupError):
+    """The archive holds no recording with that identity."""
+
+
+class SongNotFound(LookupError):
+    """The archive holds no song with that identity."""
 
 
 def open_archive(path: Path | None = None) -> Archive:
@@ -235,16 +289,27 @@ def _migrate(archive: Archive, *, existed: bool) -> None:
     config.set_main_option("script_location", str(_MIGRATIONS))
     script = ScriptDirectory.from_config(config)
     known = {revision.revision for revision in script.walk_revisions()}
-    with archive.engine.begin() as connection:
-        current = MigrationContext.configure(connection).get_current_revision()
-        if current == script.get_current_head():
-            return
-        if current is not None and current not in known:
-            raise StorageError(f"the archive {archive.path} is from a newer version of SetLedger: update SetLedger")
-        if existed:
-            archive.backup()
-        config.attributes["connection"] = connection
-        command.upgrade(config, "head")
+    # A migration may rebuild a table that others refer to, which drops it. As SQLite advises, foreign keys are off
+    # while it runs, on an engine of its own that never turns them on, and checked by hand before it's committed.
+    engine = create_engine(URL.create("sqlite", database=str(archive.path)))
+    event.listen(engine, "begin", _begin)
+    try:
+        with engine.begin() as connection:
+            current = MigrationContext.configure(connection).get_current_revision()
+            if current == script.get_current_head():
+                return
+            if current is not None and current not in known:
+                raise StorageError(f"the archive {archive.path} is from a newer version of SetLedger: update SetLedger")
+            if existed:
+                archive.backup()
+            config.attributes["connection"] = connection
+            command.upgrade(config, "head")
+            if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
+                raise StorageError(
+                    f"could not migrate the archive {archive.path}: it refers to something it doesn't hold"
+                )
+    finally:
+        engine.dispose()
 
 
 def _enforce_foreign_keys(connection: sqlite3.Connection, _: object) -> None:
@@ -403,15 +468,15 @@ class Archive:
 
     def add_set(
         self, provider: str, name: SetName, playlist: music_library.Playlist, items: Sequence[music_library.Item]
-    ) -> str | None:
+    ) -> StoredSet:
         """Store a set with its playlist and its items. Its venue must be a standard name.
 
-        The name its playlist is corrected to, when the playlist's own name doesn't name the set exactly: it waits to be
-        given in the provider. None when there's no correction.
+        Each new recording that's one song automatically with a recording the archive holds is grouped into its song.
         """
         corrected = None if playlist.name == name.playlist_name() else name.playlist_name()
+        grouped: list[tuple[RecordingRow, RecordingRow]] = []
         with self._session() as session, session.begin():
-            stored = _set_row(session, provider, name, items)
+            stored = _set_row(session, provider, name, items, grouped)
             stored.playlists = [
                 PlaylistRow(
                     provider=provider,
@@ -421,7 +486,11 @@ class Archive:
                     name_to_push=corrected,
                 )
             ]
-        return corrected
+            session.flush()
+            return StoredSet(
+                corrected=corrected,
+                grouped=tuple((_as_recording(new), _as_recording(found)) for new, found in grouped),
+            )
 
     def preview_set(
         self, provider: str, name: SetName, items: Sequence[music_library.Item]
@@ -432,11 +501,101 @@ class Archive:
         with self._session() as session:
             session.begin()
             try:
-                stored = _set_row(session, provider, name, items)
+                stored = _set_row(session, provider, name, items, [])
                 session.flush()
                 return tuple(_as_item(track) for track in stored.tracks)
             finally:
                 session.rollback()
+
+    def group_songs(self) -> list[tuple[domain.Recording, domain.Recording]]:
+        """Group every two songs whose recordings are one song automatically, unless the DJ has kept them apart.
+
+        Each recording grouped into another song, with the recording of that song it was grouped with, by identity.
+        """
+        grouped: list[tuple[RecordingRow, RecordingRow]] = []
+        with self._session() as session, session.begin():
+            by_artists: dict[frozenset[int], list[tuple[RecordingRow, domain.Recording]]] = {}
+            for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id)):
+                found = _as_recording(row)
+                earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])
+                for other, known in earlier:
+                    if row.song_id != other.song_id and domain.same_song_automatically(found, known):
+                        moving = session.scalars(select(RecordingRow).where(RecordingRow.song_id == row.song_id)).all()
+                        if _group(session, other, row):
+                            grouped.extend((moved, other) for moved in moving)
+                earlier.append((row, found))
+            session.flush()
+            return [(_as_recording(moved), _as_recording(other)) for moved, other in grouped]
+
+    def near_misses(self) -> list[tuple[domain.Recording, domain.Recording]]:
+        """A near-miss between recordings of each two songs only the DJ can say are one, unless the DJ has kept the
+        songs apart: the first near-miss found for them, by the recordings' identities, and in that order.
+        """
+        with self._session() as session:
+            recordings = [_as_recording(row) for row in session.scalars(select(RecordingRow).order_by(RecordingRow.id))]
+            apart = _songs_kept_apart(session)
+        by_lead_artist: dict[domain.Artist, list[domain.Recording]] = {}
+        for recording in recordings:
+            if recording.artists:
+                by_lead_artist.setdefault(recording.artists[0], []).append(recording)
+        found: dict[frozenset[int], tuple[domain.Recording, domain.Recording]] = {}
+        for led in by_lead_artist.values():
+            for first, second in itertools.combinations(led, 2):
+                songs = frozenset({first.song, second.song})
+                if len(songs) == 2 and songs not in apart and songs not in found and domain.near_miss(first, second):
+                    found[songs] = (first, second)
+        return sorted(found.values(), key=lambda pair: (pair[0].id, pair[1].id))
+
+    def answer_near_misses(self, answers: Iterable[tuple[int, int, bool]]) -> None:
+        """Group the songs of each two recordings the DJ says are one song, and keep apart those they say aren't.
+
+        Each answer is two recordings' identities and whether they're one song. Every "not one song" is kept first, so
+        two songs kept apart aren't grouped by way of a third.
+        """
+        answers = list(answers)
+        with self._session() as session, session.begin():
+            for first, second, same in answers:
+                if not same:
+                    _keep_apart(session, first, second)
+            session.flush()
+            for first, second, same in answers:
+                if same:
+                    _group(session, session.get_one(RecordingRow, first), session.get_one(RecordingRow, second))
+
+    def ungroup(self, recording: int) -> domain.Recording:
+        """Make a recording its own song, kept apart from every other recording of the song it was in, and give it
+        back as it is now.
+
+        A recording that's its own song already stays as it is.
+        """
+        with self._session() as session, session.begin():
+            found = session.get(RecordingRow, recording)
+            if found is None:
+                raise RecordingNotFound(f"the archive holds no recording {recording}")
+            others = session.scalars(
+                select(RecordingRow.id).where(RecordingRow.song_id == found.song_id, RecordingRow.id != recording)
+            ).all()
+            if others:
+                for other in others:
+                    _keep_apart(session, recording, other)
+                found.song = SongRow()
+                session.flush()
+            return _as_recording(found)
+
+    def link_local_file(self, recording: int, song: int) -> None:
+        """Make a local file a recording of the song."""
+        with self._session() as session, session.begin():
+            found = session.get(RecordingRow, recording)
+            if found is None:
+                raise RecordingNotFound(f"the archive holds no recording {recording}")
+            if not found.local:
+                raise ValueError(f"recording {recording}, {found.title!r}, isn't a local file")
+            linked = session.get(SongRow, song)
+            if linked is None:
+                raise SongNotFound(f"the archive holds no song {song}")
+            alone = found.song
+            found.song = linked
+            _drop_if_empty(session, alone)
 
     def corrected_names(self) -> list[tuple[str, str]]:
         """Each playlist whose name SetLedger has corrected, by its name, with the name waiting to be given to it."""
@@ -464,8 +623,17 @@ class Archive:
             ]
 
 
-def _set_row(session: Session, provider: str, name: SetName, items: Sequence[music_library.Item]) -> SetRow:
-    """A set added to the session with its items, its recordings and artists matched or added."""
+def _set_row(
+    session: Session,
+    provider: str,
+    name: SetName,
+    items: Sequence[music_library.Item],
+    grouped: list[tuple[RecordingRow, RecordingRow]],
+) -> SetRow:
+    """A set added to the session with its items, its recordings and artists matched or added.
+
+    Each new recording grouped into another's song is added to grouped, with the recording it was grouped with.
+    """
     venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
     stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
     session.add(stored)
@@ -475,11 +643,43 @@ def _set_row(session: Session, provider: str, name: SetName, items: Sequence[mus
             TrackRow(
                 position=position,
                 kind=_KINDS[type(item)],
-                recording=_recording(session, provider, item),
+                recording=_recording(session, provider, item, grouped),
                 episode_title=item.title if isinstance(item, music_library.Episode) else None,
             )
         )
     return stored
+
+
+def _songs_kept_apart(session: Session) -> set[frozenset[int]]:
+    """Each two songs the DJ has kept apart, by their identities."""
+    first, second = aliased(RecordingRow), aliased(RecordingRow)
+    rows = session.execute(
+        select(first.song_id, second.song_id)
+        .select_from(KeptApartRow)
+        .join(first, first.id == KeptApartRow.recording_id)
+        .join(second, second.id == KeptApartRow.other_recording_id)
+    )
+    return {frozenset(songs) for songs in rows}
+
+
+def _keep_apart(session: Session, first: int, second: int) -> None:
+    """Remember that two recordings are of different songs, once however often it's said."""
+    low, high = sorted((first, second))
+    session.execute(insert(KeptApartRow).values(recording_id=low, other_recording_id=high).on_conflict_do_nothing())
+
+
+def _group(session: Session, first: RecordingRow, second: RecordingRow) -> bool:
+    """Make every recording of the second recording's song one of the first's song, unless they're one song already or
+    the DJ has kept them apart. Whether it did.
+    """
+    keep, other = first.song_id, second.song_id
+    if keep == other or frozenset({keep, other}) in _songs_kept_apart(session):
+        return False
+    for recording in session.scalars(select(RecordingRow).where(RecordingRow.song_id == other)):
+        recording.song_id = keep
+    session.flush()
+    session.delete(session.get_one(SongRow, other))
+    return True
 
 
 def _odd_name_answer(row: OddNameRow) -> SetName | NotASet:
@@ -500,21 +700,29 @@ def _as_item(track: TrackRow) -> domain.Recording | domain.Episode | domain.Unkn
         return domain.Episode(track.episode_title)
     if track.recording is None:
         return domain.UnknownTrack()
-    row = track.recording
+    return _as_recording(track.recording)
+
+
+def _as_recording(row: RecordingRow) -> domain.Recording:
     return domain.Recording(
         id=row.id,
+        song=row.song_id,
         title=row.title,
         artists=tuple(domain.Artist(id=credit.artist.id, name=credit.artist.name) for credit in row.credits),
         isrc=row.isrc,
         duration_ms=row.duration_ms,
         release_date=row.release_date,
+        local=row.local,
     )
 
 
-def _recording(session: Session, provider: str, item: music_library.Item) -> RecordingRow | None:
+def _recording(
+    session: Session, provider: str, item: music_library.Item, grouped: list[tuple[RecordingRow, RecordingRow]]
+) -> RecordingRow | None:
     """The recording a track plays, matched by its ISRC, or by its provider ID when it has no ISRC, and added when it's new.
 
-    None for an item that isn't a track.
+    A new recording is grouped into the song of the first recording it's one song with automatically, and added to
+    grouped with that recording. Otherwise it's its own song. None for an item that isn't a track.
     """
     if not isinstance(item, music_library.Track):
         return None
@@ -543,24 +751,74 @@ def _recording(session: Session, provider: str, item: music_library.Item) -> Rec
             isrc=isrc,
             duration_ms=item.duration_ms,
             release_date=item.release_date,
+            local=item.local is True,
+            song=SongRow(),
             credits=[
                 CreditRow(position=position, artist=_artist(session, provider, artist))
                 for position, artist in enumerate(item.artists)
             ],
         )
         session.add(found)
+        session.flush()
+        same = _first_of_the_same_song(session, found)
+        if same is not None:
+            alone = found.song
+            found.song = same.song
+            session.delete(alone)
+            grouped.append((found, same))
     if item.id is not None and known_id is None:
         session.add(RecordingIdRow(recording=found, provider=provider, provider_id=item.id))
     return found
 
 
+def _first_of_the_same_song(session: Session, recording: RecordingRow) -> RecordingRow | None:
+    """The first other recording, by identity, that's one song automatically with the recording.
+
+    Only a recording crediting one of its artists can be.
+    """
+    credited = select(CreditRow.recording_id).where(
+        CreditRow.artist_id.in_([credit.artist_id for credit in recording.credits])
+    )
+    others = session.scalars(
+        select(RecordingRow)
+        .where(RecordingRow.id.in_(credited), RecordingRow.id != recording.id)
+        .order_by(RecordingRow.id)
+    )
+    found = _as_recording(recording)
+    return next((other for other in others if domain.same_song_automatically(found, _as_recording(other))), None)
+
+
 def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> None:
-    """Make every track and provider ID of a recording another's, and delete it."""
+    """Make every track, provider ID and kept-apart pair of a recording another's, and delete it, and its song if that
+    has no other recording.
+    """
     for track in session.scalars(select(TrackRow).where(TrackRow.recording_id == recording.id)):
         track.recording = into
     for link in session.scalars(select(RecordingIdRow).where(RecordingIdRow.recording_id == recording.id)):
         link.recording = into
+    # What it was kept apart from, the recording it joins is kept apart from, except itself.
+    pairs = session.scalars(
+        select(KeptApartRow).where(
+            (KeptApartRow.recording_id == recording.id) | (KeptApartRow.other_recording_id == recording.id)
+        )
+    ).all()
+    for pair in pairs:
+        session.delete(pair)
+    session.flush()
+    for pair in pairs:
+        other = pair.other_recording_id if pair.recording_id == recording.id else pair.recording_id
+        if other != into.id:
+            _keep_apart(session, into.id, other)
+    song = recording.song
     session.delete(recording)
+    _drop_if_empty(session, song)
+
+
+def _drop_if_empty(session: Session, song: SongRow) -> None:
+    """Delete a song no recording is of any more."""
+    session.flush()
+    if not session.scalar(select(exists().where(RecordingRow.song_id == song.id))):
+        session.delete(song)
 
 
 def _isrc(isrc: str | None) -> str | None:
