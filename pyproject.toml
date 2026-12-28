@@ -1,7 +1,7 @@
 [project]
-name = "spotify-playlist"
+name = "setledger"
 version = "0.1.0"
-description = "A script for generating formatted lists from Spotify playlists."
+description = "A personal archive and planner for DJ sets, printing a set's track list as now-playing lines."
 readme = "README.md"
 authors = [
     { name = "dh85", email = "39618866+dh85@users.noreply.github.com" }
@@ -14,7 +14,8 @@ dependencies = [
 ]
 
 [project.scripts]
-spotify-playlist = "spotify_playlist:main"
+setledger = "setledger:main"
+spotify-playlist = "setledger:spotify_playlist"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
@@ -59,7 +60,7 @@ filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
-source = ["spotify_playlist"]
+source = ["setledger"]
 
 [tool.coverage.report]
 fail_under = 100
@@ -88,4 +89,4 @@ dev = [
 [tool.deptry]
 # Our own modules: the package under src/ and the helper modules the tests import from tests/.
 # deptry does not find them on its own and would report them as undeclared dependencies.
-known_first_party = ["spotify_playlist", "support", "spotify_json"]
+known_first_party = ["setledger", "support", "spotify_json"]

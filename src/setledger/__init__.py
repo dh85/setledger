@@ -1,13 +1,14 @@
-"""Print a Spotify playlist as a track list of now-playing lines."""
+"""SetLedger, a DJ's archive of sets. For now it prints a Spotify playlist as a track list of now-playing lines."""
 
 import argparse
+import sys
 import unicodedata
 from collections.abc import Sequence
 
-from spotify_playlist.playlist_source import InvalidPlaylist, PlaylistSource, SourceError, Track
-from spotify_playlist.spotify import connect
+from setledger.playlist_source import InvalidPlaylist, PlaylistSource, SourceError, Track
+from setledger.spotify import connect
 
-__all__ = ["InvalidPlaylist", "PlaylistSource", "SourceError", "Track", "main"]
+__all__ = ["InvalidPlaylist", "PlaylistSource", "SourceError", "Track", "main", "spotify_playlist"]
 
 
 def _as_text(text: str) -> str:
@@ -32,14 +33,25 @@ def now_playing_line(track: Track) -> str:
 
 
 def main(argv: Sequence[str] | None = None, source: PlaylistSource | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="spotify-playlist")
-    parser.add_argument("playlist")
+    """The `setledger` command."""
+    parser = argparse.ArgumentParser(prog="setledger")
+    commands = parser.add_subparsers(dest="command", required=True)
+    now_playing = commands.add_parser(
+        "now-playing", help="print a Spotify playlist as a track list of now-playing lines"
+    )
+    now_playing.add_argument("playlist")
     arguments = parser.parse_args(argv)
     try:
         tracks = (source or connect()).tracks(arguments.playlist)
     except InvalidPlaylist as error:
-        parser.error(str(error))
+        now_playing.error(str(error))
     except SourceError as error:
-        parser.exit(1, f"{parser.prog}: error: {error}\n")
+        now_playing.exit(1, f"{now_playing.prog}: error: {error}\n")
     for track in tracks:
         print(now_playing_line(track))
+
+
+def spotify_playlist(argv: Sequence[str] | None = None, source: PlaylistSource | None = None) -> None:
+    """The deprecated `spotify-playlist` command: `setledger now-playing` under its old name."""
+    print("spotify-playlist is deprecated: use setledger now-playing instead", file=sys.stderr)
+    main(["now-playing", *(sys.argv[1:] if argv is None else argv)], source=source)

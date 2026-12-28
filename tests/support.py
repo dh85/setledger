@@ -15,7 +15,7 @@ import pytest
 import responses
 from spotify_json import API, page, serve_pages, track
 
-from spotify_playlist import InvalidPlaylist, PlaylistSource, SourceError, Track
+from setledger import InvalidPlaylist, PlaylistSource, SourceError, Track
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
 needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
@@ -56,7 +56,7 @@ class SpotifyLogin:
 
     def stored_token(self) -> Path:
         """The user logged in before: a valid token is in the app's cache."""
-        cache = platformdirs.user_cache_path("spotify-playlist") / "token.json"
+        cache = platformdirs.user_cache_path("setledger") / "token.json"
         cache.parent.mkdir(parents=True, exist_ok=True)
         token = {"access_token": "test-token", "token_type": "Bearer", "expires_in": 3600, "scope": SCOPE}
         cache.write_text(json.dumps(token | {"refresh_token": "refresh", "expires_at": int(time.time()) + 3600}))
@@ -88,7 +88,7 @@ class SpotifyLogin:
 
 @dataclass(frozen=True)
 class ErrorScenario:
-    """A way a run fails: set up what's needed, then give the arguments and playlist source to run with.
+    """A way a now-playing run fails: set up what's needed, then give its arguments and the playlist source to run with.
 
     test_cli.py checks each one's exit code and test_screens.py its exact message, so the setup lives here once.
     """

@@ -7,8 +7,8 @@ import spotipy
 from spotify_json import API, FakeSpotify, episode, page, serve_pages, track, track_entry
 from support import PLAYLIST_ID
 
-from spotify_playlist import InvalidPlaylist, SourceError, Track
-from spotify_playlist.spotify import SpotifyPlaylistSource
+from setledger import InvalidPlaylist, SourceError, Track
+from setledger.spotify import SpotifyPlaylistSource
 
 
 def source() -> SpotifyPlaylistSource:

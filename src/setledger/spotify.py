@@ -13,7 +13,7 @@ import requests
 import spotipy
 from spotipy.cache_handler import CacheFileHandler
 
-from spotify_playlist.playlist_source import InvalidPlaylist, SourceError, Track
+from setledger.playlist_source import InvalidPlaylist, SourceError, Track
 
 # spotipy logs each HTTP error it raises. The error itself is reported, so keep the log off the terminal.
 logging.getLogger("spotipy").addHandler(logging.NullHandler())
@@ -127,7 +127,7 @@ def connect() -> SpotifyPlaylistSource:
     try:
         # spotipy only warns when it can't write the token, so make sure its folder exists. platformdirs refuses a
         # folder that any user can write to.
-        folder = platformdirs.user_cache_path("spotify-playlist", ensure_exists=True)
+        folder = platformdirs.user_cache_path("setledger", ensure_exists=True)
         token = folder / "token.json"
         folder.chmod(0o700)
         # Someone who could write to the folder before it was made private could have left a link there, symbolic or

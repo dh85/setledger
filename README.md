@@ -1,6 +1,6 @@
-# Spotify Playlist
+# SetLedger
 
-A command-line app that prints a Spotify playlist as a track list of now-playing lines, in TextMeshPro rich text.
+A DJ's archive of sets, and a planner for new ones. For now it's a command-line app that prints a Spotify playlist as a track list of now-playing lines, in TextMeshPro rich text.
 
 ## Setup
 
@@ -38,22 +38,24 @@ The app reads playlists as you, so it needs a Spotify app of your own:
    $env:SPOTIPY_REDIRECT_URI = "http://127.0.0.1:8888/callback"
    ```
 
-No client secret is needed. The first run opens your browser to log in to Spotify. The token is kept in your user cache folder, so later runs don't ask again:
+No client secret is needed. The first run opens your browser to log in to Spotify, with permission only to read your playlists. The token is kept in your user cache folder, so later runs don't ask again:
 
-- Linux: `~/.cache/spotify-playlist/` (or `$XDG_CACHE_HOME/spotify-playlist/`)
-- macOS: `~/Library/Caches/spotify-playlist/`
-- Windows: `%LOCALAPPDATA%\spotify-playlist\spotify-playlist\Cache\`
+- Linux: `~/.cache/setledger/` (or `$XDG_CACHE_HOME/setledger/`)
+- macOS: `~/Library/Caches/setledger/`
+- Windows: `%LOCALAPPDATA%\setledger\setledger\Cache\`
+
+If you used the app when it was called Spotify Playlist, you log in once more after the rename: the old token, in a `spotify-playlist` cache folder, isn't moved or used. You can delete that folder.
 
 ## Usage
 
 ```sh
-uv run spotify-playlist <playlist>
+uv run setledger now-playing <playlist>
 ```
 
 `<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. Put a URL in quotes in any shell: a share link like `https://open.spotify.com/playlist/<id>?si=…` has characters shells treat specially. In zsh, for example, the `?` is a wildcard, so unquoted it fails with `zsh: no matches found` before the app runs.
 
 ```sh
-uv run spotify-playlist 'https://open.spotify.com/playlist/<id>?si=<share-code>'
+uv run setledger now-playing 'https://open.spotify.com/playlist/<id>?si=<share-code>'
 ```
 
 The track list goes to stdout, one line per track in playlist order:
@@ -62,7 +64,9 @@ The track list goes to stdout, one line per track in playlist order:
 <sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • <color=#D47FAA><noparse>Daft Punk — One More Time</noparse></color>
 ```
 
-Podcast episodes and unavailable items are left out. Write the list to a file with `uv run spotify-playlist <playlist> > track-list.txt`.
+Podcast episodes and unavailable items are left out. Write the list to a file with `uv run setledger now-playing <playlist> > track-list.txt`.
+
+The old command, `spotify-playlist <playlist>`, still works for now. It prints the same track list, with a note on stderr that it's deprecated, so a redirected track list stays clean.
 
 ## Troubleshooting
 
