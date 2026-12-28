@@ -14,7 +14,7 @@ from support import FakeMusicLibrary, made_up_track, set_playlist
 
 from setledger import domain
 from setledger.domain import Recording, Status, Unavailable
-from setledger.music_library import Artist, Episode, Item, SourceError, UnavailableItem
+from setledger.music_library import Artist, Episode, Item, SourceError, UnavailableItem, UnreadableListing
 from setledger.operations import (
     ConfirmVenueNames,
     ImportSummary,
@@ -307,7 +307,7 @@ def test_importing_again_changes_nothing_and_asks_nothing(archive: Archive) -> N
     assert sets(archive, TODAY) == before
     assert again.asked == []
     assert summary == ImportSummary(
-        performed=0, planned=0, already_archived=2, unconfirmed_venue=0, duplicates=(), changed_since_import=0
+        performed=0, planned=0, already_archived=2, unconfirmed_venue=(), duplicates=(), changed_since_import=0
     )
 
 
@@ -355,8 +355,22 @@ def test_a_set_at_a_venue_the_dj_does_not_confirm_is_left_out_and_asked_about_ag
     import_from_history(archive, library, again, TODAY)
 
     assert [found.venue for found in sets(archive, TODAY)] == ["DD Rock"]
-    assert summary.unconfirmed_venue == 1
+    # Named, so the DJ can see which sets wait on the venue name.
+    assert summary.unconfirmed_venue == ("Double D Rock 2019.01.08",)
     assert again.asked == [ConfirmVenueNames(("Double D Rock",))]
+
+
+def test_an_entry_the_library_could_not_read_in_its_list_of_playlists_is_named_and_the_rest_imported(
+    archive: Archive,
+) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    unreadable = UnreadableListing(position=2, name="Gym Mix", reason="id")
+    library.unreadable_listings.append(unreadable)
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert summary.performed == 1
+    assert summary.unreadable_listings == (unreadable,)
 
 
 def test_an_answer_naming_a_venue_that_was_not_proposed_adds_nothing(archive: Archive) -> None:
@@ -536,7 +550,7 @@ def test_venues_confirmed_earlier_still_count_when_a_new_one_is_confirmed(archiv
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    assert (summary.performed, summary.already_archived, summary.unconfirmed_venue) == (2, 1, 0)
+    assert (summary.performed, summary.already_archived, summary.unconfirmed_venue) == (2, 1, ())
 
 
 @pytest.fixture
@@ -720,7 +734,7 @@ def test_a_set_playlist_renamed_to_a_new_venue_name_after_its_import_asks_nothin
 
     assert again.asked == []
     assert summary == ImportSummary(
-        performed=0, planned=0, already_archived=1, unconfirmed_venue=0, duplicates=(), changed_since_import=0
+        performed=0, planned=0, already_archived=1, unconfirmed_venue=(), duplicates=(), changed_since_import=0
     )
 
 

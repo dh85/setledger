@@ -22,6 +22,7 @@ from setledger.music_library import (
     MusicLibrary,
     Playlist,
     Track,
+    UnreadableListing,
     UnreadablePlaylist,
 )
 
@@ -72,15 +73,17 @@ class FakeMusicLibrary:
         self.reading_error: BaseException | None = None
         # Raised by reading the items of the playlist with that ID.
         self.reading_errors: dict[str, BaseException] = {}
+        # Entries in the list of playlists that the library couldn't read, listed after the playlists.
+        self.unreadable_listings: list[UnreadableListing] = []
 
     def add(self, playlist: Playlist, items: list[Item]) -> None:
         self.listed.append(playlist)
         self.playlist_items[playlist.id] = list(items)
 
-    def playlists(self) -> list[Playlist]:
+    def playlists(self) -> list[Playlist | UnreadableListing]:
         if self.error:
             raise self.error
-        return [playlist for playlist in self.listed if playlist.owner == DJ]
+        return [*(playlist for playlist in self.listed if playlist.owner == DJ), *self.unreadable_listings]
 
     def items(self, playlist: str) -> list[Item]:
         if self.error:

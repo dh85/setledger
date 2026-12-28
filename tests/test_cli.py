@@ -334,7 +334,7 @@ def test_import_asks_again_until_the_answer_is_yes_or_no(
 
     main(["import"], library=_set_library())
 
-    assert capsys.readouterr().out.count("Pepsi Blues") == 1
+    assert capsys.readouterr().out.count('Is "Pepsi Blues" a standard venue name?') == 1
     with open_archive() as archive:
         assert [found.venue for found in sets(archive, date.today())] == ["DD Rock"]
 
@@ -437,8 +437,7 @@ def test_import_stopped_between_set_playlists_keeps_the_sets_before_it_and_exits
     monkeypatch: pytest.MonkeyPatch, error: BaseException, status: int
 ) -> None:
     library = _set_library()
-    [*_, last] = library.playlists()
-    library.reading_errors[last.id] = error
+    library.reading_errors[library.listed[-1].id] = error
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\n"))
 
     with pytest.raises(SystemExit) as exit_info:

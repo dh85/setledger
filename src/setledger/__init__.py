@@ -89,7 +89,8 @@ def _summary(summary: ImportSummary) -> list[str]:
     if summary.already_archived:
         lines.append(f"{_playlists(summary.already_archived)} already in the archive.")
     if summary.unconfirmed_venue:
-        lines.append(f"Left out {_playlists(summary.unconfirmed_venue)} at a venue name you didn't confirm.")
+        lines.append(f"Left out {_playlists(len(summary.unconfirmed_venue))} at a venue name you didn't confirm:")
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.unconfirmed_venue)
     if summary.changed_since_import:
         lines.append(
             f"Changed since their import: {_playlists(summary.changed_since_import)} in the archive, "
@@ -109,6 +110,17 @@ def _summary(summary: ImportSummary) -> list[str]:
             f"{'its' if len(summary.to_replace) == 1 else 'their'} unavailable items, to import next time:"
         )
         lines.extend(f'  "{_one_line(name)}"' for name in summary.to_replace)
+    if summary.unreadable_listings:
+        count = len(summary.unreadable_listings)
+        lines.append(
+            f"Skipped {count} playlist{'' if count == 1 else 's'} Spotify sent in an unexpected shape, "
+            "so any set playlist among them wasn't imported:"
+        )
+        lines.extend(
+            f"  playlist {entry.position}{'' if entry.name is None else f', "{_one_line(entry.name)}"'}: "
+            f"{_one_line(entry.reason)}"
+            for entry in summary.unreadable_listings
+        )
     if summary.duplicates:
         lines.append(
             f"Left out {_playlists(len(summary.duplicates))} naming the same set as another: "

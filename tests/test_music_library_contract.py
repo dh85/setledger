@@ -94,7 +94,7 @@ def test_leaves_out_playlists_the_dj_only_follows(library: Library) -> None:
     library.add(playlist(2, owner="another-user"), [])
     library.add(playlist(3), [])
 
-    assert [found.id for found in library.library.playlists()] == ["playlist1", "playlist3"]
+    assert library.library.playlists() == [playlist(1), playlist(3)]
 
 
 def test_lists_no_playlists_when_the_dj_has_none(library: Library) -> None:

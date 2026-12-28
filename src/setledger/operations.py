@@ -11,7 +11,7 @@ from typing import Protocol
 
 from setledger import domain
 from setledger.domain import SetName, Status, parse_set_name, status_on
-from setledger.music_library import MusicLibrary, Playlist, UnavailableItem, UnreadablePlaylist
+from setledger.music_library import MusicLibrary, Playlist, UnavailableItem, UnreadableListing, UnreadablePlaylist
 from setledger.storage import Archive
 
 
@@ -64,8 +64,8 @@ class ImportSummary:
     """Planned sets added to the archive."""
     already_archived: int
     """Set playlists the archive already held."""
-    unconfirmed_venue: int
-    """Set playlists left out because the DJ didn't confirm their venue name."""
+    unconfirmed_venue: tuple[str, ...]
+    """Set playlists left out because the DJ didn't confirm their venue name, by name."""
     duplicates: tuple[str, ...]
     """Set playlists left out because another new playlist names the same set, by name."""
     changed_since_import: int
@@ -76,6 +76,8 @@ class ImportSummary:
     """Set playlists left out because they couldn't be read, in the provider's order. The next import tries again."""
     recorded_unavailable: tuple[str, ...] = ()
     """Set playlists imported with items recorded as unavailable, because the DJ couldn't replace them."""
+    unreadable_listings: tuple[UnreadableListing, ...] = ()
+    """Entries in the list of the DJ's playlists that couldn't be read, so any set playlist among them was skipped."""
     to_replace: tuple[str, ...] = ()
     """Set playlists left out for the DJ to replace their unavailable items. The next import reads them again."""
 
@@ -108,7 +110,9 @@ def import_from_history(
     # So it isn't asked about either.
     archived = archive.playlist_change_markers(library.provider)
     # Each playlist once, though paging can list one twice if another is added meanwhile.
-    owned = list({playlist.id: playlist for playlist in library.playlists()}.values())
+    listed = library.playlists()
+    unreadable_listings = tuple(entry for entry in listed if isinstance(entry, UnreadableListing))
+    owned = list({entry.id: entry for entry in listed if isinstance(entry, Playlist)}.values())
     candidates = [
         (name, playlist)
         for playlist in owned
@@ -149,7 +153,8 @@ def import_from_history(
             changed_since_import=sum(
                 playlist.id in archived and archived[playlist.id] != playlist.change_marker for playlist in owned
             ),
-            unconfirmed_venue=len(candidates) - len(in_known_venue),
+            unconfirmed_venue=_names([playlist for name, playlist in candidates if name.venue not in known]),
+            unreadable_listings=unreadable_listings,
             duplicates=_names(duplicates),
             set_already_archived=_names(set_already_archived),
             unreadable=tuple(unreadable),

@@ -23,6 +23,7 @@ from setledger.music_library import (
     SourceError,
     Track,
     UnavailableItem,
+    UnreadableListing,
     UnreadablePlaylist,
 )
 
@@ -109,6 +110,15 @@ def _detail(fields: dict[str, object], key: str, path: str) -> str | None:
 def _details(fields: dict[str, object], key: str, path: str) -> dict[str, object]:
     """Details held in an object that's unknown when it's missing or null."""
     return {} if fields.get(key) is None else _mapping(fields, key, path)
+
+
+def _loosely(raw: object, *path: str) -> str | None:
+    """The string at a path in an entry that may be malformed, or None when there isn't one."""
+    for key in path:
+        if not isinstance(raw, dict):
+            return None
+        raw = raw.get(key)
+    return raw if isinstance(raw, str) else None
 
 
 def _playlist(raw: object) -> Playlist:
@@ -249,17 +259,25 @@ class SpotifyMusicLibrary:
     def __init__(self, client: spotipy.Spotify) -> None:
         self._client = client
 
-    def playlists(self) -> list[Playlist]:
+    def playlists(self) -> list[Playlist | UnreadableListing]:
         with _reporting():
             profile = self._client.current_user()
             if not isinstance(profile, dict) or not isinstance(profile.get("id"), str):
                 raise SourceError("Spotify sent the signed-in user's profile in an unexpected shape")
             entries = self._entries(self._client.current_user_playlists(), "a page of playlists")
-        listed = [
-            _at(position, entry, _playlist, "playlist {} of the user's playlists")
-            for position, entry in enumerate(entries, start=1)
-        ]
-        return [playlist for playlist in listed if playlist.owner == profile["id"]]
+        user = profile["id"]
+        listed: list[Playlist | UnreadableListing] = []
+        for position, entry in enumerate(entries, start=1):
+            try:
+                playlist = _playlist(entry)
+            except _Malformed as error:
+                # One bad entry doesn't hide the rest. One known to be someone else's is left out like any other.
+                if _loosely(entry, "owner", "id") in {None, user}:
+                    listed.append(UnreadableListing(position, _loosely(entry, "name"), str(error)))
+                continue
+            if playlist.owner == user:
+                listed.append(playlist)
+        return listed
 
     def items(self, playlist: str) -> list[Item]:
         identifier = _playlist_id(playlist)

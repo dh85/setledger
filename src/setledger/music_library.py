@@ -64,6 +64,21 @@ class UnavailableItem:
 type Item = Track | Episode | UnavailableItem
 
 
+@dataclass(frozen=True)
+class UnreadableListing:
+    """An entry in the list of the DJ's playlists that came in a shape the music library couldn't read.
+
+    It's listed in place of the playlist, so one bad entry doesn't hide the rest.
+    """
+
+    position: int
+    """Its place in the provider's list, counted from 1."""
+    name: str | None
+    """The playlist's name, when the provider sent one."""
+    reason: str
+    """What was wrong with it."""
+
+
 class InvalidPlaylist(Exception):
     """The playlist argument isn't a playlist URL, URI or ID."""
 
@@ -82,8 +97,11 @@ class MusicLibrary(Protocol):
         """The provider's name, under which SetLedger keeps the provider's IDs for playlists, recordings and artists."""
         ...
 
-    def playlists(self) -> list[Playlist]:
-        """The playlists the DJ owns, in the provider's order. Playlists the DJ only follows are left out."""
+    def playlists(self) -> list[Playlist | UnreadableListing]:
+        """The playlists the DJ owns, in the provider's order. Playlists the DJ only follows are left out.
+
+        An entry that can't be read is listed as unreadable, unless it's known to be someone else's.
+        """
         ...
 
     def items(self, playlist: str) -> list[Item]:

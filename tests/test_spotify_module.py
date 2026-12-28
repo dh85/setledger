@@ -12,9 +12,11 @@ from setledger.music_library import (
     Episode,
     InvalidPlaylist,
     Item,
+    Playlist,
     SourceError,
     Track,
     UnavailableItem,
+    UnreadableListing,
     UnreadablePlaylist,
 )
 from setledger.spotify import SpotifyMusicLibrary
@@ -579,6 +581,7 @@ def test_lists_a_playlist_with_its_details() -> None:
 
     [listed] = source().playlists()
 
+    assert isinstance(listed, Playlist)
     assert (listed.id, listed.name, listed.owner, listed.change_marker) == (
         "playlist1",
         "DD Rock 2026.12.22",
@@ -643,21 +646,54 @@ MALFORMED_PLAYLISTS = {
 
 @pytest.mark.parametrize(("entry", "field"), MALFORMED_PLAYLISTS.values(), ids=MALFORMED_PLAYLISTS.keys())
 @responses.activate
-def test_a_malformed_playlist_is_a_source_error_naming_its_position_and_field(entry: object, field: str) -> None:
-    _listing({"items": [_playlist(), entry], "next": None})
+def test_a_malformed_playlist_is_listed_as_unreadable_by_its_position_and_field(entry: object, field: str) -> None:
+    _listing({"items": [_playlist(), entry, _playlist(id="playlist3")], "next": None})
 
-    with pytest.raises(SourceError) as error:
-        source().playlists()
+    first, unreadable, third = source().playlists()
 
-    assert str(error.value) == f"Spotify sent playlist 2 of the user's playlists in an unexpected shape: {field}"
+    assert isinstance(first, Playlist)
+    assert isinstance(third, Playlist)
+    assert (first.id, third.id) == ("playlist1", "playlist3")
+    assert isinstance(unreadable, UnreadableListing)
+    assert (unreadable.position, unreadable.reason) == (2, field)
+
+
+@pytest.mark.parametrize(
+    ("entry", "name"),
+    [
+        (_playlist(id=7), "DD Rock 2026.12.22"),
+        (_playlist(name=None), None),
+        (_playlist(id=7, name=["not", "a", "name"]), None),
+        (None, None),
+    ],
+    ids=["with its name", "null name", "name not a string", "null"],
+)
+@responses.activate
+def test_an_unreadable_playlist_in_the_list_keeps_its_name_when_spotify_sent_one(
+    entry: object, name: str | None
+) -> None:
+    _listing({"items": [entry], "next": None})
+
+    [unreadable] = source().playlists()
+
+    assert isinstance(unreadable, UnreadableListing)
+    assert unreadable.name == name
 
 
 @responses.activate
-def test_a_malformed_playlist_the_dj_only_follows_is_still_a_source_error() -> None:
+def test_a_malformed_playlist_the_dj_only_follows_is_left_out() -> None:
     _listing({"items": [_playlist(owner={"id": "another-user"}, name=None)], "next": None})
 
-    with pytest.raises(SourceError):
-        source().playlists()
+    assert source().playlists() == []
+
+
+@responses.activate
+def test_a_malformed_playlist_whose_owner_is_unknown_is_listed_as_unreadable() -> None:
+    _listing({"items": [_playlist(owner={"id": 7})], "next": None})
+
+    [unreadable] = source().playlists()
+
+    assert isinstance(unreadable, UnreadableListing)
 
 
 @pytest.mark.parametrize("url", [PROFILE, PLAYLISTS], ids=["profile", "playlists"])

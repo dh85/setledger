@@ -21,7 +21,7 @@ from support import (
 )
 
 from setledger import main, spotify_playlist
-from setledger.music_library import SourceError, UnavailableItem, UnreadablePlaylist
+from setledger.music_library import SourceError, UnavailableItem, UnreadableListing, UnreadablePlaylist
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
@@ -210,7 +210,8 @@ def test_import_prompts_for_each_new_venue_name_and_prints_a_summary(
         'Is "Pepsi Blues" a standard venue name? [y/n] '
         'Is "Pepsi Blues" a standard venue name? [y/n] '
         "Imported 2 performed sets and 1 planned set.\n"
-        "Left out 1 set playlist at a venue name you didn't confirm.\n"
+        "Left out 1 set playlist at a venue name you didn't confirm:\n"
+        '  "Double D Rock 2019.01.08"\n'
     )
 
 
@@ -575,4 +576,55 @@ def test_import_summary_for_several_set_playlists_left_to_replace(
         "Left out 2 set playlists for you to replace their unavailable items, to import next time:\n"
         '  "DD Rock 2020.01.07"\n'
         '  "DD Rock 2020.01.14"\n'
+    )
+
+
+def test_import_summary_names_the_sets_at_a_venue_name_not_confirmed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("Double D Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("Double D Rock 2020.01.14"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Imported 0 performed sets and 0 planned sets.\n"
+        "Left out 2 set playlists at a venue name you didn't confirm:\n"
+        '  "Double D Rock 2020.01.07"\n'
+        '  "Double D Rock 2020.01.14"\n'
+    )
+
+
+def test_import_summary_names_each_entry_in_the_list_of_playlists_that_could_not_be_read(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    library = FakeMusicLibrary()
+    library.unreadable_listings += [
+        UnreadableListing(position=7, name="Gym\nMix", reason="id"),
+        UnreadableListing(position=12, name=None, reason="name"),
+    ]
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        "Imported 0 performed sets and 0 planned sets.\n"
+        "Skipped 2 playlists Spotify sent in an unexpected shape, so any set playlist among them wasn't imported:\n"
+        '  playlist 7, "Gym Mix": id\n'
+        "  playlist 12: name\n"
+    )
+
+
+def test_import_summary_for_one_entry_in_the_list_of_playlists_that_could_not_be_read(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    library = FakeMusicLibrary()
+    library.unreadable_listings.append(UnreadableListing(position=3, name=None, reason="id"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Skipped 1 playlist Spotify sent in an unexpected shape, so any set playlist among them wasn't imported:\n"
+        "  playlist 3: id\n"
     )
