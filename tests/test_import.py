@@ -440,6 +440,10 @@ def test_playlists_with_no_date_and_playlists_the_dj_does_not_own_are_only_count
         ("Top 40 of May", [made_up_track("Anthem")]),
         ("Mayhem 2024", [made_up_track("Anthem")]),
         ("Jan Feb Mar 2024", [made_up_track("Anthem")]),
+        # Words that only begin like a month's name.
+        ("Decades 80 90", [made_up_track("Anthem")]),
+        ("Mayhem 12 2025", [made_up_track("Anthem")]),
+        ("Marvel 3 2019", [made_up_track("Anthem")]),
         not_owned=("DD Rock 2025.02.04", "Their Mix"),
     )
     dj = DJ()
@@ -447,7 +451,7 @@ def test_playlists_with_no_date_and_playlists_the_dj_does_not_own_are_only_count
     summary = import_from_history(archive, library, dj, TODAY)
 
     assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
-    assert (summary.undated, summary.not_owned) == (5, 2)
+    assert (summary.undated, summary.not_owned) == (8, 2)
     assert dj.asked == [ConfirmVenueNames(("DD Rock",))]
     assert dj.odd_names == []
 
@@ -475,6 +479,9 @@ def test_each_kind_of_odd_name_is_put_to_the_dj(archive: Archive) -> None:
         "DDRock20250107",
         "DD Rock 2025.01.07Xmas",
         "DD Rock 7th of January 2025",
+        "DD Rock 1 Mar. 2025",
+        "DD Rock Sep 9 2025",
+        "DD Rock 4 June 2025",
     ]
     library = FakeMusicLibrary()
     for name in odd:

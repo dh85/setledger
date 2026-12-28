@@ -17,7 +17,11 @@ _SET_NAME = re.compile(
 # and the others are numbers, such as 07.01.2025, 2025 01 07, 7-Jan-2025 or 7th of January 2025. Only digits end a number,
 # so a date typed against the venue or extra text still counts. A year alone isn't a date, and nor are months' names alone.
 _NUMBER = r"[0-9]{1,4}(?:st|nd|rd|th)?"
-_MONTH = r"(?<![a-z])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+# A month's full name or its abbreviation, so a word that only begins like one, such as "Mayhem", isn't taken for it.
+_MONTH = (
+    r"(?<![a-z])(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])\.?"
+)
 _SPLIT = r"(?:\s*[./_,-]\s*|\s+(?:of\s+)?)"
 _DATE_LIKE = re.compile(
     rf"(?<![0-9])(?:[0-9]{{8}}|{_NUMBER}{_SPLIT}{_NUMBER}{_SPLIT}{_NUMBER}|{_NUMBER}{_SPLIT}{_MONTH}{_SPLIT}{_NUMBER}"
