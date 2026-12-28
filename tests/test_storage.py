@@ -94,10 +94,12 @@ def test_an_archive_from_a_newer_setledger_is_a_storage_error_and_is_left_alone(
         connection.execute("UPDATE alembic_version SET version_num = 'from-a-newer-setledger'")
         connection.commit()
 
-    with pytest.raises(StorageError, match="newer"):
+    with pytest.raises(StorageError, match=re.escape(str(database))):
         open_archive(database)
 
     assert _backups(tmp_path) == []
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("from-a-newer-setledger",)]
 
 
 def test_an_archive_in_a_folder_whose_name_looks_like_part_of_a_url_is_opened_there(tmp_path: Path) -> None:
@@ -144,3 +146,12 @@ def test_the_archive_refuses_a_track_in_a_set_it_does_not_hold(tmp_path: Path) -
         pytest.raises(IntegrityError),
     ):
         connection.execute(text("INSERT INTO tracks (set_id, position) VALUES (1, 0)"))
+
+
+def test_a_data_folder_that_cannot_be_made_is_a_storage_error_naming_it() -> None:
+    folder = platformdirs.user_data_path("setledger")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.write_text("a file where the data folder goes", encoding="utf-8")
+
+    with pytest.raises(StorageError, match=re.escape(str(folder))):
+        open_archive()

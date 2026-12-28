@@ -420,3 +420,15 @@ def test_import_stopped_while_reading_playlists_keeps_what_was_imported_and_exit
     assert capsys.readouterr().err.startswith("setledger import: error:")
     with open_archive() as archive:
         assert len(sets(archive, date.today())) == 2
+
+
+def test_import_with_a_data_folder_it_cannot_make_exits_with_an_error(capsys: pytest.CaptureFixture[str]) -> None:
+    folder = platformdirs.user_data_path("setledger")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.write_text("a file where the data folder goes", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=_set_library())
+
+    assert exit_info.value.code == 1
+    assert str(folder) in capsys.readouterr().err

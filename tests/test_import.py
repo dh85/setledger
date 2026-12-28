@@ -488,7 +488,7 @@ def test_a_new_playlist_naming_an_archived_set_is_left_out_as_a_duplicate(archiv
 def test_a_backup_that_cannot_be_made_is_a_storage_error_and_nothing_is_imported(archive: Archive) -> None:
     (archive.path.parent / "backups").write_text("a file where the backups folder goes", encoding="utf-8")
 
-    with pytest.raises(StorageError, match="back up"):
+    with pytest.raises(StorageError, match=re.escape(str(archive.path))):
         import_from_history(archive, _library(("DD Rock 2025.01.07", [made_up_track("Anthem")])), DJ(), TODAY)
 
     assert sets(archive, TODAY) == []
@@ -554,21 +554,24 @@ def test_a_backup_that_fails_part_way_leaves_nothing_in_the_backups_folder(archi
     archive.close()
     archive.path.write_text("not a database any more", encoding="utf-8")
 
-    with pytest.raises(StorageError, match="back up"):
+    with pytest.raises(StorageError, match=re.escape(str(archive.path))):
         import_from_history(archive, _library(), DJ(), TODAY)
 
     [folder] = [found for found in archive.path.parent.iterdir() if found.name == "backups"]
     assert list(folder.iterdir()) == []
 
 
-def test_a_backup_that_cannot_read_the_archive_says_why(archive: Archive) -> None:
+def test_a_backup_that_cannot_read_the_archive_reports_sqlites_reason(archive: Archive) -> None:
     archive.close()
     # Something that can't be opened as a database at all, so the backup fails before it writes anything.
     archive.path.unlink()
     archive.path.mkdir()
 
-    with pytest.raises(StorageError, match="unable to open"):
+    with pytest.raises(StorageError) as raised:
         import_from_history(archive, _library(), DJ(), TODAY)
+
+    # SQLite's own error, not one from cleaning up a partial copy that was never made.
+    assert isinstance(raised.value.__cause__, sqlite3.Error)
 
     [folder] = [found for found in archive.path.parent.iterdir() if found.name == "backups"]
     assert list(folder.iterdir()) == []

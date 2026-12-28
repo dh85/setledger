@@ -158,7 +158,11 @@ def open_archive(path: Path | None = None) -> Archive:
 
     An existing archive is backed up before it's migrated.
     """
-    path = path or default_path()
+    if path is None:
+        try:
+            path = default_path()
+        except OSError as error:
+            raise StorageError(f"could not make the archive's folder {error.filename}: {error.strerror}") from error
     existed = path.exists()
     archive = Archive(path)
     try:

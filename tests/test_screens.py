@@ -321,3 +321,19 @@ def test_error_message_for_an_import_stopped_while_reading_playlists(capsys: pyt
     assert capsys.readouterr().err == (
         "setledger import: error: stopped before the import finished: any sets already imported are kept\n"
     )
+
+
+def test_error_message_for_a_data_folder_that_cannot_be_made(capsys: pytest.CaptureFixture[str]) -> None:
+    folder = platformdirs.user_data_path("setledger")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.write_text("a file where the data folder goes", encoding="utf-8")
+    # The operating system's own words for it, which differ between Windows and the rest.
+    with pytest.raises(FileExistsError) as refused:
+        folder.mkdir(exist_ok=True)
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=FakeMusicLibrary())
+
+    assert capsys.readouterr().err == (
+        f"setledger import: error: could not make the archive's folder {folder}: {refused.value.strerror}\n"
+    )
