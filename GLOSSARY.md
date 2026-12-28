@@ -18,7 +18,7 @@ _Avoid_: Setlist, gig, playlist (a playlist is where a set may come from, not th
 A set that has been played, in exactly the order it was played.
 
 **Planned set**:
-A set prepared for a performance that hasn't happened yet. It becomes a performed set once it's played.
+A set prepared for a performance that hasn't happened yet. It becomes a performed set once its set date has passed.
 
 **Dedication set**:
 A set devoted to one artist, so that artist appears more than once. Rare.
@@ -59,7 +59,7 @@ The first artist credited on a recording. Only the one-artist-per-set rule uses 
 A song a guest asks for during a set. Requests are played, so they end up in the performed set, but they aren't recorded as requests.
 
 **Repeat**:
-A song in a planned set that is also in one of the venue's eight most recent performed sets, or in an earlier planned set there.
+A song in a planned set that is also in one of the venue's eight most recent performed sets, in an earlier planned set there, or, for a themed set, in that venue's previous two sets with the same theme.
 
 **Fresh**:
 A song not played recently at any venue. The longer since it was last played, the fresher it is.
@@ -81,6 +81,18 @@ _Avoid_: Hit, popular (when what you mean is popular with your crowd)
 
 **Deep cut**:
 A song that isn't one of its artist's hits, by how many people listen to it compared with that artist's best-known song. A cult band's biggest song is neither mainstream nor a deep cut.
+
+**Artist**:
+A performer credited on recordings, known to SetLedger as one artist whichever provider credits them. Two bands with the same name are different artists.
+
+**Stand-in**:
+Another version of a song that replaces, in a set's Spotify playlist, a recording Spotify no longer has. The set still records the original as played.
+
+**No longer available**:
+A track Spotify no longer has and that has no stand-in. It stays in the set as played.
+
+**Unknown track**:
+A position in a set whose recording Spotify no longer has and SetLedger never knew.
 
 **Archive**:
 Every performed set, kept as a trusted record of what has been played.
@@ -106,7 +118,7 @@ A music item with a title and one or more artists, at its place in a playlist or
 A podcast episode in a playlist. Episodes are left out of the track list.
 
 **Unavailable item**:
-An item Spotify returns with no content, for example because it was removed. Left out of the track list.
+An item Spotify returns with no content, for example because it was removed. Left out of the track list. In the archive, its position is kept.
 
 **Artists**:
 Every named artist credited on a track, in Spotify's order, joined with `, `. A local file's artist can have no name, and is left out.

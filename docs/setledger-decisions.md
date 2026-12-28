@@ -14,7 +14,7 @@ Status: agreed on 2026-12-28. Nothing is implemented yet. The next steps are `/t
 
 4. **Every venue has one standard name, taken from how it is spelled in Spotify** (DD Rock, Pepsi Blues, Peaches & Cream). The first import from history proposes the list of standard names for the DJ to confirm. A venue name that doesn't match a standard name, a typo for example, is reported and the DJ decides what it is. Nothing is merged automatically.
 5. **A venue changes its name in one step.** The DJ renames the venue in SetLedger, and every set at that venue takes the new name, in SetLedger and in its playlist in Spotify. It stays one venue with one history. Old names in the history, such as Double D Rock for DD Rock, are resolved during the first import: the DJ confirms they're the same venue, and the playlists are renamed to the standard name in Spotify, once SetLedger can write to it (item 6). SetLedger remembers a former name, so a playlist still carrying it is recognised.
-6. **The DJ corrects a set's details in SetLedger, and SetLedger makes the same correction in Spotify,** renaming the playlist, so the two stay in sync. The Spotify integration therefore needs permission to change the DJ's playlists, not only to read them. That permission arrives with two-way sync (step 5 of item 44). Until then, corrections are kept in SetLedger, and they're pushed to Spotify once it does.
+6. **The DJ corrects a set's details in SetLedger, and SetLedger makes the same correction in Spotify,** renaming the playlist, so the two stay in sync. SetLedger therefore needs permission to change the DJ's playlists, not only to read them. That permission arrives with two-way sync (step 5 of item 44). Until then, corrections are kept in SetLedger, and they're pushed to Spotify once it does.
 
 ## Keeping SetLedger and Spotify in sync
 
@@ -38,7 +38,7 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
 
 ## Songs and recordings
 
-16. **There are two levels of sameness: recordings and songs.** A recording is identified by its ISRC, or by its Spotify ID when it has no ISRC. A local file is its own recording. A song groups recordings, and a cover or a live version is a different song from the original. SetLedger only asks when it's genuinely uncertain:
+16. **There are two levels of sameness: recordings and songs.** A recording has SetLedger's own identity, matched through its ISRC, or through a provider's ID (Spotify's first) when it has no ISRC. A local file is its own recording. A song groups recordings, and a cover or a live version is a different song from the original. SetLedger only asks when it's genuinely uncertain:
     - a recording with no similar recording is its own song, without a question;
     - titles and artists that are identical once standard version suffixes ("Remastered", "Radio Edit", "Extended Mix") are removed are grouped automatically, and listed in a summary the DJ can undo;
     - live versions and covers are never grouped;
@@ -50,7 +50,7 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
 18. **A repeat is reported, not refused.** Each one shows the song and the set and set date it came from. The DJ can keep it on purpose, and the choice is remembered.
 19. **The same song never appears twice in one set.** A planned set can't hold a song twice. A performed set in the archive that holds one twice, for example from a mistake in an old playlist, is reported for the DJ to resolve.
 20. **Songs played recently at other venues are discouraged, not reported as repeats.** Fresh songs are preferred over any song played elsewhere recently, and the more recently it was played, the more strongly it's discouraged. There is no fixed cross-venue window: each song in a planned set shows where and when it was last played at any venue.
-21. **A lead artist may appear only once in a planned set,** except in a dedication set. In a performed set, where a request may have brought them back, it's only a warning (item 48). Other credited artists appearing again are only noted. Artists are identified by their Spotify artist ID. A local file's artist is matched by name, once the DJ confirms the match.
+21. **A lead artist may appear only once in a planned set,** except in a dedication set. In a performed set, where a request may have brought them back, it's only a warning (item 48). Other credited artists appearing again are only noted. An artist has SetLedger's own identity, matched through each provider's artist ID (Spotify's first), so two bands with the same name stay apart. A local file's artist is matched by name, once the DJ confirms the match.
 22. **Artist variety across a venue's sets is preferred but not enforced.** The same artist with a different song is fine. When an artist does come back, a different song by them is preferred.
 
 ## From planned to performed
@@ -73,7 +73,7 @@ Song titles, artists and the DJ's play history reach Anthropic through the DJ's 
 
 ## Mainstream and deep cuts
 
-33. **How mainstream a song is comes from its Last.fm listener count,** not from the AI's judgement. Last.fm becomes a third integration, kept behind SetLedger's own interface like Spotify and the AI, and its terms are checked when it's built.
+33. **How mainstream a song is comes from its Last.fm listener count,** not from the AI's judgement. Last.fm becomes a second outside system, behind SetLedger's own interface like Spotify (item 42), and its terms are checked when it's built.
 34. **"Mainstream" is absolute and "deep cut" is relative to the artist.** A song is mainstream when its listener count is above a set number, a million to start with. It's a deep cut when its listener count is under a share of that artist's most-listened song, 10% to start with. Both thresholds are settings to tune against the real archive. A song Last.fm doesn't know is marked unknown, never guessed.
 35. **"New" is split into two terms: unplayed (never played by the DJ in any set) and new release (first released recently).** The review balances the two separately. A new release is dated by the earliest release SetLedger knows of for any of the song's recordings, so a re-release on a compilation doesn't count as new. "Recently" is a setting, the last 12 months to start with.
 
@@ -83,7 +83,7 @@ Song titles, artists and the DJ's play history reach Anthropic through the DJ's 
 
 ## Importing playlists
 
-37. **A playlist is a set candidate only if the DJ owns it and its name exactly matches `<venue> <YYYY.MM.DD>`, with an optional ` (<theme>)`.** A past set date makes it a performed set and a future one a planned set. A name that looks like a set but doesn't fit (another date format, an impossible date, no venue, extra text) is reported. The DJ either resolves it as a set, and SetLedger renames the playlist in Spotify to match once it can write to it (item 6), or marks it as not a set. Either answer is remembered. A playlist with no date is skipped and only counted. A theme seen for the first time is confirmed, like a new venue. Every sync looks for new dated playlists, so a set made directly in Spotify is found.
+37. **A playlist is a set candidate only if the DJ owns it and its name exactly matches `<venue> <YYYY.MM.DD>`, with an optional ` (<theme>)`.** A set date before today makes it a performed set. One dated today or later makes it a planned set, until its set date has passed (item 25). A name that looks like a set but doesn't fit (another date format, an impossible date, no venue, extra text) is reported. The DJ either resolves it as a set, and SetLedger renames the playlist in Spotify to match once it can write to it (item 6), or marks it as not a set. Either answer is remembered. A playlist with no date is skipped and only counted. A theme seen for the first time is confirmed, like a new venue. Every sync looks for new dated playlists, so a set made directly in Spotify is found.
 
 ## The shape of a planned set
 
@@ -104,7 +104,7 @@ Song titles, artists and the DJ's play history reach Anthropic through the DJ's 
 
 ## Naming
 
-43. **The name is SetLedger, and the rename is the first ticket, before any new feature.** The package and command become `setledger`, with subcommands. Today's behaviour becomes `setledger now-playing`, which takes a Spotify playlist as now and, once the archive exists, a set as well. `spotify-playlist` stays as an alias that prints a deprecation note until the DJ removes it. The Spotify login folder moves to `setledger`, and since SetLedger needs write permission, the DJ logs in again rather than the old token being moved. The maintainer renames the GitHub repository in GitHub's settings as part of the same ticket.
+43. **The name is SetLedger, and the rename is the first ticket, before any new feature.** The package and command become `setledger`, with subcommands. Today's behaviour becomes `setledger now-playing`, which takes a Spotify playlist as now and, once the archive exists, a set as well. `spotify-playlist` stays as an alias that prints a deprecation note until the DJ removes it. The Spotify login folder moves to `setledger`, and the DJ logs in again rather than the old token being moved. The permission stays read-only until two-way sync (step 5 of item 44), which asks the DJ to log in once more. The maintainer renames the GitHub repository in GitHub's settings as part of the same ticket.
 
 ## Order of work
 
@@ -124,7 +124,7 @@ Song titles, artists and the DJ's play history reach Anthropic through the DJ's 
 46. **The first sync after a set date accepts the DJ's edits from the night without asking.** Only changes after that go through item 9.
 47. **Deleting a set in SetLedger also deletes its playlist in Spotify.**
 48. **In a performed set, a lead artist appearing twice is a warning,** because it was probably a request. A song twice is reported for the DJ to resolve (item 19).
-49. **A repeat between sets is a warning the DJ can override,** never a refusal.
+49. **A repeat between sets is a warning the DJ can override,** never a refusal. Saving waits only until it's marked as kept (item 28).
 50. **A change made on only one side is applied automatically, except where an item says to ask.** A change made in SetLedger is pushed to Spotify, and a playlist renamed in Spotify is picked up (item 8). A performed set whose tracks changed in Spotify, or whose playlist was deleted there, is always reported (items 9 and 10). When both sides changed, the DJ chooses (item 11).
 
 Items 20 (no fixed cross-venue window), 35 (how a new release is dated), 41 (backups, migrations on start-up, the models-and-migrations check), 5 (former venue names remembered), 12 (unusual items) and ADR 0003's consequences were confirmed as written.
@@ -133,4 +133,5 @@ Items 20 (no fixed cross-venue window), 35 (how a new release is dated), 41 (bac
 
 - What the middle and last slots should aim for: the DJ writes these descriptions before step 7.
 - What the DJ plays from at venues, Spotify or DJ software. Needed for step 8.
+- How a set is marked as a dedication set. Needed for step 4.
 - Whether a planned set outside the 100% to 110% length tolerance (item 38) is refused when it's saved, or only warned about. Needed for step 7.

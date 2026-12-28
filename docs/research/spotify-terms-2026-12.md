@@ -5,7 +5,7 @@ Read on 2026-12-28. Quotes are from the pages below. This is not legal advice: c
 Sources:
 
 - Developer Terms, "Last Updated: December 8, 2026": https://developer.spotify.com/terms
-- Developer Policy, "Effective as of 7 January, 2027": https://developer.spotify.com/policy
+- Developer Policy, "Effective as of 7 January, 2027": https://developer.spotify.com/policy. This is the version the page showed on 2026-12-28, ten days before it takes effect. The version in force until then wasn't read.
 - Web API changes: https://developer.spotify.com/documentation/web-api/references/changes/february-2026, `.../march-2026`, `.../december-2026`
 - Access tiers: https://developer.spotify.com/documentation/web-api/concepts/access-tiers
 

@@ -4,7 +4,7 @@ SetLedger keeps Spotify data indefinitely in its own store: each set's playlist 
 
 ## Considered Options
 
-- **Keep only Spotify IDs, and take track details from MusicBrainz (CC0), looked up by ISRC.** This reduces the conflict but doesn't remove it, since the IDs are still Spotify Content. It also adds a second integration limited to one request a second. Rejected as complexity that wouldn't make the tool compliant.
+- **Keep only Spotify IDs, and take track details from MusicBrainz (CC0), looked up by ISRC.** This reduces the conflict but doesn't remove it, since the IDs are still Spotify Content. It also adds a second outside system, limited to one request a second. Rejected as complexity that wouldn't make the tool compliant.
 
 ## Consequences
 
