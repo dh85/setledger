@@ -17,7 +17,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Engine, ForeignKey, MetaData, UniqueConstraint, create_engine, event, select
+from sqlalchemy import URL, Connection, Engine, ForeignKey, MetaData, UniqueConstraint, create_engine, event, select
 from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
@@ -166,7 +166,7 @@ def open_archive(path: Path | None = None) -> Archive:
     except DatabaseError as error:
         archive.close()
         raise StorageError(f"could not open the archive {path}: {error.orig}") from error
-    except StorageError:
+    except BaseException:
         archive.close()
         raise
     return archive
@@ -191,7 +191,17 @@ def _migrate(archive: Archive, *, existed: bool) -> None:
 
 
 def _enforce_foreign_keys(connection: sqlite3.Connection, _: object) -> None:
+    # Run as each connection opens, before any transaction: SQLite ignores this pragma inside one.
     connection.execute("PRAGMA foreign_keys = ON")
+
+
+def _begin(connection: Connection) -> None:
+    """Begin each transaction explicitly.
+
+    Python's sqlite3 only begins a transaction before inserts, updates and deletes, not before a schema change. Without
+    this, a migration stopped part way would leave the tables it had made, and the archive couldn't be opened again.
+    """
+    connection.exec_driver_sql("BEGIN")
 
 
 class Archive:
@@ -202,6 +212,7 @@ class Archive:
         # Built as a URL object, not as text, so a "?", "#" or "%" in the path stays part of the path.
         self.engine: Engine = create_engine(URL.create("sqlite", database=str(path)))
         event.listen(self.engine, "connect", _enforce_foreign_keys)
+        event.listen(self.engine, "begin", _begin)
 
     def __enter__(self) -> Self:
         return self

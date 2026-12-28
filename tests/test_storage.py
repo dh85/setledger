@@ -8,7 +8,11 @@ from pathlib import Path
 import platformdirs
 import pytest
 from alembic.autogenerate import compare_metadata
+from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
+from sqlalchemy import Table, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql.schema import SchemaItem
 
 from setledger.storage import Base, StorageError, open_archive
 
@@ -106,3 +110,37 @@ def test_an_archive_in_a_folder_whose_name_looks_like_part_of_a_url_is_opened_th
 
     assert [found.name for found in tmp_path.iterdir()] == ["odd#folder%41"]
     assert "sets" in _tables(folder / "archive.db")
+
+
+def test_a_migration_stopped_part_way_leaves_nothing_and_runs_again_next_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "archive.db"
+    create_table = Operations.create_table
+    created: list[str] = []
+
+    def stopped_on_the_third_table(self: Operations, name: str, *columns: SchemaItem) -> Table:
+        # The DJ presses Ctrl-C while the schema is being made.
+        created.append(name)
+        if len(created) == 3:
+            raise KeyboardInterrupt
+        return create_table(self, name, *columns)
+
+    monkeypatch.setattr(Operations, "create_table", stopped_on_the_third_table)
+    with pytest.raises(KeyboardInterrupt):
+        open_archive(database)
+    monkeypatch.undo()
+
+    assert _tables(database) == set()
+    with open_archive(database):
+        pass
+    assert "sets" in _tables(database)
+
+
+def test_the_archive_refuses_a_track_in_a_set_it_does_not_hold(tmp_path: Path) -> None:
+    with (
+        open_archive(tmp_path / "archive.db") as archive,
+        archive.engine.connect() as connection,
+        pytest.raises(IntegrityError),
+    ):
+        connection.execute(text("INSERT INTO tracks (set_id, position) VALUES (1, 0)"))

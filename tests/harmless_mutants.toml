@@ -16,3 +16,7 @@ changes = [
         'config.set_main_option("SCRIPT_LOCATION", str(_MIGRATIONS))',
     ],
 ]
+
+[[harmless]]
+reason = "SQLite reads keywords whatever their case, so a transaction begins either way."
+changes = [['connection.exec_driver_sql("BEGIN")', 'connection.exec_driver_sql("begin")']]
