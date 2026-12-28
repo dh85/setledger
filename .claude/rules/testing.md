@@ -9,7 +9,7 @@ paths:
 Coverage, mutation testing, lint and types are enforced by the checks. These are the calls they can't make.
 
 - Change behaviour test-first (with the `mattpocock-skills:tdd` skill when installed). If that isn't feasible, say why.
-- Test through public interfaces (ADR 0001): the command line, `main(argv, source=...)`; the playlist source interface; the Spotify adapter's `tracks`. Never test private names.
+- Test through public interfaces (ADR 0001): the command line, `main(argv, source=...)` and the deprecated `spotify_playlist(argv, source=...)`; the playlist source interface; the Spotify adapter's `tracks`. Never test private names.
 - Pick the test for the behaviour: a unit test for one rule, a property test (`hypothesis`) for what must hold for every input, a command-line test end to end.
 - Check exact wording only in `tests/test_screens.py`. Elsewhere, check names, counts and results.
 - Use `GLOSSARY.md` terms in test names and data.
@@ -17,9 +17,9 @@ Coverage, mutation testing, lint and types are enforced by the checks. These are
 - Tests run in parallel and in random order: each sets up everything it needs, with `tmp_path` and `monkeypatch`.
 - An open bug gets a strict `xfail` in `tests/test_known_bugs.py` with its issue number.
 
-## Spotify (ADR 0002)
+## Spotify (ADR 0005)
 
-- Only `src/spotify_playlist/spotify.py` imports `spotipy`. Other code and its tests use `FakePlaylistSource` (`tests/support.py`).
+- Only `src/setledger/spotify.py` imports `spotipy`. Other code and its tests use `FakePlaylistSource` (`tests/support.py`).
 - A rule the command line relies on goes in `tests/test_playlist_source_contract.py`, which runs against both adapters. A rule only Spotify has goes in `tests/test_spotify_module.py`.
 - Test the Spotify adapter over HTTP with `responses` and `tests/spotify_json.py`. Never mock `spotipy` objects.
 - No test touches the network, opens a browser, needs credentials or reads the real token cache.

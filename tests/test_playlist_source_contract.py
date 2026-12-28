@@ -9,8 +9,8 @@ import spotipy
 from spotify_json import FakeSpotify, track
 from support import PLAYLIST_ID, FakePlaylistSource
 
-from spotify_playlist import PlaylistSource, SourceError, Track
-from spotify_playlist.spotify import SpotifyPlaylistSource
+from setledger import PlaylistSource, SourceError, Track
+from setledger.spotify import SpotifyPlaylistSource
 
 KNOWN = PLAYLIST_ID
 EMPTY = "0JQ5DAqbMKFQ00XGBls6ym"
