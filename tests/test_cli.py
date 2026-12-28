@@ -1,7 +1,9 @@
 import dataclasses
+import io
 import json
 import stat
 import sys
+from datetime import date
 from importlib.metadata import entry_points
 from pathlib import Path
 
@@ -16,13 +18,18 @@ from support import (
     PLAYLIST_ID,
     ErrorScenario,
     FakeMusicLibrary,
+    Interrupted,
     SpotifyLogin,
     made_up_track,
     needs_posix_modes,
+    set_playlist,
 )
 
 from setledger import main, spotify_playlist
-from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem
+from setledger.domain import Status
+from setledger.music_library import Artist, Episode, Item, SourceError, Track, UnavailableItem
+from setledger.operations import sets
+from setledger.storage import open_archive
 
 # Any text at all: Spotify titles and local-file names aren't checked, and can hold line breaks or tags.
 names = st.text(min_size=1) | st.sampled_from(["</noparse>", "</NOPARSE >", "\n", "\r\n", "\u2028", "<b>"])
@@ -298,3 +305,144 @@ def test_both_commands_are_installed() -> None:
 
     assert commands["setledger"] == "setledger:main"
     assert commands["spotify-playlist"] == "setledger:spotify_playlist"
+
+
+def _set_library() -> FakeMusicLibrary:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem", "Artist A")])
+    library.add(set_playlist("Pepsi Blues 2099.01.08"), [made_up_track("Planned Song", "Artist B")])
+    return library
+
+
+def test_import_asks_about_each_new_venue_name_in_the_terminal_and_stores_the_confirmed_sets(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+
+    main(["import"], library=_set_library())
+
+    printed = capsys.readouterr().out
+    assert printed.index("DD Rock") < printed.index("Pepsi Blues")
+    with open_archive() as archive:
+        assert [(found.venue, found.status) for found in sets(archive, date.today())] == [("DD Rock", Status.PERFORMED)]
+
+
+def test_import_asks_again_until_the_answer_is_yes_or_no(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("maybe\n\nYES\nno\n"))
+
+    main(["import"], library=_set_library())
+
+    assert capsys.readouterr().out.count('Is "Pepsi Blues" a standard venue name?') == 1
+    with open_archive() as archive:
+        assert [found.venue for found in sets(archive, date.today())] == ["DD Rock"]
+
+
+def test_import_with_no_answer_stores_nothing_and_exits_with_an_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=_set_library())
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.startswith("setledger import: error:")
+    with open_archive() as archive:
+        assert sets(archive, date.today()) == []
+
+
+def test_import_again_asks_nothing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    library = _set_library()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\n"))
+    main(["import"], library=library)
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    main(["import"], library=library)
+
+    assert "?" not in capsys.readouterr().out
+
+
+def test_import_that_cannot_read_the_music_library_exits_with_an_error(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=FakeMusicLibrary(error=SourceError("Spotify returned 503: Service Unavailable")))
+
+    assert exit_info.value.code == 1
+    assert "Spotify returned 503" in capsys.readouterr().err
+
+
+def test_import_with_an_archive_it_cannot_open_exits_with_an_error(capsys: pytest.CaptureFixture[str]) -> None:
+    archive = platformdirs.user_data_path("setledger", ensure_exists=True) / "archive.db"
+    archive.write_text("not a database", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=_set_library())
+
+    assert exit_info.value.code == 1
+    assert str(archive) in capsys.readouterr().err
+
+
+def test_import_stopped_at_a_prompt_stores_nothing_and_exits_as_interrupted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Interrupted())
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=_set_library())
+
+    assert exit_info.value.code == 130
+    assert capsys.readouterr().err.startswith("setledger import: error:")
+    with open_archive() as archive:
+        assert sets(archive, date.today()) == []
+
+
+def test_import_stopped_while_reading_playlists_keeps_what_was_imported_and_exits_as_interrupted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = _set_library()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\n"))
+    main(["import"], library=library)
+    library.error = KeyboardInterrupt()
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=library)
+
+    assert exit_info.value.code == 130
+    assert capsys.readouterr().err.startswith("setledger import: error:")
+    with open_archive() as archive:
+        assert len(sets(archive, date.today())) == 2
+
+
+def test_import_with_a_data_folder_it_cannot_make_exits_with_an_error(capsys: pytest.CaptureFixture[str]) -> None:
+    folder = platformdirs.user_data_path("setledger")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.write_text("a file where the data folder goes", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=_set_library())
+
+    assert exit_info.value.code == 1
+    assert str(folder) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(SourceError("could not reach Spotify"), 1), (KeyboardInterrupt(), 130)],
+    ids=["error", "ctrl-c"],
+)
+def test_import_stopped_between_set_playlists_keeps_the_sets_before_it_and_exits_with_its_status(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException, status: int
+) -> None:
+    library = _set_library()
+    library.reading_errors[library.listed[-1].id] = error
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\n"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=library)
+
+    assert exit_info.value.code == status
+    with open_archive() as archive:
+        assert len(sets(archive, date.today())) == len(library.playlists()) - 1

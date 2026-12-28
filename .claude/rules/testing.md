@@ -9,7 +9,8 @@ paths:
 Coverage, mutation testing, lint and types are enforced by the checks. These are the calls they can't make.
 
 - Change behaviour test-first (with the `mattpocock-skills:tdd` skill when installed). If that isn't feasible, say why.
-- Test through public interfaces (ADR 0001): the command line, `main(argv, library=...)` and the deprecated `spotify_playlist(argv, library=...)`; the music library interface; the Spotify adapter's `playlists` and `items`. Never test private names.
+- Test through public interfaces (ADR 0001): the command line, `main(argv, library=...)` and the deprecated `spotify_playlist(argv, library=...)`; the operations in `setledger.operations`; opening the archive with `open_archive`; the music library interface; the Spotify adapter's `playlists` and `items`. Never test private names.
+- Test most behaviour through the operations, with `FakeMusicLibrary` and a real archive in `tmp_path`, answering their questions directly. Keep the command-line tests to prompts, exit codes and messages.
 - Pick the test for the behaviour: a unit test for one rule, a property test (`hypothesis`) for what must hold for every input, a command-line test end to end.
 - Check exact wording only in `tests/test_screens.py`. Elsewhere, check names, counts and results.
 - Use `GLOSSARY.md` terms in test names and data.

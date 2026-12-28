@@ -15,9 +15,9 @@ from setledger.music_library import (
     Item,
     MusicLibrary,
     Playlist,
-    SourceError,
     Track,
     UnavailableItem,
+    UnreadablePlaylist,
 )
 from setledger.spotify import SpotifyMusicLibrary
 
@@ -94,7 +94,7 @@ def test_leaves_out_playlists_the_dj_only_follows(library: Library) -> None:
     library.add(playlist(2, owner="another-user"), [])
     library.add(playlist(3), [])
 
-    assert [found.id for found in library.library.playlists()] == ["playlist1", "playlist3"]
+    assert library.library.playlists() == [playlist(1), playlist(3)]
 
 
 def test_lists_no_playlists_when_the_dj_has_none(library: Library) -> None:
@@ -145,8 +145,15 @@ def test_an_empty_playlist_has_no_items(library: Library) -> None:
     assert library.library.items("playlist1") == []
 
 
-def test_a_playlist_that_does_not_exist_is_a_source_error(library: Library) -> None:
+def test_a_playlist_that_does_not_exist_is_an_unreadable_playlist(library: Library) -> None:
     library.add(playlist(1), [made_up_track("Song", "Artist")])
 
-    with pytest.raises(SourceError):
+    with pytest.raises(UnreadablePlaylist):
         library.library.items("playlist2")
+
+
+def test_names_its_provider(library: Library) -> None:
+    provider = library.library.provider
+
+    assert isinstance(provider, str)
+    assert provider

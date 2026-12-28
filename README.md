@@ -1,6 +1,6 @@
 # SetLedger
 
-A DJ's archive of sets, and a planner for new ones. For now it's a command-line app that prints a Spotify playlist as a track list of now-playing lines, in TextMeshPro rich text.
+A DJ's archive of sets, and a planner for new ones. For now it's a command-line app that imports your set playlists from Spotify into an archive, and prints a Spotify playlist as a track list of now-playing lines, in TextMeshPro rich text.
 
 ## Setup
 
@@ -47,6 +47,26 @@ No client secret is needed. The first run opens your browser to log in to Spotif
 If you used the app when it was called Spotify Playlist, you log in once more after the rename: the old token, in a `spotify-playlist` cache folder, isn't moved or used. You can delete that folder.
 
 ## Usage
+
+### Importing your sets
+
+```sh
+uv run setledger import
+```
+
+This reads every playlist you own, and imports each one whose name is exactly `<venue> <YYYY.MM.DD>`, with an optional ` (<theme>)`, such as `DD Rock 2026.12.22` or `DD Rock 2023.12.19 (Xmas)`, as a set with its tracks in order. A set dated before today is a performed set, and one dated today or later a planned set. It only reads from Spotify: nothing there changes.
+
+The first time it sees a venue name, it asks whether it's a standard venue name. Sets at a name you don't confirm are left out and named in the summary, and you're asked again next time. Two playlists naming the same venue and set date are both left out for now, and so is a new playlist naming a set already in the archive. The summary names them, so you can rename or delete the extra one in Spotify. When a set playlist has items that aren't available on Spotify, it names their positions and asks whether you'll replace them: if you will, that set is left out until the next import reads it again; if not, it's imported with those positions recorded as not available on Spotify. Running it again imports only new playlists, and asks only about new venue names. A playlist already imported isn't read again, even if you've renamed it or changed its tracks since. A set playlist that can't be read, for example because it was deleted while the import ran, is left out and named in the summary with the reason, and the next run tries it again. So is a playlist Spotify lists in an unexpected shape, named by its place in your list of playlists. A problem with Spotify as a whole, such as a lost connection, or Ctrl-C, stops the import instead: it shows what it did so far, says which playlist it stopped at, keeps the sets imported before it, and the next run picks up the rest. It shows each set playlist as it reads it, and ends with a summary of what it imported and left out.
+
+The archive is a SQLite database in your user data folder:
+
+- Linux: `~/.local/share/setledger/archive.db` (or `$XDG_DATA_HOME/setledger/`)
+- macOS: `~/Library/Application Support/setledger/archive.db`
+- Windows: `%LOCALAPPDATA%\setledger\setledger\archive.db`
+
+Before each import, and before the archive's schema is updated to a new version, a copy goes into the `backups` folder beside it, named for when it was made, in UTC. Old backups aren't deleted yet.
+
+### The track list
 
 ```sh
 uv run setledger now-playing <playlist>

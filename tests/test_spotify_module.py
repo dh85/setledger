@@ -7,7 +7,18 @@ import spotipy
 from spotify_json import API, FakeSpotify, episode, page, pages, serve_answers, serve_pages, track, track_entry
 from support import PLAYLIST_ID
 
-from setledger.music_library import Artist, Episode, InvalidPlaylist, Item, SourceError, Track, UnavailableItem
+from setledger.music_library import (
+    Artist,
+    Episode,
+    InvalidPlaylist,
+    Item,
+    Playlist,
+    SourceError,
+    Track,
+    UnavailableItem,
+    UnreadableListing,
+    UnreadablePlaylist,
+)
 from setledger.spotify import SpotifyMusicLibrary
 
 
@@ -68,10 +79,10 @@ MALFORMED_PAGES = {
 
 @pytest.mark.parametrize("body", MALFORMED_PAGES.values(), ids=MALFORMED_PAGES.keys())
 @responses.activate
-def test_a_malformed_first_page_is_a_source_error(body: object) -> None:
+def test_a_malformed_first_page_is_an_unreadable_playlist(body: object) -> None:
     serve_pages(PLAYLIST_ID, body)
 
-    with pytest.raises(SourceError) as error:
+    with pytest.raises(UnreadablePlaylist) as error:
         source().items(PLAYLIST_ID)
 
     assert str(error.value) == "Spotify sent a playlist page in an unexpected shape"
@@ -80,11 +91,11 @@ def test_a_malformed_first_page_is_a_source_error(body: object) -> None:
 
 @pytest.mark.parametrize("body", MALFORMED_PAGES.values(), ids=MALFORMED_PAGES.keys())
 @responses.activate
-def test_a_malformed_later_page_is_a_source_error(body: object) -> None:
+def test_a_malformed_later_page_is_an_unreadable_playlist(body: object) -> None:
     first = page(PLAYLIST_ID, [track(f"Song {number}", "Artist") for number in range(51)], 0)
     serve_pages(PLAYLIST_ID, first, body)
 
-    with pytest.raises(SourceError) as error:
+    with pytest.raises(UnreadablePlaylist) as error:
         source().items(PLAYLIST_ID)
 
     assert str(error.value) == "Spotify sent a playlist page in an unexpected shape"
@@ -161,10 +172,10 @@ MALFORMED_ITEMS = {
 
 @pytest.mark.parametrize(("entry", "field"), MALFORMED_ITEMS.values(), ids=MALFORMED_ITEMS.keys())
 @responses.activate
-def test_a_malformed_item_is_a_source_error_naming_its_position_and_field(entry: object, field: str) -> None:
+def test_a_malformed_item_is_an_unreadable_playlist_naming_its_position_and_field(entry: object, field: str) -> None:
     serve_pages(PLAYLIST_ID, {"items": [track_entry("Intro"), entry], "next": None})
 
-    with pytest.raises(SourceError) as error:
+    with pytest.raises(UnreadablePlaylist) as error:
         source().items(PLAYLIST_ID)
 
     assert "item 2 " in str(error.value)
@@ -173,11 +184,11 @@ def test_a_malformed_item_is_a_source_error_naming_its_position_and_field(entry:
 
 @pytest.mark.parametrize(("entry", "field"), MALFORMED_ITEMS.values(), ids=MALFORMED_ITEMS.keys())
 @responses.activate
-def test_a_malformed_item_on_a_later_page_is_a_source_error(entry: object, field: str) -> None:
+def test_a_malformed_item_on_a_later_page_is_an_unreadable_playlist(entry: object, field: str) -> None:
     first = page(PLAYLIST_ID, [track(f"Song {number}", "Artist") for number in range(51)], 0)
     serve_pages(PLAYLIST_ID, first, {"items": [entry], "next": None})
 
-    with pytest.raises(SourceError) as error:
+    with pytest.raises(UnreadablePlaylist) as error:
         source().items(PLAYLIST_ID)
 
     assert "item 51 " in str(error.value)
@@ -490,6 +501,38 @@ def test_an_attribute_error_that_is_not_a_refusal_is_not_hidden() -> None:
 
 
 @responses.activate
+def test_a_playlist_spotify_does_not_find_is_an_unreadable_playlist() -> None:
+    error = _refuse(404, json={"error": {"status": 404, "message": "Resource not found"}})
+
+    assert isinstance(error, UnreadablePlaylist)
+
+
+@responses.activate
+def test_a_playlist_spotify_does_not_find_with_an_error_that_is_not_an_object_is_an_unreadable_playlist() -> None:
+    error = _refuse(404, json={"error": "not found"})
+
+    assert isinstance(error, UnreadablePlaylist)
+
+
+@pytest.mark.parametrize("status", [401, 403, 503])
+@responses.activate
+def test_spotify_refusing_for_another_reason_is_not_about_the_playlist(status: int) -> None:
+    error = _refuse(status, json={"error": {"status": status, "message": "Refused"}})
+
+    assert not isinstance(error, UnreadablePlaylist)
+
+
+@responses.activate
+def test_not_reaching_spotify_for_a_playlist_is_not_about_the_playlist() -> None:
+    responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", body=requests.ConnectionError("network is unreachable"))
+
+    with pytest.raises(SourceError) as error:
+        source().items(PLAYLIST_ID)
+
+    assert not isinstance(error.value, UnreadablePlaylist)
+
+
+@responses.activate
 def test_not_reaching_spotify_is_a_source_error() -> None:
     responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", body=requests.ConnectionError("network is unreachable"))
 
@@ -538,6 +581,7 @@ def test_lists_a_playlist_with_its_details() -> None:
 
     [listed] = source().playlists()
 
+    assert isinstance(listed, Playlist)
     assert (listed.id, listed.name, listed.owner, listed.change_marker) == (
         "playlist1",
         "DD Rock 2026.12.22",
@@ -593,6 +637,8 @@ MALFORMED_PLAYLISTS = {
     "owner not a mapping": (_playlist(owner="dj"), "owner"),
     "owner with no ID": (_playlist(owner={"display_name": "The DJ"}), "owner.id"),
     "owner ID not a string": (_playlist(owner={"id": 7}), "owner.id"),
+    "empty ID": (_playlist(id=""), "id"),
+    "ID not in Spotify's format": (_playlist(id="a/b"), "id"),
     "no snapshot": (_playlist(snapshot_id=MISSING), "snapshot_id"),
     "snapshot not a string": (_playlist(snapshot_id=7), "snapshot_id"),
 }
@@ -600,21 +646,54 @@ MALFORMED_PLAYLISTS = {
 
 @pytest.mark.parametrize(("entry", "field"), MALFORMED_PLAYLISTS.values(), ids=MALFORMED_PLAYLISTS.keys())
 @responses.activate
-def test_a_malformed_playlist_is_a_source_error_naming_its_position_and_field(entry: object, field: str) -> None:
-    _listing({"items": [_playlist(), entry], "next": None})
+def test_a_malformed_playlist_is_listed_as_unreadable_by_its_position_and_field(entry: object, field: str) -> None:
+    _listing({"items": [_playlist(), entry, _playlist(id="playlist3")], "next": None})
 
-    with pytest.raises(SourceError) as error:
-        source().playlists()
+    first, unreadable, third = source().playlists()
 
-    assert str(error.value) == f"Spotify sent playlist 2 of the user's playlists in an unexpected shape: {field}"
+    assert isinstance(first, Playlist)
+    assert isinstance(third, Playlist)
+    assert (first.id, third.id) == ("playlist1", "playlist3")
+    assert isinstance(unreadable, UnreadableListing)
+    assert (unreadable.position, unreadable.reason) == (2, field)
+
+
+@pytest.mark.parametrize(
+    ("entry", "name"),
+    [
+        (_playlist(id=7), "DD Rock 2026.12.22"),
+        (_playlist(name=None), None),
+        (_playlist(id=7, name=["not", "a", "name"]), None),
+        (None, None),
+    ],
+    ids=["with its name", "null name", "name not a string", "null"],
+)
+@responses.activate
+def test_an_unreadable_playlist_in_the_list_keeps_its_name_when_spotify_sent_one(
+    entry: object, name: str | None
+) -> None:
+    _listing({"items": [entry], "next": None})
+
+    [unreadable] = source().playlists()
+
+    assert isinstance(unreadable, UnreadableListing)
+    assert unreadable.name == name
 
 
 @responses.activate
-def test_a_malformed_playlist_the_dj_only_follows_is_still_a_source_error() -> None:
+def test_a_malformed_playlist_the_dj_only_follows_is_left_out() -> None:
     _listing({"items": [_playlist(owner={"id": "another-user"}, name=None)], "next": None})
 
-    with pytest.raises(SourceError):
-        source().playlists()
+    assert source().playlists() == []
+
+
+@responses.activate
+def test_a_malformed_playlist_whose_owner_is_unknown_is_listed_as_unreadable() -> None:
+    _listing({"items": [_playlist(owner={"id": 7})], "next": None})
+
+    [unreadable] = source().playlists()
+
+    assert isinstance(unreadable, UnreadableListing)
 
 
 @pytest.mark.parametrize("url", [PROFILE, PLAYLISTS], ids=["profile", "playlists"])

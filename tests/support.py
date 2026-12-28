@@ -15,7 +15,16 @@ import pytest
 import responses
 from spotify_json import API, page, serve_pages, track
 
-from setledger.music_library import Artist, InvalidPlaylist, Item, MusicLibrary, Playlist, SourceError, Track
+from setledger.music_library import (
+    Artist,
+    InvalidPlaylist,
+    Item,
+    MusicLibrary,
+    Playlist,
+    Track,
+    UnreadableListing,
+    UnreadablePlaylist,
+)
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
 needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
@@ -44,32 +53,55 @@ def made_up_track(title: str, *artists: str) -> Track:
     )
 
 
+def set_playlist(name: str, owner: str = DJ) -> Playlist:
+    """A playlist in the DJ's library with a made-up ID and change marker, found by its name."""
+    return Playlist(id=f"playlist-{name}", name=name, owner=owner, change_marker=f"marker-{name}")
+
+
 class FakeMusicLibrary:
     """Made-up playlists, as a MusicLibrary. Kept honest by tests/test_music_library_contract.py.
 
     A playlist given when it's made is found by that name, and is in no list of playlists.
     """
 
-    def __init__(self, items: Mapping[str, Sequence[Item]] | None = None, error: Exception | None = None) -> None:
+    def __init__(self, items: Mapping[str, Sequence[Item]] | None = None, error: BaseException | None = None) -> None:
+        self.provider = "fake"
         self.listed: list[Playlist] = []
         self.playlist_items = {playlist: list(found) for playlist, found in (items or {}).items()}
         self.error = error
+        # Raised by every read of a playlist's items, but not by listing playlists.
+        self.reading_error: BaseException | None = None
+        # Raised by reading the items of the playlist with that ID.
+        self.reading_errors: dict[str, BaseException] = {}
+        # Entries in the list of playlists that the library couldn't read, listed after the playlists.
+        self.unreadable_listings: list[UnreadableListing] = []
 
     def add(self, playlist: Playlist, items: list[Item]) -> None:
         self.listed.append(playlist)
         self.playlist_items[playlist.id] = list(items)
 
-    def playlists(self) -> list[Playlist]:
+    def playlists(self) -> list[Playlist | UnreadableListing]:
         if self.error:
             raise self.error
-        return [playlist for playlist in self.listed if playlist.owner == DJ]
+        return [*(playlist for playlist in self.listed if playlist.owner == DJ), *self.unreadable_listings]
 
     def items(self, playlist: str) -> list[Item]:
         if self.error:
             raise self.error
+        if self.reading_error:
+            raise self.reading_error
+        if playlist in self.reading_errors:
+            raise self.reading_errors[playlist]
         if playlist not in self.playlist_items:
-            raise SourceError(f"no playlist {playlist}")
+            raise UnreadablePlaylist(f"no playlist {playlist}")
         return list(self.playlist_items[playlist])
+
+
+class Interrupted(io.StringIO):
+    """A terminal where the DJ presses Ctrl-C at the first prompt."""
+
+    def readline(self, _: int | None = -1) -> str:
+        raise KeyboardInterrupt
 
 
 class SpotifyLogin:
