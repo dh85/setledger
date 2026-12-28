@@ -54,6 +54,10 @@ The name SetLedger gives a set's playlist when the playlist's own name doesn't n
 Another way a set playlist spells a venue's name, such as a typo or a former name like Double D Rock for DD Rock. The DJ says which venue it is, and SetLedger remembers it, so a playlist still carrying it is recognised.
 _Avoid_: Alias
 
+**Theme spelling**:
+Another way a set playlist spells a theme, such as Xmass for Xmas. The DJ says which theme it is, and SetLedger remembers it, as it does a venue spelling.
+_Avoid_: Alias
+
 **Duplicate set**:
 Two sets, or a set and an incoming one, for the same venue and set date. Only the DJ decides which one is right.
 
