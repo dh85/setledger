@@ -3,6 +3,7 @@
 import contextlib
 import re
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 import platformdirs
@@ -17,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.schema import SchemaItem
 
 import setledger
+from setledger.domain import UnknownTrack
 from setledger.storage import Base, StorageError, open_archive
 
 
@@ -81,6 +83,27 @@ def test_the_themes_of_sets_archived_before_themes_were_confirmed_count_as_confi
 
     with open_archive(database) as archive:
         assert archive.theme_names() == {"Xmas"}
+
+
+def test_a_position_archived_as_unavailable_reads_as_an_unknown_track(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    config = Config()
+    config.set_main_option("script_location", str(Path(setledger.__file__).parent / "migrations"))
+    engine = create_engine(URL.create("sqlite", database=str(database)))
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0003")
+    engine.dispose()
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.execute("INSERT INTO venues (id, name) VALUES (1, 'DD Rock')")
+        connection.execute("INSERT INTO sets (id, venue_id, set_date) VALUES (1, 1, '2025-01-07')")
+        connection.execute("INSERT INTO tracks (set_id, position, kind) VALUES (1, 0, 'unavailable')")
+        connection.commit()
+
+    with open_archive(database) as archive:
+        [found] = archive.sets(date(2026, 12, 28))
+
+    assert found.tracks == (UnknownTrack(),)
 
 
 def test_an_archive_already_up_to_date_is_opened_without_a_backup(tmp_path: Path) -> None:

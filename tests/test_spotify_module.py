@@ -324,6 +324,20 @@ def test_a_local_file_keeps_an_id_spotify_gives_it() -> None:
 
 
 @responses.activate
+def test_a_greyed_out_track_is_read_as_a_track_with_its_details() -> None:
+    # Spotify still lists a track it can no longer play, greyed out, with its details but no markets to play it in.
+    serve(
+        _with(track("Anthem", "Artist A"), is_playable=False, restrictions={"reason": "market"}, available_markets=[])
+    )
+
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert (found.title, [artist.name for artist in found.artists]) == ("Anthem", ["Artist A"])
+    assert found.isrc is not None
+
+
+@responses.activate
 def test_another_kind_of_item_is_unavailable_without_being_read() -> None:
     serve_pages(PLAYLIST_ID, {"items": [{"item": {"type": "audiobook"}}, track_entry("Song")], "next": None})
 

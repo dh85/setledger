@@ -15,9 +15,11 @@ from setledger.operations import (
     ConfirmVenueNames,
     DuplicateSet,
     ImportSummary,
+    KeepEpisode,
     OddName,
     Reading,
     ReplaceUnavailable,
+    SongTwice,
     ThemeSpelling,
     VenueSpelling,
     import_from_history,
@@ -55,6 +57,10 @@ class _NoAnswer(Exception):
     """The terminal closed before the DJ answered a question."""
 
 
+_YES_NO_LATER: dict[str, bool | None] = {"y": True, "yes": True, "n": False, "no": False, "l": None, "later": None}
+"""The answers to a yes or no question that can be left for later: None is later."""
+
+
 class _TerminalAsker:
     """Asks the import's questions as prompts in the terminal."""
 
@@ -74,7 +80,7 @@ class _TerminalAsker:
         # Shown back before it's kept, since the answer is remembered: a mistyped set date would stay. Not confirming
         # it asks again from the start, so the DJ can still say it isn't a set, or leave it for later.
         while True:
-            is_set = _choice(prompt, {"y": True, "yes": True, "n": False, "no": False, "l": None, "later": None})
+            is_set = _choice(prompt, _YES_NO_LATER)
             if is_set is None:
                 return None
             if not is_set:
@@ -106,15 +112,45 @@ class _TerminalAsker:
         )
 
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
-        *before, last = [str(position) for position in question.positions]
-        if before:
-            items, are, them = f"items {', '.join(before)} and {last}", "aren't", "them"
-        else:
-            items, are, them = f"item {last}", "isn't", "it"
+        are, them = ("aren't", "them") if len(question.positions) > 1 else ("isn't", "it")
         return _yes(
-            f'"{_one_line(question.name)}": {items} {are} available on Spotify. '
+            f'"{_one_line(question.name)}": {_items(question.positions)} {are} available on Spotify. '
             f"Will you replace {them} before the next import? [y/n] "
         )
+
+    def keep_episode(self, question: KeepEpisode) -> bool:
+        episode = "an episode with no title" if question.title is None else f'the episode "{_one_line(question.title)}"'
+        return _yes(
+            f'"{_one_line(question.name)}": item {question.position} is {episode}. Was it played in the set? [y/n] '
+        )
+
+    def resolve_song_twice(self, question: SongTwice) -> frozenset[int] | None:
+        artists = ", ".join(_one_line(artist) for artist in question.artists)
+        song = f"{artists} — {_one_line(question.title)}" if artists else _one_line(question.title)
+        items = _items(question.positions)
+        played = _choice(
+            f'"{_one_line(question.name)}" holds "{song}" at {items}. Was it played each time? [y/n/later] ',
+            _YES_NO_LATER,
+        )
+        if played is None:
+            return None
+        if played:
+            return frozenset()
+        while True:
+            written = _answer("  Which weren't played? Their numbers: ").replace(",", " ").split()
+            numbers = frozenset(int(number) for number in written if number.isdecimal())
+            if len(numbers) < len(written) or not numbers or not numbers <= set(question.positions):
+                print(f"  Only {items} hold it.")
+            elif numbers == set(question.positions):
+                print(f"  Keep at least one of {items}.")
+            else:
+                return numbers
+
+
+def _items(positions: tuple[int, ...]) -> str:
+    """Items' positions as the DJ reads them: "item 2", or "items 1, 3 and 5"."""
+    *before, last = [str(position) for position in positions]
+    return f"items {', '.join(before)} and {last}" if before else f"item {last}"
 
 
 def _numbered(choices: list[str]) -> int | None:
@@ -202,17 +238,36 @@ def _summary(summary: ImportSummary) -> list[str]:
     if summary.unreadable:
         lines.append(f"Left out {_playlists(len(summary.unreadable))} that couldn't be read, to try again next time:")
         lines.extend(f'  "{_one_line(found.name)}": {_one_line(found.reason)}' for found in summary.unreadable)
-    if summary.recorded_unavailable:
+    if summary.with_unknown_tracks:
         lines.append(
-            f"Imported {_playlists(len(summary.recorded_unavailable))} with items recorded as not available on Spotify:"
+            f"Imported {_playlists(len(summary.with_unknown_tracks))} with unknown tracks for items not available on Spotify:"
         )
-        lines.extend(f'  "{_one_line(name)}"' for name in summary.recorded_unavailable)
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.with_unknown_tracks)
     if summary.to_replace:
         lines.append(
             f"Left out {_playlists(len(summary.to_replace))} for you to replace "
             f"{'its' if len(summary.to_replace) == 1 else 'their'} unavailable items, to import next time:"
         )
         lines.extend(f'  "{_one_line(name)}"' for name in summary.to_replace)
+    if summary.left_out_as_mistakes:
+        lines.append(
+            f"Imported {_playlists(len(summary.left_out_as_mistakes))} without the items you said weren't played, "
+            "to take out in Spotify too:"
+        )
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.left_out_as_mistakes)
+    if summary.songs_twice_for_later:
+        lines.append(
+            f"Left out {_playlists(len(summary.songs_twice_for_later))} holding a song twice, "
+            "to resolve at the next import:"
+        )
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.songs_twice_for_later)
+    if summary.lead_artists_twice:
+        lines.append("Warning: a lead artist more than once in a performed set, perhaps for a request:")
+        lines.extend(
+            f'  "{_one_line(found.name)}": '
+            + ("an artist with no name" if found.artist is None else _one_line(found.artist))
+            for found in summary.lead_artists_twice
+        )
     if summary.unreadable_listings:
         count = len(summary.unreadable_listings)
         lines.append(

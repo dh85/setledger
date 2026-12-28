@@ -21,7 +21,7 @@ from support import (
 )
 
 from setledger import main, spotify_playlist
-from setledger.music_library import SourceError, UnavailableItem, UnreadableListing, UnreadablePlaylist
+from setledger.music_library import Artist, Episode, SourceError, UnavailableItem, UnreadableListing, UnreadablePlaylist
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
@@ -644,10 +644,98 @@ def test_the_dj_is_asked_whether_they_can_replace_a_set_playlists_unavailable_it
         '"DD Rock 2020.01.14": item 1 isn\'t available on Spotify. '
         "Will you replace it before the next import? [y/n] "
         "Imported 1 performed set and 0 planned sets.\n"
-        "Imported 1 set playlist with items recorded as not available on Spotify:\n"
+        "Imported 1 set playlist with unknown tracks for items not available on Spotify:\n"
         '  "DD Rock 2020.01.07"\n'
         "Left out 1 set playlist for you to replace its unavailable items, to import next time:\n"
         '  "DD Rock 2020.01.14"\n'
+    )
+
+
+def test_the_dj_is_asked_whether_each_episode_in_a_set_playlist_was_played(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(
+        set_playlist("DD Rock 2020.01.07"),
+        [made_up_track("Intro"), Episode("A podcast episode"), Episode(None)],
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\ny\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        '"DD Rock 2020.01.07": item 2 is the episode "A podcast episode". '
+        "Was it played in the set? [y/n] "
+        '"DD Rock 2020.01.07": item 3 is an episode with no title. '
+        "Was it played in the set? [y/n] "
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Imported 1 set playlist without the items you said weren't played, to take out in Spotify too:\n"
+        '  "DD Rock 2020.01.07"\n'
+    )
+
+
+def test_the_dj_is_asked_whether_a_song_a_performed_set_holds_twice_was_played_each_time(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    anthem = made_up_track("Anthem", "Artist A", "Artist B")
+    ballad = made_up_track("Ballad")
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [anthem, ballad, anthem, ballad, anthem])
+    library.add(set_playlist("DD Rock 2020.01.14"), [anthem, anthem])
+    # Not every position can be a mistake, nor one the song isn't at, nor nothing, so those are asked again.
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n1 3 5\n2\n\nfive\n3, 5\ny\nlater\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        '"DD Rock 2020.01.07" holds "Artist A, Artist B — Anthem" at items 1, 3 and 5. '
+        "Was it played each time? [y/n/later] "
+        "  Which weren't played? Their numbers: "
+        "  Keep at least one of items 1, 3 and 5.\n"
+        "  Which weren't played? Their numbers: "
+        "  Only items 1, 3 and 5 hold it.\n"
+        "  Which weren't played? Their numbers: "
+        "  Only items 1, 3 and 5 hold it.\n"
+        "  Which weren't played? Their numbers: "
+        "  Only items 1, 3 and 5 hold it.\n"
+        "  Which weren't played? Their numbers: "
+        '"DD Rock 2020.01.07" holds "Ballad" at items 2 and 4. Was it played each time? [y/n/later] '
+        '"DD Rock 2020.01.14" holds "Artist A, Artist B — Anthem" at items 1 and 2. '
+        "Was it played each time? [y/n/later] "
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Imported 1 set playlist without the items you said weren't played, to take out in Spotify too:\n"
+        '  "DD Rock 2020.01.07"\n'
+        "Left out 1 set playlist holding a song twice, to resolve at the next import:\n"
+        '  "DD Rock 2020.01.14"\n'
+    )
+
+
+def test_a_lead_artist_twice_in_a_performed_set_is_a_warning_in_the_summary(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    nameless = dataclasses.replace(made_up_track("Untitled"), artists=(Artist(None, "artist-with-no-name"),))
+    library = FakeMusicLibrary()
+    library.add(
+        set_playlist("DD Rock 2020.01.07"),
+        [
+            made_up_track("Anthem", "Artist A"),
+            made_up_track("Request", "Artist A"),
+            nameless,
+            dataclasses.replace(nameless, title="B-side", id="recording-B-side"),
+        ],
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Warning: a lead artist more than once in a performed set, perhaps for a request:\n"
+        '  "DD Rock 2020.01.07": Artist A\n'
+        '  "DD Rock 2020.01.07": an artist with no name\n'
     )
 
 
