@@ -523,7 +523,12 @@ def test_two_spellings_of_a_venue_for_one_set_date_are_a_duplicate_set(archive: 
     import_from_history(archive, library, dj, TODAY)
 
     assert dj.duplicate_sets == [
-        DuplicateSet("DD Rock", date(2019, 1, 8), ("DD Rock 2019.01.08", "Double D Rock 2019.01.08"))
+        DuplicateSet(
+            "DD Rock",
+            date(2019, 1, 8),
+            ("DD Rock 2019.01.08", "Double D Rock 2019.01.08"),
+            ("playlist-DD Rock 2019.01.08", "playlist-Double D Rock 2019.01.08"),
+        )
     ]
 
 
@@ -898,7 +903,12 @@ def test_two_playlists_for_one_set_are_a_duplicate_set_question_and_neither_is_s
     import_from_history(archive, library, again, TODAY)
 
     assert dj.duplicate_sets == [
-        DuplicateSet("DD Rock", date(2025, 1, 7), ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)"))
+        DuplicateSet(
+            "DD Rock",
+            date(2025, 1, 7),
+            ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)"),
+            ("playlist-DD Rock 2025.01.07", "playlist-DD Rock 2025.01.07 (Xmas)"),
+        )
     ]
     assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
     # Named, so the DJ can see which playlists wait on the answer.
@@ -958,10 +968,31 @@ def test_a_duplicate_set_after_one_left_for_later_is_still_resolved(archive: Arc
     )
 
 
+def test_the_others_for_a_duplicate_set_wait_with_it_when_the_chosen_playlist_is_not_imported(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07 (Xmas Eve)", [made_up_track("Other")]),
+        ("Pepsi Blues 2025.01.08", [UnavailableItem()]),
+        ("Pepsi Blues 2025.01.08 (Xmas)", [made_up_track("Other")]),
+    )
+    dj = DJ(
+        rejects=frozenset({"Xmas Eve"}),
+        replaces=frozenset({"Pepsi Blues 2025.01.08"}),
+        chooses={("DD Rock", date(2025, 1, 7)): 1, ("Pepsi Blues", date(2025, 1, 8)): 0},
+    )
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert sets(archive, TODAY) == []
+    # Neither chosen playlist was imported, so the DJ is asked to choose again, not told to delete the others.
+    assert summary.not_chosen == ()
+    assert summary.duplicates == ("DD Rock 2025.01.07", "Pepsi Blues 2025.01.08 (Xmas)")
+
+
 def test_two_playlists_with_one_name_for_a_duplicate_set_are_chosen_between_by_position(archive: Archive) -> None:
     library = FakeMusicLibrary()
-    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem")])
     library.add(dataclasses.replace(set_playlist("DD Rock 2025.01.07"), id="the-copy"), [made_up_track("Other")])
+    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem")])
     dj = DJ(chooses={("DD Rock", date(2025, 1, 7)): 1})
 
     summary = import_from_history(archive, library, dj, TODAY)
@@ -969,6 +1000,15 @@ def test_two_playlists_with_one_name_for_a_duplicate_set_are_chosen_between_by_p
     [found] = sets(archive, TODAY)
     assert [track.title for track in _recordings(found)] == ["Other"]
     assert summary.not_chosen == ("DD Rock 2025.01.07",)
+    # Told apart by their IDs, in the same order at every import.
+    assert dj.duplicate_sets == [
+        DuplicateSet(
+            "DD Rock",
+            date(2025, 1, 7),
+            ("DD Rock 2025.01.07", "DD Rock 2025.01.07"),
+            ("playlist-DD Rock 2025.01.07", "the-copy"),
+        )
+    ]
 
 
 @pytest.mark.parametrize("answer", [-1, 2])

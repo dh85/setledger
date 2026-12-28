@@ -86,6 +86,8 @@ class DuplicateSet:
     set_date: date
     names: tuple[str, ...]
     """The playlists' names, in alphabetical order."""
+    ids: tuple[str, ...]
+    """The provider's IDs for the playlists, in the same order, to tell apart two with one name."""
 
 
 class Asker(Protocol):
@@ -287,19 +289,29 @@ def import_from_history(
         if playlist not in set_already_archived:
             playlists_per_set.setdefault((name.venue, name.set_date), []).append(playlist)
     duplicates: list[Playlist] = []
-    not_chosen: list[Playlist] = []
+    # The playlists the DJ didn't choose for a duplicate set, by the ID of the one they chose.
+    not_chosen: dict[str, list[Playlist]] = {}
     for (venue, set_date), playlists_for_set in playlists_per_set.items():
         if len(playlists_for_set) > 1:
-            playlists_for_set.sort(key=lambda playlist: playlist.name)
+            # By ID too, so two playlists with one name come in the same order at every import.
+            playlists_for_set.sort(key=lambda playlist: (playlist.name, playlist.id))
             names = tuple(playlist.name for playlist in playlists_for_set)
-            chosen = ask.resolve_duplicate_set(DuplicateSet(venue, set_date, names))
+            ids = tuple(playlist.id for playlist in playlists_for_set)
+            chosen = ask.resolve_duplicate_set(DuplicateSet(venue, set_date, names, ids))
             if chosen is None:
                 duplicates.extend(playlists_for_set)
                 continue
             if chosen not in range(len(names)):
                 raise ValueError(f"no playlist {chosen} for the duplicate set: {', '.join(names)}")
-            not_chosen.extend(playlists_for_set[:chosen] + playlists_for_set[chosen + 1 :])
-    left_out = {playlist.id for playlist in [*set_already_archived, *duplicates, *not_chosen]}
+            not_chosen[ids[chosen]] = playlists_for_set[:chosen] + playlists_for_set[chosen + 1 :]
+    left_out = {
+        playlist.id
+        for playlist in [
+            *set_already_archived,
+            *duplicates,
+            *(other for others in not_chosen.values() for other in others),
+        ]
+    }
     new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in left_out]
     # A theme is asked about only for a set that would otherwise be imported now.
     known_themes = archive.theme_names()
@@ -321,6 +333,8 @@ def import_from_history(
     # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
     # the import rather than wait on every playlist left.
     imported: list[SetName] = []
+    stored: set[str] = set()
+    """The IDs of the playlists imported."""
     corrected: list[CorrectedName] = []
     unreadable: list[Unreadable] = []
     recorded_unavailable: list[str] = []
@@ -338,8 +352,16 @@ def import_from_history(
             unconfirmed_venue=_names([playlist for name, playlist in candidates if name.venue not in known]),
             unconfirmed_theme=_names(unconfirmed_theme),
             unreadable_listings=unreadable_listings,
-            duplicates=_names(duplicates),
-            not_chosen=_names(not_chosen),
+            # Until the playlist chosen for a duplicate set is imported, the others wait with it for the next import.
+            duplicates=_names(
+                [
+                    *duplicates,
+                    *(other for chosen_id, others in not_chosen.items() if chosen_id not in stored for other in others),
+                ]
+            ),
+            not_chosen=_names(
+                [other for chosen_id, others in not_chosen.items() if chosen_id in stored for other in others]
+            ),
             set_already_archived=_names(set_already_archived),
             unreadable=tuple(unreadable),
             recorded_unavailable=tuple(recorded_unavailable),
@@ -367,6 +389,7 @@ def import_from_history(
             recorded_unavailable.append(playlist.name)
         correction = archive.add_set(library.provider, name, playlist, items)
         imported.append(name)
+        stored.add(playlist.id)
         if correction is not None:
             corrected.append(CorrectedName(playlist.name, correction))
     return summary()

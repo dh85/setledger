@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from typing import NoReturn
 
-from setledger.domain import NotASet, SetName
+from setledger.domain import NotASet, SetName, written_set_date
 from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
 from setledger.operations import (
     ConfirmThemes,
@@ -88,9 +88,16 @@ class _TerminalAsker:
         return None if chosen is None else question.venues[chosen]
 
     def resolve_duplicate_set(self, question: DuplicateSet) -> int | None:
-        written = f"{question.set_date.year:04}.{question.set_date.month:02}.{question.set_date.day:02}"
+        written = written_set_date(question.set_date)
         print(f"These set playlists all name the set at {_one_line(question.venue)} on {written}. Which is the set?")
-        return _numbered([f'"{_one_line(name)}"' for name in question.names])
+        # Two playlists with one name are told apart by their IDs, which the DJ can see in a playlist's share link.
+        repeated = {name for name in question.names if question.names.count(name) > 1}
+        return _numbered(
+            [
+                f'"{_one_line(name)}"' + (f" (Spotify ID {_one_line(question.ids[at])})" if name in repeated else "")
+                for at, name in enumerate(question.names)
+            ]
+        )
 
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
         *before, last = [str(position) for position in question.positions]

@@ -270,6 +270,27 @@ def test_import_prompts_for_a_duplicate_set_and_names_the_playlists_not_chosen(
     )
 
 
+def test_import_tells_apart_playlists_with_one_name_for_a_duplicate_set_by_their_spotify_ids(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 0999.01.07"), [made_up_track("Anthem")])
+    library.add(dataclasses.replace(set_playlist("DD Rock 0999.01.07"), id="the-copy"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 0999.01.07 (Xmas)"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nlater\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.startswith(
+        'Is "DD Rock" a standard venue name? [y/n] '
+        "These set playlists all name the set at DD Rock on 0999.01.07. Which is the set?\n"
+        '  1. "DD Rock 0999.01.07" (Spotify ID playlist-DD Rock 0999.01.07)\n'
+        '  2. "DD Rock 0999.01.07" (Spotify ID the-copy)\n'
+        '  3. "DD Rock 0999.01.07 (Xmas)"\n'
+        "Its number, or later: "
+    )
+
+
 def test_import_summary_names_one_set_playlist_not_chosen_for_its_set(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
