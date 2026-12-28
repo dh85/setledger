@@ -78,6 +78,13 @@ class FakeMusicLibrary:
         return list(self.playlist_items[playlist])
 
 
+class Interrupted(io.StringIO):
+    """A terminal where the DJ presses Ctrl-C at the first prompt."""
+
+    def readline(self, _: int | None = -1) -> str:
+        raise KeyboardInterrupt
+
+
 class SpotifyLogin:
     """What the user does to log in, and what Spotify's token endpoint answers. Token answers need `responses` active."""
 

@@ -13,6 +13,7 @@ from support import (
     PLAYLIST_ID,
     ErrorScenario,
     FakeMusicLibrary,
+    Interrupted,
     SpotifyLogin,
     made_up_track,
     needs_posix_modes,
@@ -336,4 +337,19 @@ def test_error_message_for_a_data_folder_that_cannot_be_made(capsys: pytest.Capt
 
     assert capsys.readouterr().err == (
         f"setledger import: error: could not make the archive's folder {folder}: {refused.value.strerror}\n"
+    )
+
+
+def test_error_message_for_an_import_stopped_at_a_prompt(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", Interrupted())
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=library)
+
+    assert capsys.readouterr().err == (
+        "setledger import: error: stopped before the import finished: any sets already imported are kept\n"
     )

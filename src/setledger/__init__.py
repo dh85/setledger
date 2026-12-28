@@ -38,7 +38,7 @@ def now_playing_line(track: Track) -> str:
 
 
 class _NoAnswer(Exception):
-    """The DJ stopped the import, or the terminal closed, before a question was answered."""
+    """The terminal closed before the DJ answered a question."""
 
 
 class _TerminalAsker:
@@ -55,8 +55,8 @@ def _yes(prompt: str) -> bool:
     while True:
         try:
             answer = input(prompt).strip().lower()
-        # The terminal closed, or the DJ pressed Ctrl-C. Nothing is stored until every question is answered.
-        except EOFError, KeyboardInterrupt:
+        # Nothing is stored until every question is answered. Ctrl-C goes on up, to stop the import as it would anywhere.
+        except EOFError:
             raise _NoAnswer from None
         if answer in {"y", "yes"}:
             return True
@@ -123,8 +123,9 @@ def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> N
     except _NoAnswer:
         command.exit(1, f"{command.prog}: error: no answer, so nothing was imported\n")
     except KeyboardInterrupt:
+        # 130, as for any command a shell sees stopped by Ctrl-C (128 plus SIGINT's 2).
         command.exit(
-            1, f"{command.prog}: error: stopped before the import finished: any sets already imported are kept\n"
+            130, f"{command.prog}: error: stopped before the import finished: any sets already imported are kept\n"
         )
     for line in _summary(summary):
         print(line)

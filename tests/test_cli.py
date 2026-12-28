@@ -18,6 +18,7 @@ from support import (
     PLAYLIST_ID,
     ErrorScenario,
     FakeMusicLibrary,
+    Interrupted,
     SpotifyLogin,
     made_up_track,
     needs_posix_modes,
@@ -383,28 +384,21 @@ def test_import_with_an_archive_it_cannot_open_exits_with_an_error(capsys: pytes
     assert str(archive) in capsys.readouterr().err
 
 
-class _Interrupted(io.StringIO):
-    """A terminal where the DJ presses Ctrl-C at the first prompt."""
-
-    def readline(self, _: int | None = -1) -> str:
-        raise KeyboardInterrupt
-
-
-def test_import_stopped_at_a_prompt_stores_nothing_and_exits_with_an_error(
+def test_import_stopped_at_a_prompt_stores_nothing_and_exits_as_interrupted(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "stdin", _Interrupted())
+    monkeypatch.setattr(sys, "stdin", Interrupted())
 
     with pytest.raises(SystemExit) as exit_info:
         main(["import"], library=_set_library())
 
-    assert exit_info.value.code == 1
+    assert exit_info.value.code == 130
     assert capsys.readouterr().err.startswith("setledger import: error:")
     with open_archive() as archive:
         assert sets(archive, date.today()) == []
 
 
-def test_import_stopped_while_reading_playlists_keeps_what_was_imported_and_exits_with_an_error(
+def test_import_stopped_while_reading_playlists_keeps_what_was_imported_and_exits_as_interrupted(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     library = _set_library()
@@ -416,7 +410,7 @@ def test_import_stopped_while_reading_playlists_keeps_what_was_imported_and_exit
     with pytest.raises(SystemExit) as exit_info:
         main(["import"], library=library)
 
-    assert exit_info.value.code == 1
+    assert exit_info.value.code == 130
     assert capsys.readouterr().err.startswith("setledger import: error:")
     with open_archive() as archive:
         assert len(sets(archive, date.today())) == 2
