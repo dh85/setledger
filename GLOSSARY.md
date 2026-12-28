@@ -50,8 +50,23 @@ Two sets, or a set and an incoming one, for the same venue and set date. Only th
 One specific version of a song, such as the radio edit, the extended mix or a remaster.
 _Avoid_: Version, mix (as names for this concept)
 
+**Preferred recording**:
+The recording of a song the DJ has chosen to use wherever the song appears, so the song looks the same in every set, in SetLedger and in Spotify.
+_Avoid_: Canonical version, preferred version, main version
+
+**Kept recording**:
+The recording a set holds in place of its song's preferred recording, because the DJ chose to keep it, for example a much longer mix.
+_Avoid_: Override, exception
+
+**Liked Song**:
+A recording the DJ has saved to their Liked Songs in Spotify.
+
+**Release**:
+Where a recording was put out: an album, an EP, a single or a compilation such as a greatest hits. One recording can be on several releases. Under 30 minutes, a release of one to three tracks is a single, unless one of its tracks runs 10 minutes or more, which makes it an EP, and one of four to six tracks is an EP. Anything longer, or with seven or more tracks, is an album.
+_Avoid_: Album (as the general word)
+
 **Song**:
-A piece of music by particular artists, grouping every recording of it. A cover or a live version is a separate song.
+A piece of music by particular artists, grouping every recording of it, remixes and re-recordings included. A cover, a live version or an acoustic version is a separate song.
 _Avoid_: Tune
 
 **Lead artist**:
@@ -88,16 +103,16 @@ A song that isn't one of its artist's hits, by how many people listen to it comp
 A performer credited on recordings, known to SetLedger as one artist whichever provider credits them. Two bands with the same name are different artists.
 
 **Stand-in**:
-Another recording of a song that replaces, in a set's Spotify playlist, a recording Spotify no longer has. The set still records the original as played.
+Another recording of a song with no preferred recording, which replaces, in a set's Spotify playlist, a recording Spotify no longer has. The set still records the original as played.
 
 **No longer available**:
-A track Spotify no longer has, which the DJ has marked as having no stand-in. It stays in the set as played.
+A track Spotify no longer has, of a song with no preferred recording, which the DJ has marked as having no stand-in. It stays in the set as played.
 
 **Unknown track**:
 A position in a set whose recording Spotify no longer has and SetLedger never knew.
 
 **Archive**:
-Every performed set, kept as a trusted record of what has been played.
+Every performed set, kept as a trusted record of the songs played, in the order they were played. Where a song has a preferred recording, the set shows that recording, not necessarily the one played.
 _Avoid_: History (as a name for the store)
 
 **Provider**:
