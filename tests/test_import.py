@@ -498,3 +498,16 @@ def test_an_archive_that_stops_being_readable_is_a_storage_error(archive: Archiv
 
     with pytest.raises(StorageError, match=re.escape(str(archive.path))):
         sets(archive, TODAY)
+
+
+def test_a_set_playlist_renamed_to_a_new_venue_name_after_its_import_asks_nothing(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem")])
+    import_from_history(archive, library, DJ(), TODAY)
+    library.listed[0] = dataclasses.replace(library.listed[0], name="DD Rocks 2025.01.07")
+    again = DJ()
+
+    summary = import_from_history(archive, library, again, TODAY)
+
+    assert again.asked == []
+    assert summary == ImportSummary(performed=0, planned=0, already_archived=1, unconfirmed_venue=0, duplicates=0)

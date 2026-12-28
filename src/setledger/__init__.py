@@ -38,7 +38,7 @@ def now_playing_line(track: Track) -> str:
 
 
 class _NoAnswer(Exception):
-    """The terminal closed before the DJ answered a question."""
+    """The DJ stopped the import, or the terminal closed, before a question was answered."""
 
 
 class _TerminalAsker:
@@ -55,7 +55,8 @@ def _yes(prompt: str) -> bool:
     while True:
         try:
             answer = input(prompt).strip().lower()
-        except EOFError:
+        # The terminal closed, or the DJ pressed Ctrl-C. Nothing is stored until every question is answered.
+        except EOFError, KeyboardInterrupt:
             raise _NoAnswer from None
         if answer in {"y", "yes"}:
             return True

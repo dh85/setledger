@@ -381,3 +381,24 @@ def test_import_with_an_archive_it_cannot_open_exits_with_an_error(capsys: pytes
 
     assert exit_info.value.code == 1
     assert str(archive) in capsys.readouterr().err
+
+
+class _Interrupted(io.StringIO):
+    """A terminal where the DJ presses Ctrl-C at the first prompt."""
+
+    def readline(self, _: int | None = -1) -> str:
+        raise KeyboardInterrupt
+
+
+def test_import_stopped_at_a_prompt_stores_nothing_and_exits_with_an_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", _Interrupted())
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=_set_library())
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.startswith("setledger import: error:")
+    with open_archive() as archive:
+        assert sets(archive, date.today()) == []

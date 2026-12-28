@@ -51,8 +51,14 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
     is.
     """
     archive.backup()
+    # A playlist already archived stays as it was imported, even if it's been renamed since: syncing reports changes.
+    # So it isn't asked about either.
+    archived = archive.playlist_ids(library.provider)
+    owned = library.playlists()
     candidates = [
-        (name, playlist) for playlist in library.playlists() if (name := parse_set_name(playlist.name)) is not None
+        (name, playlist)
+        for playlist in owned
+        if playlist.id not in archived and (name := parse_set_name(playlist.name)) is not None
     ]
     known = archive.venue_names()
     proposed = tuple(sorted({name.venue for name, _ in candidates} - known))
@@ -61,18 +67,15 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
         archive.add_venues(sorted(confirmed))
         known |= confirmed
     in_known_venue = [(name, playlist) for name, playlist in candidates if name.venue in known]
-    # A playlist already archived stays as it was imported, even if it's been renamed since: syncing reports changes.
-    archived = archive.playlist_ids(library.provider)
-    unarchived = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in archived]
     # Only the DJ can say which of two playlists for one set is right, so neither is imported yet. Nor is a new
     # playlist for a set the archive already holds.
-    playlists_per_set = Counter((name.venue, name.set_date) for name, _ in unarchived)
+    playlists_per_set = Counter((name.venue, name.set_date) for name, _ in in_known_venue)
     duplicates = {
         playlist.id
-        for name, playlist in unarchived
+        for name, playlist in in_known_venue
         if playlists_per_set[name.venue, name.set_date] > 1 or archive.has_set(name)
     }
-    new = [(name, playlist) for name, playlist in unarchived if playlist.id not in duplicates]
+    new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in duplicates]
     # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it.
     for name, playlist in new:
         archive.add_set(library.provider, name, playlist, library.items(playlist.id))
@@ -80,7 +83,7 @@ def import_from_history(archive: Archive, library: MusicLibrary, ask: Asker, tod
     return ImportSummary(
         performed=statuses.count(Status.PERFORMED),
         planned=statuses.count(Status.PLANNED),
-        already_archived=len(in_known_venue) - len(unarchived),
+        already_archived=sum(playlist.id in archived for playlist in owned),
         unconfirmed_venue=len(candidates) - len(in_known_venue),
         duplicates=len(duplicates),
     )
