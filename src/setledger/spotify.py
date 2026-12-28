@@ -238,6 +238,8 @@ def connect() -> SpotifyMusicLibrary:
 
 
 class SpotifyMusicLibrary:
+    provider = "spotify"
+
     def __init__(self, client: spotipy.Spotify) -> None:
         self._client = client
 

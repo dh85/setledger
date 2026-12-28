@@ -2,7 +2,7 @@
 
 A DJ's archive of performed sets, and a planner for new ones that avoids repeats and keeps sets fresh. Spotify is the first provider. It also turns a playlist into a track list of now-playing lines for display as TextMeshPro rich text.
 
-Only the track list exists in the code so far. The rest is agreed in `docs/setledger-decisions.md` but not yet built.
+The track list and a first import of set playlists into the archive exist in the code so far. The rest is agreed in `docs/setledger-decisions.md` but not yet built.
 
 ## Language
 

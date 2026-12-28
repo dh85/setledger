@@ -1,0 +1,396 @@
+"""The first import from history, through the operations, with a fake music library and a real archive."""
+
+import contextlib
+import dataclasses
+import sqlite3
+import time
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pytest
+from support import FakeMusicLibrary, made_up_track, set_playlist
+
+from setledger.domain import Status
+from setledger.music_library import Artist, Episode, Item, UnavailableItem
+from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history, sets
+from setledger.storage import Archive, open_archive
+
+TODAY = date(2026, 12, 28)
+
+
+class DJ:
+    """Answers the import's questions as a test says, and records each question asked."""
+
+    def __init__(self, rejects: frozenset[str] = frozenset()) -> None:
+        self.rejects = rejects
+        self.asked: list[ConfirmVenueNames] = []
+
+    def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
+        self.asked.append(question)
+        return frozenset(question.names) - self.rejects
+
+
+@pytest.fixture
+def archive(tmp_path: Path) -> Iterator[Archive]:
+    with open_archive(tmp_path / "archive.db") as opened:
+        yield opened
+
+
+def test_imports_each_set_playlist_with_its_tracks_in_playlist_order(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    library.add(
+        set_playlist("DD Rock 2025.10.31 (Halloween)"),
+        [made_up_track("Thriller", "Artist A"), made_up_track("Zombie", "Artist B"), made_up_track("Ghost")],
+    )
+    library.add(set_playlist("Pepsi Blues 2025.11.04"), [made_up_track("Blue Song", "Artist C")])
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert [
+        (found.venue, found.set_date, found.theme, [track.title for track in found.tracks if track])
+        for found in sets(archive, TODAY)
+    ] == [
+        ("DD Rock", date(2025, 10, 31), "Halloween", ["Thriller", "Zombie", "Ghost"]),
+        ("Pepsi Blues", date(2025, 11, 4), None, ["Blue Song"]),
+    ]
+
+
+def _library(*playlists: tuple[str, list[Item]], not_owned: tuple[str, ...] = ()) -> FakeMusicLibrary:
+    library = FakeMusicLibrary()
+    for name, items in playlists:
+        library.add(set_playlist(name), items)
+    for name in not_owned:
+        library.add(set_playlist(name, owner="another-dj"), [made_up_track("Their Song", "Their Artist")])
+    return library
+
+
+def test_a_set_dated_before_today_is_performed_and_one_dated_today_or_later_is_planned(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2026.12.27", [made_up_track("Yesterday")]),
+        ("DD Rock 2026.12.28", [made_up_track("Today")]),
+        ("DD Rock 2026.12.29", [made_up_track("Tomorrow")]),
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert [found.status for found in sets(archive, TODAY)] == [Status.PERFORMED, Status.PLANNED, Status.PLANNED]
+    assert (summary.performed, summary.planned) == (1, 2)
+
+
+def test_a_recording_on_two_releases_is_one_recording_matched_by_its_isrc(archive: Archive) -> None:
+    single = dataclasses.replace(made_up_track("Anthem", "Artist A"), id="single-anthem", isrc="GBAAA2500001")
+    album = dataclasses.replace(single, id="album-anthem")
+    library = _library(("DD Rock 2025.01.07", [single]), ("Pepsi Blues 2025.01.08", [album]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    assert first == second
+    assert first is not None
+    assert first.isrc == "GBAAA2500001"
+
+
+def test_a_recording_with_no_isrc_is_matched_by_its_provider_id(archive: Archive) -> None:
+    anthem = made_up_track("Anthem", "Artist A")
+    library = _library(("DD Rock 2025.01.07", [anthem]), ("Pepsi Blues 2025.01.08", [anthem]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    assert first == second
+
+
+def test_different_recordings_stay_apart(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [dataclasses.replace(made_up_track("Anthem", "Artist A"), isrc="GBAAA2500001")]),
+        ("Pepsi Blues 2025.01.08", [dataclasses.replace(made_up_track("Anthem", "Artist A"), isrc="GBAAA2500002")]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    assert first is not None
+    assert second is not None
+    assert first.id != second.id
+
+
+def test_artists_are_matched_by_provider_id_and_kept_in_credited_order(archive: Archive) -> None:
+    duet = made_up_track("Duet", "Artist A", "Artist B")
+    solo = made_up_track("Solo", "Artist B")
+    same_name = dataclasses.replace(made_up_track("Other"), artists=(Artist("Artist B", "another-artist-id"),))
+    library = _library(("DD Rock 2025.01.07", [duet, solo, same_name]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    [found] = sets(archive, TODAY)
+    duet_artists, solo_artists, other_artists = (recording.artists for recording in found.tracks if recording)
+    assert [artist.name for artist in duet_artists] == ["Artist A", "Artist B"]
+    assert solo_artists == duet_artists[1:]
+    assert other_artists[0].name == "Artist B"
+    assert other_artists[0] != duet_artists[1]
+
+
+def test_an_artist_with_no_provider_id_is_kept_by_name(archive: Archive) -> None:
+    demo = dataclasses.replace(
+        made_up_track("Demo Take 3"), id=None, artists=(Artist("My Band", None), Artist(None, None)), local=True
+    )
+    library = _library(("DD Rock 2025.01.07", [demo, demo]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    [found] = sets(archive, TODAY)
+    first, second = found.tracks
+    assert first is not None
+    assert second is not None
+    assert [artist.name for artist in first.artists] == ["My Band", None]
+    # A local file is its own recording, and nothing is guessed about its artists.
+    assert first.id != second.id
+    assert first.artists[0] != second.artists[0]
+
+
+def test_an_item_that_is_not_a_track_keeps_its_position(archive: Archive) -> None:
+    library = _library(
+        (
+            "DD Rock 2025.01.07",
+            [made_up_track("Intro"), UnavailableItem(), Episode("A podcast episode"), made_up_track("Outro")],
+        )
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    [found] = sets(archive, TODAY)
+    assert [track.title if track else None for track in found.tracks] == ["Intro", None, None, "Outro"]
+
+
+def test_importing_again_changes_nothing_and_asks_nothing(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("Pepsi Blues 2026.12.30", [made_up_track("Planned Song", "Artist B")]),
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    before = sets(archive, TODAY)
+    again = DJ()
+
+    summary = import_from_history(archive, library, again, TODAY)
+
+    assert sets(archive, TODAY) == before
+    assert again.asked == []
+    assert summary == ImportSummary(performed=0, planned=0, already_archived=2, unconfirmed_venue=0, duplicates=0)
+
+
+def test_a_new_set_at_a_known_venue_is_imported_without_asking(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Next Week")])
+    again = DJ()
+
+    summary = import_from_history(archive, library, again, TODAY)
+
+    assert again.asked == []
+    assert summary.performed == 1
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7), date(2025, 1, 14)]
+
+
+def test_the_dj_confirms_the_new_venue_names_before_any_set_is_stored(archive: Archive) -> None:
+    library = _library(
+        ("Pepsi Blues 2025.01.08", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
+    )
+    stored_when_asked: list[int] = []
+
+    class Watching(DJ):
+        def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
+            stored_when_asked.append(len(sets(archive, TODAY)))
+            return super().confirm_venue_names(question)
+
+    dj = Watching()
+    import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked == [ConfirmVenueNames(("DD Rock", "Pepsi Blues"))]
+    assert stored_when_asked == [0]
+
+
+def test_a_set_at_a_venue_the_dj_does_not_confirm_is_left_out_and_asked_about_again(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08", [made_up_track("Anthem")]),
+    )
+
+    summary = import_from_history(archive, library, DJ(rejects=frozenset({"Double D Rock"})), TODAY)
+    again = DJ(rejects=frozenset({"Double D Rock"}))
+    import_from_history(archive, library, again, TODAY)
+
+    assert [found.venue for found in sets(archive, TODAY)] == ["DD Rock"]
+    assert summary.unconfirmed_venue == 1
+    assert again.asked == [ConfirmVenueNames(("Double D Rock",))]
+
+
+def test_an_answer_naming_a_venue_that_was_not_proposed_adds_nothing(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+
+    class Inventing(DJ):
+        def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
+            return super().confirm_venue_names(question) | {"Made Up Venue"}
+
+    import_from_history(archive, library, Inventing(), TODAY)
+    again = DJ()
+    library.add(set_playlist("Made Up Venue 2025.02.01"), [made_up_track("Anthem")])
+    import_from_history(archive, library, again, TODAY)
+
+    assert again.asked == [ConfirmVenueNames(("Made Up Venue",))]
+
+
+def test_only_playlists_the_dj_owns_whose_names_strictly_name_a_set_are_imported(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.14 (Xmas)", [made_up_track("Anthem")]),
+        ("Gym Mix", [made_up_track("Anthem")]),
+        ("DD Rock 07.01.2025", [made_up_track("Anthem")]),
+        ("DD Rock 2025.02.30", [made_up_track("Anthem")]),
+        ("2025.01.21", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.28 extra", [made_up_track("Anthem")]),
+        not_owned=("DD Rock 2025.02.04",),
+    )
+    dj = DJ()
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert [(found.set_date, found.theme) for found in sets(archive, TODAY)] == [
+        (date(2025, 1, 7), None),
+        (date(2025, 1, 14), "Xmas"),
+    ]
+    assert dj.asked == [ConfirmVenueNames(("DD Rock",))]
+
+
+def test_two_playlists_for_one_set_are_both_left_out(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07 (Xmas)", [made_up_track("Other")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
+    assert summary.duplicates == 2
+
+
+def test_the_archive_is_backed_up_before_each_import(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Next Week")])
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert [len(_set_dates(backup)) for backup in _backups(archive)] == [0, 1]
+
+
+def _backups(archive: Archive) -> list[Path]:
+    """The backups beside the archive, oldest first, in the folder named exactly `backups`."""
+    [folder] = [found for found in archive.path.parent.iterdir() if found.name == "backups"]
+    return sorted(folder.iterdir())
+
+
+def _set_dates(database: Path) -> list[str]:
+    """The set dates a backup holds, read with plain SQLite: a backup is a database anyone can open."""
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        return [row[0] for row in connection.execute("SELECT set_date FROM sets")]
+
+
+def test_sets_are_listed_by_set_date_and_then_venue(archive: Archive) -> None:
+    # The venue confirmed first, and its sets stored first, sorts last by name.
+    library = _library(
+        ("Pepsi Blues 2025.01.07", [made_up_track("Anthem")]), ("Pepsi Blues 2025.01.01", [made_up_track("Anthem")])
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem")])
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert [(found.set_date, found.venue) for found in sets(archive, TODAY)] == [
+        (date(2025, 1, 1), "Pepsi Blues"),
+        (date(2025, 1, 7), "DD Rock"),
+        (date(2025, 1, 7), "Pepsi Blues"),
+        (date(2025, 1, 14), "DD Rock"),
+    ]
+
+
+def test_a_recording_keeps_its_details(archive: Archive) -> None:
+    anthem = dataclasses.replace(
+        made_up_track("Anthem", "Artist A"), isrc="GBAAA2500001", duration_ms=245000, release_date="2025-03"
+    )
+    library = _library(("DD Rock 2025.01.07", [anthem]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    [recording] = sets(archive, TODAY)[0].tracks
+    assert recording is not None
+    assert (recording.title, recording.isrc, recording.duration_ms, recording.release_date) == (
+        "Anthem",
+        "GBAAA2500001",
+        245000,
+        "2025-03",
+    )
+
+
+def test_the_same_id_from_another_provider_is_another_recording_and_artist(archive: Archive) -> None:
+    anthem = made_up_track("Anthem", "Artist A")
+    import_from_history(archive, _library(("DD Rock 2025.01.07", [anthem])), DJ(), TODAY)
+    elsewhere = _library(("DD Rock 2025.01.14", [anthem]))
+    elsewhere.provider = "another-provider"
+
+    import_from_history(archive, elsewhere, DJ(), TODAY)
+
+    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    assert first is not None
+    assert second is not None
+    assert first.id != second.id
+    assert first.artists[0] != second.artists[0]
+
+
+def test_a_set_at_another_venue_on_the_same_set_date_is_a_different_set(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("Pepsi Blues 2025.01.07"), [made_up_track("Anthem")])
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert summary.performed == 1
+    assert [found.venue for found in sets(archive, TODAY)] == ["DD Rock", "Pepsi Blues"]
+
+
+def test_venues_confirmed_earlier_still_count_when_a_new_one_is_confirmed(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Anthem")])
+    library.add(set_playlist("Pepsi Blues 2025.01.08"), [made_up_track("Anthem")])
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert (summary.performed, summary.already_archived, summary.unconfirmed_venue) == (2, 1, 0)
+
+
+@pytest.fixture
+def far_from_utc(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Local time 14 hours ahead of UTC."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("only POSIX can change the local time zone while running")
+    monkeypatch.setenv("TZ", "Etc/GMT-14")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("far_from_utc")
+def test_a_backup_is_named_for_when_it_was_made_in_utc(archive: Archive) -> None:
+    before = datetime.now(UTC)
+
+    import_from_history(archive, _library(), DJ(), TODAY)
+
+    [backup] = _backups(archive)
+    made = datetime.strptime(backup.name, "archive-%Y%m%dT%H%M%S%fZ.db").replace(tzinfo=UTC)
+    assert before <= made <= datetime.now(UTC)

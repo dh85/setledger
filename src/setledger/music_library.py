@@ -73,6 +73,11 @@ class SourceError(Exception):
 
 
 class MusicLibrary(Protocol):
+    @property
+    def provider(self) -> str:
+        """The provider's name, under which SetLedger keeps the provider's IDs for playlists, recordings and artists."""
+        ...
+
     def playlists(self) -> list[Playlist]:
         """The playlists the DJ owns, in the provider's order. Playlists the DJ only follows are left out."""
         ...

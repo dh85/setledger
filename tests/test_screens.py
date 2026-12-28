@@ -1,3 +1,5 @@
+import io
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,9 +12,11 @@ from support import (
     SpotifyLogin,
     made_up_track,
     needs_posix_modes,
+    set_playlist,
 )
 
 from setledger import main, spotify_playlist
+from setledger.music_library import SourceError
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
@@ -149,7 +153,8 @@ def test_error_message_for_no_command(capsys: pytest.CaptureFixture[str]) -> Non
         main([], library=FakeMusicLibrary({}))
 
     assert capsys.readouterr().err == (
-        "usage: setledger [-h] {now-playing} ...\nsetledger: error: the following arguments are required: command\n"
+        "usage: setledger [-h] {now-playing,import} ...\n"
+        "setledger: error: the following arguments are required: command\n"
     )
 
 
@@ -169,12 +174,89 @@ def test_help_lists_the_commands(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         main(["--help"], library=FakeMusicLibrary({}))
 
     assert capsys.readouterr().out == (
-        "usage: setledger [-h] {now-playing} ...\n"
+        "usage: setledger [-h] {now-playing,import} ...\n"
         "\n"
         "positional arguments:\n"
-        "  {now-playing}\n"
-        "    now-playing  print a Spotify playlist as a track list of now-playing lines\n"
+        "  {now-playing,import}\n"
+        "    now-playing         print a Spotify playlist as a track list of now-\n"
+        "                        playing lines\n"
+        "    import              import your set playlists into the archive\n"
         "\n"
         "options:\n"
-        "  -h, --help     show this help message and exit\n"
+        "  -h, --help            show this help message and exit\n"
     )
+
+
+def test_import_prompts_for_each_new_venue_name_and_prints_a_summary(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem")])
+    library.add(set_playlist("Double D Rock 2019.01.08"), [made_up_track("Anthem")])
+    library.add(set_playlist("Pepsi Blues 2099.01.08"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\nmaybe\ny\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        'Is "Double D Rock" a standard venue name? [y/n] '
+        'Is "Pepsi Blues" a standard venue name? [y/n] '
+        'Is "Pepsi Blues" a standard venue name? [y/n] '
+        "Imported 2 performed sets and 1 planned set.\n"
+        "Left out 1 set playlist at a venue name you didn't confirm.\n"
+    )
+
+
+def test_import_summary_counts_sets_already_archived_and_duplicates(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+    main(["import"], library=library)
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.14 (Xmas)"), [made_up_track("Anthem")])
+    capsys.readouterr()
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        "Imported 0 performed sets and 0 planned sets.\n"
+        "1 set playlist already in the archive.\n"
+        "Left out 2 set playlists naming the same set as another.\n"
+    )
+
+
+def test_a_venue_name_is_prompted_for_without_its_control_characters(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    # A tab and a terminal escape that would clear the screen.
+    library.add(set_playlist("DD\tRock\x1b[2J 2020.01.07"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.startswith('Is "DD Rock [2J" a standard venue name? [y/n] Imported')
+
+
+def test_error_message_for_an_import_with_no_answer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=library)
+
+    assert capsys.readouterr().err == "setledger import: error: no answer, so nothing was imported\n"
+
+
+def test_error_message_for_an_import_that_cannot_read_the_music_library(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["import"], library=FakeMusicLibrary(error=SourceError("Spotify returned 503: Service Unavailable")))
+
+    assert capsys.readouterr().err == "setledger import: error: Spotify returned 503: Service Unavailable\n"

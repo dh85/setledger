@@ -1,0 +1,322 @@
+"""The archive's storage: SQLite through SQLAlchemy's typed ORM, with Alembic migrations run whenever it's opened.
+
+Recordings and artists have SetLedger's own identity. Each provider's IDs for them are kept in their own tables, so a
+new provider needs no change to the schema.
+"""
+
+import contextlib
+import sqlite3
+from collections.abc import Iterable, Sequence
+from datetime import UTC, date, datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Self
+
+import platformdirs
+from alembic import command
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import Engine, ForeignKey, MetaData, UniqueConstraint, create_engine, event, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+
+from setledger import domain, music_library
+from setledger.domain import SetName
+
+_MIGRATIONS = Path(__file__).parent / "migrations"
+
+
+class Base(DeclarativeBase):
+    # Named constraints, so later migrations can change them by name.
+    metadata = MetaData(
+        naming_convention={
+            "pk": "pk_%(table_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+            "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+        }
+    )
+
+
+class VenueRow(Base):
+    __tablename__ = "venues"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+    """The venue's standard name."""
+
+
+class ArtistRow(Base):
+    __tablename__ = "artists"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None]
+
+
+class ArtistIdRow(Base):
+    """A provider's ID for an artist."""
+
+    __tablename__ = "artist_ids"
+    __table_args__ = (UniqueConstraint("provider", "provider_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    artist_id: Mapped[int] = mapped_column(ForeignKey("artists.id"))
+    provider: Mapped[str]
+    provider_id: Mapped[str]
+    artist: Mapped[ArtistRow] = relationship()
+
+
+class RecordingRow(Base):
+    __tablename__ = "recordings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str]
+    isrc: Mapped[str | None] = mapped_column(unique=True)
+    duration_ms: Mapped[int | None]
+    release_date: Mapped[str | None]
+    credits: Mapped[list[CreditRow]] = relationship(order_by="CreditRow.position", lazy="selectin")
+
+
+class RecordingIdRow(Base):
+    """A provider's ID for a recording. A recording can have several, as the same recording on a single and an album."""
+
+    __tablename__ = "recording_ids"
+    __table_args__ = (UniqueConstraint("provider", "provider_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recording_id: Mapped[int] = mapped_column(ForeignKey("recordings.id"))
+    provider: Mapped[str]
+    provider_id: Mapped[str]
+    recording: Mapped[RecordingRow] = relationship()
+
+
+class CreditRow(Base):
+    """An artist credited on a recording, at their place in the provider's order."""
+
+    __tablename__ = "credits"
+
+    recording_id: Mapped[int] = mapped_column(ForeignKey("recordings.id"), primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    artist_id: Mapped[int] = mapped_column(ForeignKey("artists.id"))
+    artist: Mapped[ArtistRow] = relationship(lazy="selectin")
+
+
+class SetRow(Base):
+    __tablename__ = "sets"
+    __table_args__ = (UniqueConstraint("venue_id", "set_date"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    venue_id: Mapped[int] = mapped_column(ForeignKey("venues.id"))
+    set_date: Mapped[date]
+    theme: Mapped[str | None]
+    venue: Mapped[VenueRow] = relationship(lazy="selectin")
+    tracks: Mapped[list[TrackRow]] = relationship(order_by="TrackRow.position", lazy="selectin")
+    playlists: Mapped[list[PlaylistRow]] = relationship()
+
+
+class PlaylistRow(Base):
+    """A provider's playlist that holds a set, as it was when SetLedger last read it."""
+
+    __tablename__ = "playlists"
+    __table_args__ = (UniqueConstraint("provider", "provider_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    set_id: Mapped[int] = mapped_column(ForeignKey("sets.id"))
+    provider: Mapped[str]
+    provider_id: Mapped[str]
+    name: Mapped[str]
+    change_marker: Mapped[str]
+
+
+class TrackRow(Base):
+    """A position in a set and the recording played there."""
+
+    __tablename__ = "tracks"
+
+    set_id: Mapped[int] = mapped_column(ForeignKey("sets.id"), primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    """Counted from 0."""
+    recording_id: Mapped[int | None] = mapped_column(ForeignKey("recordings.id"))
+    """None for a position whose recording SetLedger doesn't know."""
+    recording: Mapped[RecordingRow | None] = relationship(lazy="selectin")
+
+
+def default_path() -> Path:
+    """The archive in the user's data folder."""
+    return platformdirs.user_data_path("setledger", ensure_exists=True) / "archive.db"
+
+
+def open_archive(path: Path | None = None) -> Archive:
+    """The archive at the path, by default in the user's data folder, migrated to the latest schema.
+
+    An existing archive is backed up before it's migrated.
+    """
+    path = path or default_path()
+    existed = path.exists()
+    archive = Archive(path)
+    config = Config()
+    config.set_main_option("script_location", str(_MIGRATIONS))
+    latest = ScriptDirectory.from_config(config).get_current_head()
+    with archive.engine.begin() as connection:
+        if MigrationContext.configure(connection).get_current_revision() == latest:
+            return archive
+        if existed:
+            archive.backup()
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+    return archive
+
+
+def _enforce_foreign_keys(connection: sqlite3.Connection, _: object) -> None:
+    connection.execute("PRAGMA foreign_keys = ON")
+
+
+class Archive:
+    """The archive's SQLite database. Close it, or use it as a context manager, when done."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.engine: Engine = create_engine(f"sqlite:///{path}")
+        event.listen(self.engine, "connect", _enforce_foreign_keys)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.engine.dispose()
+
+    def backup(self) -> Path:
+        """Copy the archive, with SQLite's backup function, into the backups folder beside it."""
+        folder = self.path.parent / "backups"
+        folder.mkdir(exist_ok=True)
+        copy = folder / f"{self.path.stem}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.db"
+        with (
+            contextlib.closing(sqlite3.connect(self.path)) as source,
+            contextlib.closing(sqlite3.connect(copy)) as target,
+        ):
+            source.backup(target)
+        return copy
+
+    def venue_names(self) -> set[str]:
+        """Every standard venue name."""
+        with Session(self.engine) as session:
+            return set(session.scalars(select(VenueRow.name)))
+
+    def add_venues(self, names: Iterable[str]) -> None:
+        with Session(self.engine) as session, session.begin():
+            session.add_all(VenueRow(name=name) for name in names)
+
+    def has_set(self, name: SetName) -> bool:
+        """Whether the archive already holds a set for the venue and set date."""
+        with Session(self.engine) as session:
+            found = session.scalar(
+                select(SetRow.id)
+                .join(SetRow.venue)
+                .where(VenueRow.name == name.venue, SetRow.set_date == name.set_date)
+            )
+            return found is not None
+
+    def add_sets(
+        self, provider: str, found: Sequence[tuple[SetName, music_library.Playlist, Sequence[music_library.Item]]]
+    ) -> None:
+        """Store each set with its playlist and its items, in one transaction. Its venue must be a standard name."""
+        with Session(self.engine) as session, session.begin():
+            for name, playlist, items in found:
+                venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
+                stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
+                session.add(stored)
+                stored.playlists = [
+                    PlaylistRow(
+                        provider=provider,
+                        provider_id=playlist.id,
+                        name=playlist.name,
+                        change_marker=playlist.change_marker,
+                    )
+                ]
+                stored.tracks = [
+                    TrackRow(position=position, recording=_recording(session, provider, item))
+                    for position, item in enumerate(items)
+                ]
+
+    def sets(self, today: date) -> list[domain.Set]:
+        """Every set, by set date and then venue, with its status on the given day."""
+        with Session(self.engine) as session:
+            rows = session.scalars(select(SetRow).join(SetRow.venue).order_by(SetRow.set_date, VenueRow.name))
+            return [
+                domain.Set(
+                    venue=row.venue.name,
+                    set_date=row.set_date,
+                    theme=row.theme,
+                    status=domain.status_on(row.set_date, today),
+                    tracks=tuple(_as_recording(track.recording) for track in row.tracks),
+                )
+                for row in rows
+            ]
+
+
+def _as_recording(row: RecordingRow | None) -> domain.Recording | None:
+    if row is None:
+        return None
+    return domain.Recording(
+        id=row.id,
+        title=row.title,
+        artists=tuple(domain.Artist(id=credit.artist.id, name=credit.artist.name) for credit in row.credits),
+        isrc=row.isrc,
+        duration_ms=row.duration_ms,
+        release_date=row.release_date,
+    )
+
+
+def _recording(session: Session, provider: str, item: music_library.Item) -> RecordingRow | None:
+    """The recording a track plays, matched by its ISRC, or by its provider ID when it has no ISRC, and added when it's new.
+
+    None for an item that isn't a track.
+    """
+    if not isinstance(item, music_library.Track):
+        return None
+    known_id = None
+    if item.id is not None:
+        known_id = session.scalars(
+            select(RecordingIdRow).where(RecordingIdRow.provider == provider, RecordingIdRow.provider_id == item.id)
+        ).one_or_none()
+    found = None
+    if item.isrc is not None:
+        found = session.scalars(select(RecordingRow).where(RecordingRow.isrc == item.isrc)).one_or_none()
+    elif known_id is not None:
+        found = known_id.recording
+    if found is None:
+        found = RecordingRow(
+            title=item.title,
+            isrc=item.isrc,
+            duration_ms=item.duration_ms,
+            release_date=item.release_date,
+            credits=[
+                CreditRow(position=position, artist=_artist(session, provider, artist))
+                for position, artist in enumerate(item.artists)
+            ],
+        )
+        session.add(found)
+    if item.id is not None and known_id is None:
+        session.add(RecordingIdRow(recording=found, provider=provider, provider_id=item.id))
+    return found
+
+
+def _artist(session: Session, provider: str, artist: music_library.Artist) -> ArtistRow:
+    """The artist a provider credits, matched by their provider ID, and added when they're new.
+
+    An artist with no provider ID, as a local file's, is a new artist each time.
+    """
+    if artist.id is not None:
+        known = session.scalars(
+            select(ArtistIdRow).where(ArtistIdRow.provider == provider, ArtistIdRow.provider_id == artist.id)
+        ).one_or_none()
+        if known is not None:
+            return known.artist
+    found = ArtistRow(name=artist.name)
+    session.add(found)
+    if artist.id is not None:
+        session.add(ArtistIdRow(artist=found, provider=provider, provider_id=artist.id))
+    return found

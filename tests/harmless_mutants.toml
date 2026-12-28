@@ -1,2 +1,18 @@
 # Changes mutmut makes to the app that no test can or should catch, each with the reason.
 # An entry is the code before and after the change. Check that the reason still holds before adding or keeping one.
+
+[[harmless]]
+reason = "SQLite reads keywords and pragma names whatever their case, so foreign keys are enforced either way."
+changes = [
+    ['connection.execute("PRAGMA foreign_keys = ON")', 'connection.execute("pragma foreign_keys = on")'],
+    ['connection.execute("PRAGMA foreign_keys = ON")', 'connection.execute("PRAGMA FOREIGN_KEYS = ON")'],
+]
+
+[[harmless]]
+reason = "Alembic keeps its options in a ConfigParser, which ignores the case of option names."
+changes = [
+    [
+        'config.set_main_option("script_location", str(_MIGRATIONS))',
+        'config.set_main_option("SCRIPT_LOCATION", str(_MIGRATIONS))',
+    ],
+]

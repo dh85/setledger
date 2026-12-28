@@ -1,26 +1,30 @@
-"""SetLedger, a DJ's archive of sets. For now it prints a Spotify playlist as a track list of now-playing lines."""
+"""SetLedger, a DJ's archive of sets: it imports set playlists into the archive, and prints a playlist's track list."""
 
 import argparse
 import sys
 import unicodedata
 from collections.abc import Sequence
+from datetime import date
 
 from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
+from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history
 from setledger.spotify import connect
+from setledger.storage import open_archive
 
 __all__ = ["main", "spotify_playlist"]
+
+
+def _one_line(text: str) -> str:
+    """The text with control characters, such as line breaks and escapes, and line or paragraph separators as spaces."""
+    return "".join(" " if unicodedata.category(character) in {"Cc", "Zl", "Zp"} else character for character in text)
 
 
 def _as_text(text: str) -> str:
     """Text TextMeshPro can only show, on one line.
 
-    Control characters and line or paragraph separators become spaces. A zero-width space after each "<" stops it
-    closing <noparse> or starting a tag.
+    A zero-width space after each "<" stops it closing <noparse> or starting a tag.
     """
-    one_line = "".join(
-        " " if unicodedata.category(character) in {"Cc", "Zl", "Zp"} else character for character in text
-    )
-    return one_line.replace("<", "<\u200b")
+    return _one_line(text).replace("<", "<\u200b")
 
 
 def now_playing_line(track: Track) -> str:
@@ -33,6 +37,56 @@ def now_playing_line(track: Track) -> str:
     )
 
 
+class _NoAnswer(Exception):
+    """The terminal closed before the DJ answered a question."""
+
+
+class _TerminalAsker:
+    """Asks the import's questions as prompts in the terminal."""
+
+    def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
+        return frozenset(
+            name for name in question.names if _yes(f'Is "{_as_line(name)}" a standard venue name? [y/n] ')
+        )
+
+
+def _yes(prompt: str) -> bool:
+    """The DJ's yes or no, asking again until it's one of them."""
+    while True:
+        try:
+            answer = input(prompt).strip().lower()
+        except EOFError:
+            raise _NoAnswer from None
+        if answer in {"y", "yes"}:
+            return True
+        if answer in {"n", "no"}:
+            return False
+
+
+def _as_line(text: str) -> str:
+    """Text from a playlist name, for a prompt: on one line, with no control characters and single spaces."""
+    return " ".join(_one_line(text).split())
+
+
+def _sets(count: int, kind: str) -> str:
+    return f"{count} {kind} set{'' if count == 1 else 's'}"
+
+
+def _playlists(count: int) -> str:
+    return f"{count} set playlist{'' if count == 1 else 's'}"
+
+
+def _summary(summary: ImportSummary) -> list[str]:
+    lines = [f"Imported {_sets(summary.performed, 'performed')} and {_sets(summary.planned, 'planned')}."]
+    if summary.already_archived:
+        lines.append(f"{_playlists(summary.already_archived)} already in the archive.")
+    if summary.unconfirmed_venue:
+        lines.append(f"Left out {_playlists(summary.unconfirmed_venue)} at a venue name you didn't confirm.")
+    if summary.duplicates:
+        lines.append(f"Left out {_playlists(summary.duplicates)} naming the same set as another.")
+    return lines
+
+
 def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:
     """The `setledger` command."""
     parser = argparse.ArgumentParser(prog="setledger")
@@ -41,7 +95,11 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
         "now-playing", help="print a Spotify playlist as a track list of now-playing lines"
     )
     now_playing.add_argument("playlist")
+    commands.add_parser("import", help="import your set playlists into the archive")
     arguments = parser.parse_args(argv)
+    if arguments.command == "import":
+        _import(commands.choices["import"], library)
+        return
     try:
         items = (library or connect()).items(arguments.playlist)
     except InvalidPlaylist as error:
@@ -52,6 +110,19 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
     for item in items:
         if isinstance(item, Track):
             print(now_playing_line(item))
+
+
+def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> None:
+    """`setledger import`: the archive is opened, and so migrated, before anything is read from the provider."""
+    try:
+        with open_archive() as archive:
+            summary = import_from_history(archive, library or connect(), _TerminalAsker(), date.today())
+    except SourceError as error:
+        command.exit(1, f"{command.prog}: error: {error}\n")
+    except _NoAnswer:
+        command.exit(1, f"{command.prog}: error: no answer, so nothing was imported\n")
+    for line in _summary(summary):
+        print(line)
 
 
 def spotify_playlist(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:

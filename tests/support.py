@@ -44,6 +44,11 @@ def made_up_track(title: str, *artists: str) -> Track:
     )
 
 
+def set_playlist(name: str, owner: str = DJ) -> Playlist:
+    """A playlist in the DJ's library with a made-up ID and change marker, found by its name."""
+    return Playlist(id=f"playlist-{name}", name=name, owner=owner, change_marker=f"marker-{name}")
+
+
 class FakeMusicLibrary:
     """Made-up playlists, as a MusicLibrary. Kept honest by tests/test_music_library_contract.py.
 
@@ -51,6 +56,7 @@ class FakeMusicLibrary:
     """
 
     def __init__(self, items: Mapping[str, Sequence[Item]] | None = None, error: Exception | None = None) -> None:
+        self.provider = "fake"
         self.listed: list[Playlist] = []
         self.playlist_items = {playlist: list(found) for playlist, found in (items or {}).items()}
         self.error = error

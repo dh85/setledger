@@ -1,0 +1,70 @@
+"""Opening the archive: where it lives, its migrations and backups, and its schema."""
+
+import contextlib
+import sqlite3
+from pathlib import Path
+
+import platformdirs
+from alembic.autogenerate import compare_metadata
+from alembic.runtime.migration import MigrationContext
+
+from setledger.storage import Base, open_archive
+
+
+def _backups(folder: Path) -> list[Path]:
+    """The backups in the folder named exactly `backups`, oldest first."""
+    return sorted(backup for found in folder.iterdir() if found.name == "backups" for backup in found.iterdir())
+
+
+def _tables(database: Path) -> set[str]:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        return {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def test_the_archive_lives_in_the_user_data_folder(isolated_environment: Path) -> None:
+    with open_archive() as archive:
+        pass
+
+    assert archive.path == platformdirs.user_data_path("setledger") / "archive.db"
+    assert [found.name for found in archive.path.parent.iterdir()] == ["archive.db"]
+    assert archive.path.is_relative_to(isolated_environment)
+    assert "sets" in _tables(archive.path)
+
+
+def test_a_new_archive_is_migrated_without_a_backup(tmp_path: Path) -> None:
+    with open_archive(tmp_path / "archive.db"):
+        pass
+
+    assert "sets" in _tables(tmp_path / "archive.db")
+    assert _backups(tmp_path) == []
+
+
+def test_an_archive_from_before_a_migration_is_backed_up_and_then_migrated(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.execute("CREATE TABLE kept_from_before (note TEXT)")
+        connection.commit()
+
+    with open_archive(database):
+        pass
+
+    [backup] = _backups(tmp_path)
+    assert _tables(backup) == {"kept_from_before"}
+    assert {"kept_from_before", "sets"} <= _tables(database)
+
+
+def test_an_archive_already_up_to_date_is_opened_without_a_backup(tmp_path: Path) -> None:
+    with open_archive(tmp_path / "archive.db"):
+        pass
+
+    with open_archive(tmp_path / "archive.db"):
+        pass
+
+    assert _backups(tmp_path) == []
+
+
+def test_the_models_and_the_latest_migration_agree(tmp_path: Path) -> None:
+    with open_archive(tmp_path / "archive.db") as archive, archive.engine.connect() as connection:
+        differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)
+
+    assert differences == []
