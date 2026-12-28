@@ -548,3 +548,27 @@ def test_the_summary_counts_archived_set_playlists_that_have_changed_since_their
     summary = import_from_history(archive, library, DJ(), TODAY)
 
     assert (summary.already_archived, summary.changed_since_import) == (2, 1)
+
+
+def test_a_backup_that_fails_part_way_leaves_nothing_in_the_backups_folder(archive: Archive) -> None:
+    archive.close()
+    archive.path.write_text("not a database any more", encoding="utf-8")
+
+    with pytest.raises(StorageError, match="back up"):
+        import_from_history(archive, _library(), DJ(), TODAY)
+
+    [folder] = [found for found in archive.path.parent.iterdir() if found.name == "backups"]
+    assert list(folder.iterdir()) == []
+
+
+def test_a_backup_that_cannot_read_the_archive_says_why(archive: Archive) -> None:
+    archive.close()
+    # Something that can't be opened as a database at all, so the backup fails before it writes anything.
+    archive.path.unlink()
+    archive.path.mkdir()
+
+    with pytest.raises(StorageError, match="unable to open"):
+        import_from_history(archive, _library(), DJ(), TODAY)
+
+    [folder] = [found for found in archive.path.parent.iterdir() if found.name == "backups"]
+    assert list(folder.iterdir()) == []

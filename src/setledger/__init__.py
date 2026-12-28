@@ -123,7 +123,9 @@ def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> N
     except _NoAnswer:
         command.exit(1, f"{command.prog}: error: no answer, so nothing was imported\n")
     except KeyboardInterrupt:
-        command.exit(1, f"{command.prog}: error: stopped: the sets imported before it stopped are kept\n")
+        command.exit(
+            1, f"{command.prog}: error: stopped before the import finished: any sets already imported are kept\n"
+        )
     for line in _summary(summary):
         print(line)
 

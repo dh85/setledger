@@ -318,4 +318,6 @@ def test_error_message_for_an_import_stopped_while_reading_playlists(capsys: pyt
     with pytest.raises(SystemExit):
         main(["import"], library=library)
 
-    assert capsys.readouterr().err == "setledger import: error: stopped: the sets imported before it stopped are kept\n"
+    assert capsys.readouterr().err == (
+        "setledger import: error: stopped before the import finished: any sets already imported are kept\n"
+    )

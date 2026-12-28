@@ -213,16 +213,27 @@ class Archive:
         self.engine.dispose()
 
     def backup(self) -> Path:
-        """Copy the archive, with SQLite's backup function, into the backups folder beside it."""
+        """Copy the archive, with SQLite's backup function, into the backups folder beside it.
+
+        The copy is written under a temporary name and given its own only when it's complete, so a backup that fails
+        or is stopped part way leaves nothing that looks like a backup.
+        """
         folder = self.path.parent / "backups"
         copy = folder / f"{self.path.stem}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.db"
+        partial = copy.with_name(f"{copy.name}.partial")
         try:
             folder.mkdir(exist_ok=True)
-            with (
-                contextlib.closing(sqlite3.connect(self.path)) as source,
-                contextlib.closing(sqlite3.connect(copy)) as target,
-            ):
-                source.backup(target)
+            try:
+                with (
+                    contextlib.closing(sqlite3.connect(self.path)) as source,
+                    contextlib.closing(sqlite3.connect(partial)) as target,
+                ):
+                    source.backup(target)
+                partial.rename(copy)
+            except BaseException:
+                # Ctrl-C too: the partial copy goes whatever stopped it.
+                partial.unlink(missing_ok=True)
+                raise
         except (OSError, sqlite3.Error) as error:
             raise StorageError(f"could not back up the archive {self.path}: {error}") from error
         return copy
