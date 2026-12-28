@@ -47,6 +47,17 @@ class VenueRow(Base):
     """The venue's standard name."""
 
 
+class VenueSpellingRow(Base):
+    """Another spelling of a venue's name, such as a typo or a former name, that the DJ has said is that venue."""
+
+    __tablename__ = "venue_spellings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+    venue_id: Mapped[int] = mapped_column(ForeignKey("venues.id"))
+    venue: Mapped[VenueRow] = relationship(lazy="selectin")
+
+
 class ThemeRow(Base):
     __tablename__ = "themes"
 
@@ -301,6 +312,18 @@ class Archive:
     def add_venues(self, names: Iterable[str]) -> None:
         with self._session() as session, session.begin():
             session.add_all(VenueRow(name=name) for name in names)
+
+    def venue_spellings(self) -> dict[str, str]:
+        """Each other spelling of a venue's name the DJ has resolved, with the venue's standard name."""
+        with self._session() as session:
+            return {row.name: row.venue.name for row in session.scalars(select(VenueSpellingRow))}
+
+    def add_venue_spellings(self, spellings: Iterable[tuple[str, str]]) -> None:
+        """Remember other spellings of venues' names, each with the standard name of a venue the archive holds."""
+        with self._session() as session, session.begin():
+            for name, venue in spellings:
+                found = session.scalars(select(VenueRow).where(VenueRow.name == venue)).one()
+                session.add(VenueSpellingRow(name=name, venue=found))
 
     def theme_names(self) -> set[str]:
         """Every theme the DJ has confirmed."""

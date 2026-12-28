@@ -317,7 +317,7 @@ def _set_library() -> FakeMusicLibrary:
 def test_import_asks_about_each_new_venue_name_in_the_terminal_and_stores_the_confirmed_sets(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\nlater\n"))
 
     main(["import"], library=_set_library())
 
@@ -330,7 +330,7 @@ def test_import_asks_about_each_new_venue_name_in_the_terminal_and_stores_the_co
 def test_import_asks_again_until_the_answer_is_yes_or_no(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("maybe\n\nYES\nno\n"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("maybe\n\nYES\nno\nlater\n"))
 
     main(["import"], library=_set_library())
 

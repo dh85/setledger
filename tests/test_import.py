@@ -19,10 +19,12 @@ from setledger.operations import (
     ConfirmThemes,
     ConfirmVenueNames,
     CorrectedName,
+    DuplicateSet,
     ImportSummary,
     OddName,
     Reading,
     ReplaceUnavailable,
+    VenueSpelling,
     corrected_names,
     import_from_history,
     sets,
@@ -40,6 +42,8 @@ class DJ:
         rejects: frozenset[str] = frozenset(),
         replaces: frozenset[str] = frozenset(),
         resolves: Mapping[str, SetName | NotASet | None] | None = None,
+        chooses: Mapping[tuple[str, date], int] | None = None,
+        spellings: Mapping[str, str] | None = None,
     ) -> None:
         self.rejects = rejects
         """The venue names and themes the DJ doesn't confirm."""
@@ -51,6 +55,12 @@ class DJ:
         self.asked_themes: list[ConfirmThemes] = []
         self.resolves = resolves or {}
         """How the DJ answers each odd name, by the playlist's name. Any other is not a set."""
+        self.chooses = chooses or {}
+        """Where the playlist the DJ chooses for each duplicate set comes, by its venue and set date. Any other waits."""
+        self.duplicate_sets: list[DuplicateSet] = []
+        self.spellings = spellings or {}
+        """The standard venue name the DJ gives for each spelling they don't confirm. Any other waits for later."""
+        self.asked_spellings: list[VenueSpelling] = []
 
     def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
         self.asked.append(question)
@@ -67,6 +77,14 @@ class DJ:
     def resolve_odd_name(self, question: OddName) -> SetName | NotASet | None:
         self.odd_names.append(question)
         return self.resolves.get(question.name, NotASet())
+
+    def resolve_venue_spelling(self, question: VenueSpelling) -> str | None:
+        self.asked_spellings.append(question)
+        return self.spellings.get(question.name)
+
+    def resolve_duplicate_set(self, question: DuplicateSet) -> int | None:
+        self.duplicate_sets.append(question)
+        return self.chooses.get((question.venue, question.set_date))
 
 
 @pytest.fixture
@@ -380,6 +398,150 @@ def test_a_set_at_a_venue_the_dj_does_not_confirm_is_left_out_and_asked_about_ag
     # Named, so the DJ can see which sets wait on the venue name.
     assert summary.unconfirmed_venue == ("Double D Rock 2019.01.08",)
     assert again.asked == [ConfirmVenueNames(("Double D Rock",))]
+
+
+def test_a_venue_spelling_the_dj_does_not_confirm_is_put_to_them_with_the_most_likely_venue_first(
+    archive: Archive,
+) -> None:
+    library = _library(
+        ("Pepsi Blues 2025.01.08", [made_up_track("Anthem")]),
+        ("Peaches & Cream 2025.01.09", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08", [made_up_track("Anthem")]),
+        ("PEPSI BLUEZ 2019.01.09", [made_up_track("Anthem")]),
+    )
+    dj = DJ(rejects=frozenset({"Double D Rock", "PEPSI BLUEZ"}))
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_spellings == [
+        VenueSpelling("Double D Rock", ("DD Rock", "Peaches & Cream", "Pepsi Blues")),
+        VenueSpelling("PEPSI BLUEZ", ("Pepsi Blues", "Peaches & Cream", "DD Rock")),
+    ]
+
+
+def test_a_venue_spelling_the_dj_says_is_an_existing_venue_files_its_sets_under_that_venue(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08 (Xmas)", [made_up_track("Anthem")]),
+    )
+    listed = list(library.listed)
+    dj = DJ(rejects=frozenset({"Double D Rock"}), spellings={"Double D Rock": "DD Rock"})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert [(found.venue, found.set_date) for found in sets(archive, TODAY)] == [
+        ("DD Rock", date(2019, 1, 8)),
+        ("DD Rock", date(2025, 1, 7)),
+    ]
+    assert summary.unconfirmed_venue == ()
+    # Waiting to be renamed in the provider, and nothing is written there.
+    assert summary.corrected == (CorrectedName("Double D Rock 2019.01.08 (Xmas)", "DD Rock 2019.01.08 (Xmas)"),)
+    assert corrected_names(archive) == [CorrectedName("Double D Rock 2019.01.08 (Xmas)", "DD Rock 2019.01.08 (Xmas)")]
+    assert library.listed == listed
+
+
+def test_a_venue_spelling_after_one_left_for_later_is_still_resolved(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rok 2019.01.15", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08", [made_up_track("Anthem")]),
+    )
+    dj = DJ(rejects=frozenset({"DD Rok", "Double D Rock"}), spellings={"Double D Rock": "DD Rock"})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert [question.name for question in dj.asked_spellings] == ["DD Rok", "Double D Rock"]
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2019, 1, 8), date(2025, 1, 7)]
+    assert summary.unconfirmed_venue == ("DD Rok 2019.01.15",)
+
+
+def test_a_remembered_venue_spelling_is_recognised_at_a_later_import_without_asking(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08", [made_up_track("Anthem")]),
+    )
+    import_from_history(
+        archive, library, DJ(rejects=frozenset({"Double D Rock"}), spellings={"Double D Rock": "DD Rock"}), TODAY
+    )
+    library.add(set_playlist("Double D Rock 2019.01.15"), [made_up_track("Anthem")])
+    again = DJ()
+
+    summary = import_from_history(archive, library, again, TODAY)
+
+    assert (again.asked, again.asked_spellings) == ([], [])
+    assert summary.corrected == (CorrectedName("Double D Rock 2019.01.15", "DD Rock 2019.01.15"),)
+    assert [found.venue for found in sets(archive, TODAY)] == ["DD Rock"] * 3
+
+
+def test_a_venue_spelling_left_for_later_is_left_out_and_asked_about_again(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08", [made_up_track("Anthem")]),
+    )
+
+    summary = import_from_history(archive, library, DJ(rejects=frozenset({"Double D Rock"})), TODAY)
+    again = DJ(rejects=frozenset({"Double D Rock"}))
+    import_from_history(archive, library, again, TODAY)
+
+    assert summary.unconfirmed_venue == ("Double D Rock 2019.01.08",)
+    assert [question.name for question in again.asked_spellings] == ["Double D Rock"]
+
+
+def test_a_venue_spelling_is_not_asked_about_when_there_is_no_standard_venue_name(archive: Archive) -> None:
+    library = _library(("Double D Rock 2019.01.08", [made_up_track("Anthem")]))
+    dj = DJ(rejects=frozenset({"Double D Rock"}))
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_spellings == []
+    assert summary.unconfirmed_venue == ("Double D Rock 2019.01.08",)
+
+
+def test_a_venue_spelling_answered_with_a_name_that_is_not_a_standard_venue_is_refused_and_nothing_stored(
+    archive: Archive,
+) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08", [made_up_track("Anthem")]),
+    )
+    dj = DJ(rejects=frozenset({"Double D Rock"}), spellings={"Double D Rock": "Made Up Venue"})
+
+    with pytest.raises(ValueError, match="Made Up Venue"):
+        import_from_history(archive, library, dj, TODAY)
+
+    assert (sets(archive, TODAY), archive.venue_names()) == ([], set())
+
+
+def test_two_spellings_of_a_venue_for_one_set_date_are_a_duplicate_set(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2019.01.08", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08", [made_up_track("Anthem")]),
+    )
+    dj = DJ(rejects=frozenset({"Double D Rock"}), spellings={"Double D Rock": "DD Rock"})
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert dj.duplicate_sets == [
+        DuplicateSet("DD Rock", date(2019, 1, 8), ("DD Rock 2019.01.08", "Double D Rock 2019.01.08"))
+    ]
+
+
+def test_an_odd_name_resolved_at_a_remembered_venue_spelling_is_filed_under_its_venue(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("Double D Rock 2019.01.08", [made_up_track("Anthem")]),
+    )
+    import_from_history(
+        archive, library, DJ(rejects=frozenset({"Double D Rock"}), spellings={"Double D Rock": "DD Rock"}), TODAY
+    )
+    library.add(set_playlist("Double D Rock 15.1.2019"), [made_up_track("Anthem")])
+    again = DJ(resolves={"Double D Rock 15.1.2019": SetName("Double D Rock", date(2019, 1, 15), None)})
+
+    summary = import_from_history(archive, library, again, TODAY)
+
+    assert again.asked == []
+    assert summary.corrected == (CorrectedName("Double D Rock 15.1.2019", "DD Rock 2019.01.15"),)
 
 
 def test_an_entry_the_library_could_not_read_in_its_list_of_playlists_is_named_and_the_rest_imported(
@@ -721,18 +883,108 @@ def test_an_odd_name_resolved_as_a_set_in_an_early_year_keeps_a_four_digit_year(
     assert corrected_names(archive) == [CorrectedName("DD Rock 7.1.999", "DD Rock 0999.01.07")]
 
 
-def test_two_playlists_for_one_set_are_both_left_out(archive: Archive) -> None:
+def test_two_playlists_for_one_set_are_a_duplicate_set_question_and_neither_is_stored_until_it_is_answered(
+    archive: Archive,
+) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07 (Xmas)", [made_up_track("Other")]),
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
+    )
+    dj = DJ()
+
+    summary = import_from_history(archive, library, dj, TODAY)
+    again = DJ()
+    import_from_history(archive, library, again, TODAY)
+
+    assert dj.duplicate_sets == [
+        DuplicateSet("DD Rock", date(2025, 1, 7), ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)"))
+    ]
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
+    # Named, so the DJ can see which playlists wait on the answer.
+    assert summary.duplicates == ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)")
+    assert again.duplicate_sets == dj.duplicate_sets
+
+
+def test_the_playlist_the_dj_chooses_for_a_duplicate_set_is_stored_and_the_others_are_left_out(
+    archive: Archive,
+) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07 (Xmas)", [made_up_track("Other")]),
+    )
+    dj = DJ(chooses={("DD Rock", date(2025, 1, 7)): 1})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+    again = DJ()
+    later = import_from_history(archive, library, again, TODAY)
+
+    [found] = sets(archive, TODAY)
+    assert (found.theme, [track.title for track in _recordings(found)]) == ("Xmas", ["Other"])
+    assert (summary.performed, summary.duplicates, summary.not_chosen) == (1, (), ("DD Rock 2025.01.07",))
+    # Once the set is archived, the other playlist names an archived set: it's reported, not asked about again.
+    assert again.duplicate_sets == []
+    assert later.set_already_archived == ("DD Rock 2025.01.07",)
+
+
+def test_the_theme_of_a_playlist_not_chosen_for_a_duplicate_set_is_not_asked_about(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07 (Xmas)", [made_up_track("Other")]),
+    )
+    dj = DJ(chooses={("DD Rock", date(2025, 1, 7)): 0})
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_themes == []
+
+
+def test_a_duplicate_set_after_one_left_for_later_is_still_resolved(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07 (Xmas)", [made_up_track("Other")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.14 (Xmas)", [made_up_track("Other")]),
+    )
+    dj = DJ(chooses={("DD Rock", date(2025, 1, 14)): 0})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert [question.set_date for question in dj.duplicate_sets] == [date(2025, 1, 7), date(2025, 1, 14)]
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
+    assert (summary.duplicates, summary.not_chosen) == (
+        ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)"),
+        ("DD Rock 2025.01.14 (Xmas)",),
+    )
+
+
+def test_two_playlists_with_one_name_for_a_duplicate_set_are_chosen_between_by_position(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem")])
+    library.add(dataclasses.replace(set_playlist("DD Rock 2025.01.07"), id="the-copy"), [made_up_track("Other")])
+    dj = DJ(chooses={("DD Rock", date(2025, 1, 7)): 1})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    [found] = sets(archive, TODAY)
+    assert [track.title for track in _recordings(found)] == ["Other"]
+    assert summary.not_chosen == ("DD Rock 2025.01.07",)
+
+
+@pytest.mark.parametrize("answer", [-1, 2])
+def test_choosing_a_position_with_no_playlist_in_the_duplicate_set_question_is_refused_and_nothing_stored(
+    archive: Archive, answer: int
+) -> None:
     library = _library(
         ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
         ("DD Rock 2025.01.07 (Xmas)", [made_up_track("Other")]),
         ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
     )
 
-    summary = import_from_history(archive, library, DJ(), TODAY)
+    with pytest.raises(ValueError, match=re.escape("DD Rock 2025.01.07, DD Rock 2025.01.07 (Xmas)")):
+        import_from_history(archive, library, DJ(chooses={("DD Rock", date(2025, 1, 7)): answer}), TODAY)
 
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
-    # Named, so the DJ can rename or delete one of them.
-    assert summary.duplicates == ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)")
+    assert sets(archive, TODAY) == []
 
 
 def test_a_playlist_listed_twice_is_imported_once_and_not_called_a_duplicate(archive: Archive) -> None:

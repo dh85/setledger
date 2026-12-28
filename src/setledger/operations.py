@@ -3,10 +3,11 @@
 Where only the DJ can decide, an operation asks a structured question and acts on the answer.
 """
 
-from collections import Counter
+import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from difflib import SequenceMatcher
 from typing import Protocol
 
 from setledger import domain
@@ -56,6 +57,37 @@ class OddName:
     """The playlist's name."""
 
 
+@dataclass(frozen=True)
+class VenueSpelling:
+    """The DJ didn't confirm this venue name as a standard name. Is it another spelling of a venue's, such as a typo or a
+    former name?
+
+    If the DJ says which venue it is, its sets are filed under that venue, waiting for their playlists to be renamed in
+    the provider, and the spelling is remembered. Or they leave it for later: then its sets are left out, and it's asked
+    about again at the next import.
+    """
+
+    name: str
+    """The venue name as the set playlists spell it."""
+    venues: tuple[str, ...]
+    """Every standard venue name, the most like it first."""
+
+
+@dataclass(frozen=True)
+class DuplicateSet:
+    """These new playlists all name one set, the venue's on the set date. Which of them is the set?
+
+    Only the playlist the DJ chooses is imported. Or they leave it for later: then none is, and it's asked about again at
+    the next import.
+    """
+
+    venue: str
+    """The set's standard venue name."""
+    set_date: date
+    names: tuple[str, ...]
+    """The playlists' names, in alphabetical order."""
+
+
 class Asker(Protocol):
     """Puts an operation's questions to the DJ and gives back the answers."""
 
@@ -76,6 +108,21 @@ class Asker(Protocol):
 
         A set must be one a set playlist can be named for: a venue and theme with no space at either end, and a theme
         that isn't empty and holds no brackets. The import refuses any other with a ValueError, and stores nothing.
+        """
+        ...
+
+    def resolve_venue_spelling(self, question: VenueSpelling) -> str | None:
+        """The standard name of the venue the spelling is, or None to decide later.
+
+        It must be one of the question's venues. The import refuses any other with a ValueError, and stores nothing.
+        """
+        ...
+
+    def resolve_duplicate_set(self, question: DuplicateSet) -> int | None:
+        """Where the playlist that is the set comes in the question's names, counted from 0, or None to decide later.
+
+        Two playlists can have one name, so the DJ chooses by position. The import refuses a position with no name with
+        a ValueError, and stores nothing.
         """
         ...
 
@@ -109,7 +156,7 @@ class ImportSummary:
     unconfirmed_venue: tuple[str, ...]
     """Set playlists left out because the DJ didn't confirm their venue name, by name."""
     duplicates: tuple[str, ...]
-    """Set playlists left out because another new playlist names the same set, by name."""
+    """Set playlists left out because another new playlist names the same set and the DJ left it for later, by name."""
     changed_since_import: int
     """Set playlists in the archive that have changed in the provider since they were imported."""
     set_already_archived: tuple[str, ...] = ()
@@ -134,6 +181,8 @@ class ImportSummary:
     """Playlists with odd names left out for the DJ to resolve at a later import, by name."""
     corrected: tuple[CorrectedName, ...] = ()
     """Set playlists imported under a corrected name, waiting to be renamed in the provider, by name."""
+    not_chosen: tuple[str, ...] = ()
+    """Set playlists left out because the DJ chose another playlist for the same set, by name."""
 
 
 @dataclass(frozen=True)
@@ -202,23 +251,55 @@ def import_from_history(
             candidates.append((answer, playlist))
         else:
             not_a_set += 1
+    # A spelling the DJ has said is a venue's is filed under that venue's standard name, without asking again.
+    spellings = archive.venue_spellings()
+    candidates = [
+        (dataclasses.replace(name, venue=spellings[name.venue]) if name.venue in spellings else name, playlist)
+        for name, playlist in candidates
+    ]
     known = archive.venue_names()
     proposed = tuple(sorted({name.venue for name, _ in candidates} - known))
     confirmed: frozenset[str] = frozenset()
     if proposed:
         confirmed = ask.confirm_venue_names(ConfirmVenueNames(proposed)) & set(proposed)
         known |= confirmed
-    in_known_venue = [(name, playlist) for name, playlist in candidates if name.venue in known]
-    # Only the DJ can say which of two playlists for one set is right, so neither is imported yet. Nor is a new
-    # playlist for a set the archive already holds.
-    playlists_per_set = Counter((name.venue, name.set_date) for name, _ in in_known_venue)
-    set_already_archived = [playlist for name, playlist in in_known_venue if archive.has_set(name)]
-    duplicates = [
-        playlist
-        for name, playlist in in_known_venue
-        if playlists_per_set[name.venue, name.set_date] > 1 and playlist not in set_already_archived
+    # A name the DJ didn't confirm may be another spelling of a venue's. With no standard name, it can't be.
+    new_spellings: list[tuple[str, str]] = []
+    for spelling in (name for name in proposed if name not in confirmed and known):
+        venues = tuple(sorted(sorted(known), key=lambda venue: _likeness(spelling, venue), reverse=True))
+        venue = ask.resolve_venue_spelling(VenueSpelling(spelling, venues))
+        if venue is None:
+            continue
+        if venue not in known:
+            raise ValueError(f"{venue!r}, given for the venue spelling {spelling!r}, isn't a standard venue name")
+        new_spellings.append((spelling, venue))
+    resolved = dict(new_spellings)
+    candidates = [
+        (dataclasses.replace(name, venue=resolved[name.venue]) if name.venue in resolved else name, playlist)
+        for name, playlist in candidates
     ]
-    left_out = {playlist.id for playlist in [*set_already_archived, *duplicates]}
+    in_known_venue = [(name, playlist) for name, playlist in candidates if name.venue in known]
+    # Only the DJ can say which of two playlists for one set is right, so neither is imported until they have. A new
+    # playlist for a set the archive already holds is left out.
+    set_already_archived = [playlist for name, playlist in in_known_venue if archive.has_set(name)]
+    playlists_per_set: dict[tuple[str, date], list[Playlist]] = {}
+    for name, playlist in in_known_venue:
+        if playlist not in set_already_archived:
+            playlists_per_set.setdefault((name.venue, name.set_date), []).append(playlist)
+    duplicates: list[Playlist] = []
+    not_chosen: list[Playlist] = []
+    for (venue, set_date), playlists_for_set in playlists_per_set.items():
+        if len(playlists_for_set) > 1:
+            playlists_for_set.sort(key=lambda playlist: playlist.name)
+            names = tuple(playlist.name for playlist in playlists_for_set)
+            chosen = ask.resolve_duplicate_set(DuplicateSet(venue, set_date, names))
+            if chosen is None:
+                duplicates.extend(playlists_for_set)
+                continue
+            if chosen not in range(len(names)):
+                raise ValueError(f"no playlist {chosen} for the duplicate set: {', '.join(names)}")
+            not_chosen.extend(playlists_for_set[:chosen] + playlists_for_set[chosen + 1 :])
+    left_out = {playlist.id for playlist in [*set_already_archived, *duplicates, *not_chosen]}
     new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in left_out]
     # A theme is asked about only for a set that would otherwise be imported now.
     known_themes = archive.theme_names()
@@ -234,6 +315,7 @@ def import_from_history(
     # Nothing is stored until every question before reading is answered.
     archive.remember_odd_names(library.provider, answered)
     archive.add_venues(sorted(confirmed))
+    archive.add_venue_spellings(new_spellings)
     archive.add_themes(sorted(confirmed_themes))
     # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
     # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
@@ -257,6 +339,7 @@ def import_from_history(
             unconfirmed_theme=_names(unconfirmed_theme),
             unreadable_listings=unreadable_listings,
             duplicates=_names(duplicates),
+            not_chosen=_names(not_chosen),
             set_already_archived=_names(set_already_archived),
             unreadable=tuple(unreadable),
             recorded_unavailable=tuple(recorded_unavailable),
@@ -287,6 +370,11 @@ def import_from_history(
         if correction is not None:
             corrected.append(CorrectedName(playlist.name, correction))
     return summary()
+
+
+def _likeness(spelling: str, venue: str) -> float:
+    """How alike a spelling and a venue's standard name are, from 0 to 1, whatever their case."""
+    return SequenceMatcher(None, spelling.casefold(), venue.casefold()).ratio()
 
 
 def _names(playlists: list[Playlist]) -> tuple[str, ...]:

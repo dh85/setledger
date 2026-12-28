@@ -13,10 +13,12 @@ from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, 
 from setledger.operations import (
     ConfirmThemes,
     ConfirmVenueNames,
+    DuplicateSet,
     ImportSummary,
     OddName,
     Reading,
     ReplaceUnavailable,
+    VenueSpelling,
     import_from_history,
 )
 from setledger.spotify import connect
@@ -80,6 +82,16 @@ class _TerminalAsker:
             if _yes(f'  Import it as "{_one_line(answer.playlist_name())}"? [y/n] '):
                 return answer
 
+    def resolve_venue_spelling(self, question: VenueSpelling) -> str | None:
+        print(f'Is "{_one_line(question.name)}" another spelling of one of these venues?')
+        chosen = _numbered([_one_line(venue) for venue in question.venues])
+        return None if chosen is None else question.venues[chosen]
+
+    def resolve_duplicate_set(self, question: DuplicateSet) -> int | None:
+        written = f"{question.set_date.year:04}.{question.set_date.month:02}.{question.set_date.day:02}"
+        print(f"These set playlists all name the set at {_one_line(question.venue)} on {written}. Which is the set?")
+        return _numbered([f'"{_one_line(name)}"' for name in question.names])
+
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
         *before, last = [str(position) for position in question.positions]
         if before:
@@ -90,6 +102,14 @@ class _TerminalAsker:
             f'"{_one_line(question.name)}": {items} {are} available on Spotify. '
             f"Will you replace {them} before the next import? [y/n] "
         )
+
+
+def _numbered(choices: list[str]) -> int | None:
+    """Where the DJ's choice comes in the choices, numbered for them from 1, or None to decide later."""
+    for number, choice in enumerate(choices, start=1):
+        print(f"  {number}. {choice}")
+    numbers: dict[str, int | None] = {str(number): number - 1 for number in range(1, len(choices) + 1)}
+    return _choice("Its number, or later: ", numbers | {"l": None, "later": None})
 
 
 def _yes(prompt: str) -> bool:
@@ -193,10 +213,17 @@ def _summary(summary: ImportSummary) -> list[str]:
         )
     if summary.duplicates:
         lines.append(
-            f"Left out {_playlists(len(summary.duplicates))} naming the same set as another: "
-            "rename or delete all but one to import it."
+            f"Left out {_playlists(len(summary.duplicates))} naming the same set as another, "
+            "for you to choose between at the next import:"
         )
         lines.extend(f'  "{_one_line(name)}"' for name in summary.duplicates)
+    if summary.not_chosen:
+        one = len(summary.not_chosen) == 1
+        lines.append(
+            f"Left out {_playlists(len(summary.not_chosen))} you didn't choose for {'its' if one else 'their'} set: "
+            f"rename or delete {'it' if one else 'them'} in Spotify."
+        )
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.not_chosen)
     if summary.set_already_archived:
         lines.append(
             f"Left out {_playlists(len(summary.set_already_archived))} naming a set already archived from another "

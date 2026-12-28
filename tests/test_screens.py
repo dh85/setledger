@@ -200,7 +200,7 @@ def test_import_prompts_for_each_new_venue_name_and_prints_a_summary(
     library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem")])
     library.add(set_playlist("Double D Rock 2019.01.08"), [made_up_track("Anthem")])
     library.add(set_playlist("Pepsi Blues 2099.01.08"), [made_up_track("Anthem")])
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\nmaybe\ny\n"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\nmaybe\ny\nl\n"))
 
     main(["import"], library=library)
 
@@ -209,9 +209,80 @@ def test_import_prompts_for_each_new_venue_name_and_prints_a_summary(
         'Is "Double D Rock" a standard venue name? [y/n] '
         'Is "Pepsi Blues" a standard venue name? [y/n] '
         'Is "Pepsi Blues" a standard venue name? [y/n] '
+        'Is "Double D Rock" another spelling of one of these venues?\n'
+        "  1. DD Rock\n"
+        "  2. Pepsi Blues\n"
+        "Its number, or later: "
         "Imported 2 performed sets and 1 planned set.\n"
         "Left out 1 set playlist at a venue name you didn't confirm:\n"
         '  "Double D Rock 2019.01.08"\n'
+    )
+
+
+def test_import_prompts_for_a_venue_spelling_until_it_has_a_venues_number_and_prints_the_corrected_names(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("Double D Rock 2019.01.08"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n0\n2\nDD Rock\n1\n"))
+
+    main(["import"], library=library)
+
+    spelling = 'Is "Double D Rock" another spelling of one of these venues?\n  1. DD Rock\nIts number, or later: '
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        'Is "Double D Rock" a standard venue name? [y/n] '
+        f"{spelling}"
+        "Its number, or later: "
+        "Its number, or later: "
+        "Its number, or later: "
+        "Imported 2 performed sets and 0 planned sets.\n"
+        "Imported 1 set playlist under a corrected name, to be renamed in Spotify once SetLedger can change playlists:\n"
+        '  "Double D Rock 2019.01.08" as "DD Rock 2019.01.08"\n'
+    )
+
+
+def test_import_prompts_for_a_duplicate_set_and_names_the_playlists_not_chosen(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07 (Xmas)"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.07 (Xmas Eve)"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n4\n2\ny\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        "These set playlists all name the set at DD Rock on 2020.01.07. Which is the set?\n"
+        '  1. "DD Rock 2020.01.07"\n'
+        '  2. "DD Rock 2020.01.07 (Xmas Eve)"\n'
+        '  3. "DD Rock 2020.01.07 (Xmas)"\n'
+        "Its number, or later: "
+        "Its number, or later: "
+        'Is "Xmas Eve" a theme? [y/n] '
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Left out 2 set playlists you didn't choose for their set: rename or delete them in Spotify.\n"
+        '  "DD Rock 2020.01.07"\n'
+        '  "DD Rock 2020.01.07 (Xmas)"\n'
+    )
+
+
+def test_import_summary_names_one_set_playlist_not_chosen_for_its_set(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.07 (Xmas)"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n1\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Left out 1 set playlist you didn't choose for its set: rename or delete it in Spotify.\n"
+        '  "DD Rock 2020.01.07 (Xmas)"\n'
     )
 
 
@@ -281,14 +352,16 @@ def test_import_summary_counts_sets_already_archived_and_duplicates(
     main(["import"], library=library)
     library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem")])
     library.add(set_playlist("DD Rock 2020.01.14 (Xmas)"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("later\n"))
     capsys.readouterr()
 
     main(["import"], library=library)
 
-    assert capsys.readouterr().out == (
+    assert capsys.readouterr().out.endswith(
+        "Its number, or later: "
         "Imported 0 performed sets and 0 planned sets.\n"
         "1 set playlist already in the archive.\n"
-        "Left out 2 set playlists naming the same set as another: rename or delete all but one to import it.\n"
+        "Left out 2 set playlists naming the same set as another, for you to choose between at the next import:\n"
         '  "DD Rock 2020.01.14"\n'
         '  "DD Rock 2020.01.14 (Xmas)"\n'
     )
