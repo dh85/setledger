@@ -286,7 +286,7 @@ def test_error_message_for_an_import_that_fails_part_way(
         'Reading set playlist 1 of 1: "DD Rock 2020.01.07"\n'
         "setledger import: error: could not reach Spotify: connection refused\n"
         'Stopped at set playlist 1 of 1, "DD Rock 2020.01.07": the sets imported before it are kept, '
-        "and the next import carries on from there.\n"
+        "and the next import picks up the rest.\n"
     )
 
 
@@ -511,7 +511,7 @@ def test_an_import_that_fails_part_way_shows_what_it_did_before_it_stopped(
     assert shown.err.endswith(
         "setledger import: error: could not reach Spotify: connection refused\n"
         'Stopped at set playlist 3 of 3, "DD Rock 2020.01.21": the sets imported before it are kept, '
-        "and the next import carries on from there.\n"
+        "and the next import picks up the rest.\n"
     )
 
 
@@ -530,7 +530,7 @@ def test_an_import_stopped_with_ctrl_c_part_way_says_where_and_shows_what_it_did
     assert shown.err.endswith(
         "setledger import: error: stopped before the import finished\n"
         'Stopped at set playlist 3 of 3, "DD Rock 2020.01.21": the sets imported before it are kept, '
-        "and the next import carries on from there.\n"
+        "and the next import picks up the rest.\n"
     )
 
 
@@ -557,7 +557,7 @@ def test_an_import_with_no_answer_part_way_says_where_it_stopped(
     assert shown.err.endswith(
         "setledger import: error: no answer\n"
         'Stopped at set playlist 2 of 2, "DD Rock 2020.01.14": the sets imported before it are kept, '
-        "and the next import carries on from there.\n"
+        "and the next import picks up the rest.\n"
     )
 
 

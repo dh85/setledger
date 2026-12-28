@@ -194,7 +194,7 @@ def _stop(
         status,
         f"{command.prog}: error: {reason}\n"
         f'Stopped at set playlist {at.number} of {at.total}, "{_one_line(at.name)}": the sets imported before it '
-        "are kept, and the next import carries on from there.\n",
+        "are kept, and the next import picks up the rest.\n",
     )
 
 
