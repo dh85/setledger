@@ -42,7 +42,9 @@ jobs:
       # Every OS reports, so one failure doesn't hide another.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runners often queue for a long time, so pull requests skip macOS. Pushes to main and the weekly run
+        # still test it, and AGENTS.md has the checks run on a Mac before a PR.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
