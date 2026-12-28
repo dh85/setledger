@@ -139,8 +139,12 @@ class TrackRow(Base):
     set_id: Mapped[int] = mapped_column(ForeignKey("sets.id"), primary_key=True)
     position: Mapped[int] = mapped_column(primary_key=True)
     """Counted from 0."""
+    kind: Mapped[str]
+    """"track", "episode" or "unavailable"."""
     recording_id: Mapped[int | None] = mapped_column(ForeignKey("recordings.id"))
-    """None for a position whose recording SetLedger doesn't know."""
+    """The recording a track plays. None for any other kind."""
+    episode_title: Mapped[str | None]
+    """An episode's title, when it's known."""
     recording: Mapped[RecordingRow | None] = relationship(lazy="selectin")
 
 
@@ -307,7 +311,14 @@ class Archive:
             ]
             # One at a time, so each track is in the session when the next recording is looked up.
             for position, item in enumerate(items):
-                stored.tracks.append(TrackRow(position=position, recording=_recording(session, provider, item)))
+                stored.tracks.append(
+                    TrackRow(
+                        position=position,
+                        kind=_KINDS[type(item)],
+                        recording=_recording(session, provider, item),
+                        episode_title=item.title if isinstance(item, music_library.Episode) else None,
+                    )
+                )
 
     def sets(self, today: date) -> list[domain.Set]:
         """Every set, by set date and then venue, with its status on the given day."""
@@ -319,15 +330,25 @@ class Archive:
                     set_date=row.set_date,
                     theme=row.theme,
                     status=domain.status_on(row.set_date, today),
-                    tracks=tuple(_as_recording(track.recording) for track in row.tracks),
+                    tracks=tuple(_as_item(track) for track in row.tracks),
                 )
                 for row in rows
             ]
 
 
-def _as_recording(row: RecordingRow | None) -> domain.Recording | None:
-    if row is None:
-        return None
+_KINDS: dict[type, str] = {
+    music_library.Track: "track",
+    music_library.Episode: "episode",
+    music_library.UnavailableItem: "unavailable",
+}
+
+
+def _as_item(track: TrackRow) -> domain.Recording | domain.Episode | domain.Unavailable:
+    if track.kind == "episode":
+        return domain.Episode(track.episode_title)
+    if track.recording is None:
+        return domain.Unavailable()
+    row = track.recording
     return domain.Recording(
         id=row.id,
         title=row.title,

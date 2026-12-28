@@ -11,7 +11,7 @@ from typing import Protocol
 
 from setledger import domain
 from setledger.domain import SetName, Status, parse_set_name, status_on
-from setledger.music_library import MusicLibrary, Playlist, UnreadablePlaylist
+from setledger.music_library import MusicLibrary, Playlist, UnavailableItem, UnreadablePlaylist
 from setledger.storage import Archive
 
 
@@ -23,6 +23,19 @@ class ConfirmVenueNames:
     """New venue names, in alphabetical order."""
 
 
+@dataclass(frozen=True)
+class ReplaceUnavailable:
+    """Some of this set playlist's items aren't available in the provider. Will the DJ replace them before the next import?
+
+    If so, the set waits for the next import. If not, it's imported with those positions recorded as unavailable.
+    """
+
+    name: str
+    """The set playlist's name."""
+    positions: tuple[int, ...]
+    """The unavailable items' positions, counted from 1 as the DJ sees them."""
+
+
 class Asker(Protocol):
     """Puts an operation's questions to the DJ and gives back the answers."""
 
@@ -30,14 +43,9 @@ class Asker(Protocol):
         """The proposed names the DJ confirms as standard venue names."""
         ...
 
-
-@dataclass(frozen=True)
-class Reading:
-    """The import is reading a set playlist: the number-th of total, by its name."""
-
-    number: int
-    total: int
-    name: str
+    def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
+        """Whether the DJ will replace the set playlist's unavailable items before the next import."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -66,6 +74,21 @@ class ImportSummary:
     """Set playlists left out because they name a set the archive already holds from another playlist."""
     unreadable: tuple[Unreadable, ...] = ()
     """Set playlists left out because they couldn't be read, in the provider's order. The next import tries again."""
+    recorded_unavailable: tuple[str, ...] = ()
+    """Set playlists imported with items recorded as unavailable, because the DJ couldn't replace them."""
+    to_replace: tuple[str, ...] = ()
+    """Set playlists left out for the DJ to replace their unavailable items. The next import reads them again."""
+
+
+@dataclass(frozen=True)
+class Reading:
+    """The import is reading a set playlist: the number-th of total, by its name."""
+
+    number: int
+    total: int
+    name: str
+    so_far: ImportSummary
+    """What the import has done before this playlist, so a stop here can still say what it did."""
 
 
 def import_from_history(
@@ -114,28 +137,43 @@ def import_from_history(
     # the import rather than wait on every playlist left.
     imported: list[SetName] = []
     unreadable: list[Unreadable] = []
+    recorded_unavailable: list[str] = []
+    to_replace: list[str] = []
+
+    def summary() -> ImportSummary:
+        statuses = [status_on(name.set_date, today) for name in imported]
+        return ImportSummary(
+            performed=statuses.count(Status.PERFORMED),
+            planned=statuses.count(Status.PLANNED),
+            already_archived=sum(playlist.id in archived for playlist in owned),
+            changed_since_import=sum(
+                playlist.id in archived and archived[playlist.id] != playlist.change_marker for playlist in owned
+            ),
+            unconfirmed_venue=len(candidates) - len(in_known_venue),
+            duplicates=_names(duplicates),
+            set_already_archived=_names(set_already_archived),
+            unreadable=tuple(unreadable),
+            recorded_unavailable=tuple(recorded_unavailable),
+            to_replace=tuple(to_replace),
+        )
+
     for number, (name, playlist) in enumerate(new, start=1):
-        progress(Reading(number, len(new), playlist.name))
+        progress(Reading(number, len(new), playlist.name, summary()))
         try:
             items = library.items(playlist.id)
         except UnreadablePlaylist as error:
             unreadable.append(Unreadable(playlist.name, str(error)))
             continue
+        positions = tuple(position for position, item in enumerate(items, start=1) if isinstance(item, UnavailableItem))
+        if positions:
+            # An imported playlist isn't read again, so a set the DJ will mend waits until it's mended.
+            if ask.can_replace_unavailable(ReplaceUnavailable(playlist.name, positions)):
+                to_replace.append(playlist.name)
+                continue
+            recorded_unavailable.append(playlist.name)
         archive.add_set(library.provider, name, playlist, items)
         imported.append(name)
-    statuses = [status_on(name.set_date, today) for name in imported]
-    return ImportSummary(
-        performed=statuses.count(Status.PERFORMED),
-        planned=statuses.count(Status.PLANNED),
-        already_archived=sum(playlist.id in archived for playlist in owned),
-        changed_since_import=sum(
-            playlist.id in archived and archived[playlist.id] != playlist.change_marker for playlist in owned
-        ),
-        unconfirmed_venue=len(candidates) - len(in_known_venue),
-        duplicates=_names(duplicates),
-        set_already_archived=_names(set_already_archived),
-        unreadable=tuple(unreadable),
-    )
+    return summary()
 
 
 def _names(playlists: list[Playlist]) -> tuple[str, ...]:

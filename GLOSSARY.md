@@ -117,10 +117,10 @@ _Avoid_: Entry, song
 A music item with a title and one or more artists, at its place in a playlist or set. It plays one recording. Local files count as tracks.
 
 **Episode**:
-A podcast episode in a playlist. Episodes are left out of the track list.
+A podcast episode in a playlist. Episodes are left out of the track list. In the archive, its position is kept as an episode, with its title.
 
 **Unavailable item**:
-An item Spotify returns with no content, for example because it was removed. Left out of the track list. In the archive, its position is kept.
+An item Spotify returns with no content, for example because it was removed. Left out of the track list. On import, the DJ is asked whether they'll replace it in Spotify: if so, the set waits for the next import; if not, its position is kept in the archive, recorded as not available on Spotify.
 
 **Artists**:
 Every named artist credited on a track, in Spotify's order, joined with `, `. A local file's artist can have no name, and is left out.

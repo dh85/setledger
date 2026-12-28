@@ -12,9 +12,17 @@ from pathlib import Path
 import pytest
 from support import FakeMusicLibrary, made_up_track, set_playlist
 
-from setledger.domain import Status
+from setledger import domain
+from setledger.domain import Recording, Status, Unavailable
 from setledger.music_library import Artist, Episode, Item, SourceError, UnavailableItem
-from setledger.operations import ConfirmVenueNames, ImportSummary, Reading, import_from_history, sets
+from setledger.operations import (
+    ConfirmVenueNames,
+    ImportSummary,
+    Reading,
+    ReplaceUnavailable,
+    import_from_history,
+    sets,
+)
 from setledger.storage import Archive, StorageError, open_archive
 
 TODAY = date(2026, 12, 28)
@@ -23,13 +31,20 @@ TODAY = date(2026, 12, 28)
 class DJ:
     """Answers the import's questions as a test says, and records each question asked."""
 
-    def __init__(self, rejects: frozenset[str] = frozenset()) -> None:
+    def __init__(self, rejects: frozenset[str] = frozenset(), replaces: frozenset[str] = frozenset()) -> None:
         self.rejects = rejects
+        self.replaces = replaces
+        """The set playlists whose unavailable items the DJ can replace."""
         self.asked: list[ConfirmVenueNames] = []
+        self.asked_to_replace: list[ReplaceUnavailable] = []
 
     def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
         self.asked.append(question)
         return frozenset(question.names) - self.rejects
+
+    def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
+        self.asked_to_replace.append(question)
+        return question.name in self.replaces
 
 
 @pytest.fixture
@@ -49,7 +64,7 @@ def test_imports_each_set_playlist_with_its_tracks_in_playlist_order(archive: Ar
     import_from_history(archive, library, DJ(), TODAY)
 
     assert [
-        (found.venue, found.set_date, found.theme, [track.title for track in found.tracks if track])
+        (found.venue, found.set_date, found.theme, [track.title for track in _recordings(found)])
         for found in sets(archive, TODAY)
     ] == [
         ("DD Rock", date(2025, 10, 31), "Halloween", ["Thriller", "Zombie", "Ghost"]),
@@ -86,7 +101,7 @@ def test_a_recording_on_two_releases_is_one_recording_matched_by_its_isrc(archiv
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
     assert first == second
     assert first is not None
     assert first.isrc == "GBAAA2500001"
@@ -98,7 +113,7 @@ def test_a_recording_with_no_isrc_is_matched_by_its_provider_id(archive: Archive
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
     assert first == second
 
 
@@ -110,7 +125,7 @@ def test_different_recordings_stay_apart(archive: Archive) -> None:
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
     assert first is not None
     assert second is not None
     assert first.id != second.id
@@ -125,7 +140,7 @@ def test_artists_are_matched_by_provider_id_and_kept_in_credited_order(archive: 
     import_from_history(archive, library, DJ(), TODAY)
 
     [found] = sets(archive, TODAY)
-    duet_artists, solo_artists, other_artists = (recording.artists for recording in found.tracks if recording)
+    duet_artists, solo_artists, other_artists = (recording.artists for recording in _recordings(found))
     assert [artist.name for artist in duet_artists] == ["Artist A", "Artist B"]
     assert solo_artists == duet_artists[1:]
     assert other_artists[0].name == "Artist B"
@@ -141,7 +156,7 @@ def test_an_artist_with_no_provider_id_is_kept_by_name(archive: Archive) -> None
     import_from_history(archive, library, DJ(), TODAY)
 
     [found] = sets(archive, TODAY)
-    first, second = found.tracks
+    first, second = _recordings(found)
     assert first is not None
     assert second is not None
     assert [artist.name for artist in first.artists] == ["My Band", None]
@@ -161,7 +176,121 @@ def test_an_item_that_is_not_a_track_keeps_its_position(archive: Archive) -> Non
     import_from_history(archive, library, DJ(), TODAY)
 
     [found] = sets(archive, TODAY)
-    assert [track.title if track else None for track in found.tracks] == ["Intro", None, None, "Outro"]
+    assert [_described(track) for track in found.tracks] == [
+        "Intro",
+        "not available",
+        "episode: A podcast episode",
+        "Outro",
+    ]
+
+
+def _recordings(found: domain.Set) -> list[Recording]:
+    """The set's recordings, for a set where every position is a track."""
+    assert all(isinstance(track, Recording) for track in found.tracks)
+    return [track for track in found.tracks if isinstance(track, Recording)]
+
+
+def _described(item: Recording | domain.Episode | Unavailable) -> str:
+    match item:
+        case Recording():
+            return item.title
+        case domain.Episode():
+            return f"episode: {item.title}"
+        case Unavailable():
+            return "not available"
+
+
+def test_an_episode_with_no_title_is_kept_as_an_episode(archive: Archive) -> None:
+    import_from_history(archive, _library(("DD Rock 2025.01.07", [Episode(None)])), DJ(), TODAY)
+
+    [found] = sets(archive, TODAY)
+    assert found.tracks == (domain.Episode(None),)
+
+
+def test_the_dj_is_asked_about_a_set_playlists_unavailable_items_by_position(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Intro"), UnavailableItem(), made_up_track("Song"), UnavailableItem()]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
+    )
+    dj = DJ()
+
+    import_from_history(archive, library, dj, TODAY)
+
+    # Counted from 1, as the DJ sees them in the playlist.
+    assert dj.asked_to_replace == [ReplaceUnavailable("DD Rock 2025.01.07", positions=(2, 4))]
+
+
+def test_unavailable_items_the_dj_cannot_replace_are_recorded_as_not_available(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Intro"), UnavailableItem()]))
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    [found] = sets(archive, TODAY)
+    assert found.tracks[1] == Unavailable()
+    assert summary.performed == 1
+    assert summary.recorded_unavailable == ("DD Rock 2025.01.07",)
+
+
+def test_a_set_playlist_whose_unavailable_items_the_dj_will_replace_waits_for_the_next_import(
+    archive: Archive,
+) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Intro"), UnavailableItem()]))
+
+    summary = import_from_history(archive, library, DJ(replaces=frozenset({"DD Rock 2025.01.07"})), TODAY)
+
+    assert sets(archive, TODAY) == []
+    assert (summary.performed, summary.to_replace) == (0, ("DD Rock 2025.01.07",))
+
+
+def test_the_set_playlists_after_one_left_to_replace_are_still_imported(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [UnavailableItem()]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
+    )
+
+    import_from_history(archive, library, DJ(replaces=frozenset({"DD Rock 2025.01.07"})), TODAY)
+
+    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
+
+
+def test_a_set_playlist_is_imported_once_the_dj_has_replaced_its_unavailable_items(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Intro"), UnavailableItem()]))
+    import_from_history(archive, library, DJ(replaces=frozenset({"DD Rock 2025.01.07"})), TODAY)
+    library.playlist_items["playlist-DD Rock 2025.01.07"] = [made_up_track("Intro"), made_up_track("Replacement")]
+    dj = DJ()
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    [found] = sets(archive, TODAY)
+    assert [_described(track) for track in found.tracks] == ["Intro", "Replacement"]
+    assert (summary.performed, dj.asked_to_replace) == (1, [])
+
+
+def test_a_set_playlist_with_no_unavailable_items_asks_nothing_about_them(archive: Archive) -> None:
+    dj = DJ()
+
+    import_from_history(archive, _library(("DD Rock 2025.01.07", [made_up_track("Anthem")])), dj, TODAY)
+
+    assert dj.asked_to_replace == []
+
+
+def test_progress_carries_what_the_import_has_done_so_far(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.07 (Xmas)", [made_up_track("Other")]),
+        ("DD Rock 2025.01.14", []),
+        ("DD Rock 2025.01.21", [made_up_track("Anthem")]),
+        ("DD Rock 2025.01.28", [made_up_track("Anthem")]),
+    )
+    del library.playlist_items["playlist-DD Rock 2025.01.14"]
+    reported: list[Reading] = []
+
+    import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
+
+    # As the last playlist is read: the two before it are done, one imported and one unreadable.
+    so_far = reported[-1].so_far
+    assert (so_far.performed, [found.name for found in so_far.unreadable]) == (1, ["DD Rock 2025.01.14"])
+    assert so_far.duplicates == ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)")
 
 
 def test_importing_again_changes_nothing_and_asks_nothing(archive: Archive) -> None:
@@ -298,7 +427,10 @@ def test_tells_how_far_through_reading_set_playlists_it_is(archive: Archive) -> 
 
     import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
 
-    assert reported == [Reading(1, 2, "DD Rock 2025.01.07"), Reading(2, 2, "DD Rock 2025.01.14")]
+    assert [(now.number, now.total, now.name) for now in reported] == [
+        (1, 2, "DD Rock 2025.01.07"),
+        (2, 2, "DD Rock 2025.01.14"),
+    ]
 
 
 def test_tells_nothing_of_reading_when_there_is_nothing_new(archive: Archive) -> None:
@@ -360,7 +492,7 @@ def test_a_recording_keeps_its_details(archive: Archive) -> None:
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    [recording] = sets(archive, TODAY)[0].tracks
+    [recording] = _recordings(sets(archive, TODAY)[0])
     assert recording is not None
     assert (recording.title, recording.isrc, recording.duration_ms, recording.release_date) == (
         "Anthem",
@@ -378,7 +510,7 @@ def test_the_same_id_from_another_provider_is_another_recording_and_artist(archi
 
     import_from_history(archive, elsewhere, DJ(), TODAY)
 
-    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
     assert first is not None
     assert second is not None
     assert first.id != second.id
@@ -456,7 +588,7 @@ def test_a_recording_first_seen_without_its_isrc_keeps_one_identity_once_the_isr
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    recordings = [found.tracks[0] for found in sets(archive, TODAY)]
+    recordings = [_recordings(found)[0] for found in sets(archive, TODAY)]
     assert recordings[0] is not None
     assert len({recording.id for recording in recordings if recording}) == 1
     assert recordings[0].isrc == "GBAAA2500001"
@@ -471,7 +603,7 @@ def test_an_isrc_matches_however_it_is_written(archive: Archive, written: str) -
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
     assert first == second
 
 
@@ -483,7 +615,7 @@ def test_an_empty_isrc_matches_nothing(archive: Archive) -> None:
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
     assert first is not None
     assert second is not None
     assert first.id != second.id
@@ -552,7 +684,7 @@ def test_a_new_playlist_naming_an_archived_set_is_left_out_as_a_duplicate(archiv
     summary = import_from_history(archive, library, DJ(), TODAY)
 
     [found] = sets(archive, TODAY)
-    assert [track.title for track in found.tracks if track] == ["Anthem"]
+    assert [track.title for track in _recordings(found)] == ["Anthem"]
     assert (summary.already_archived, summary.duplicates, summary.set_already_archived) == (
         1,
         (),
@@ -607,10 +739,10 @@ def test_a_recording_seen_without_its_isrc_and_then_under_another_id_with_it_is_
     import_from_history(archive, library, DJ(), TODAY)
 
     archived = sets(archive, TODAY)
-    anthems = [found.tracks[0] for found in archived]
+    anthems = [_recordings(found)[0] for found in archived]
     assert len({anthem.id for anthem in anthems if anthem}) == 1
     assert {anthem.isrc for anthem in anthems if anthem} == {"GBAAA2500001"}
-    assert [track.title for track in archived[0].tracks if track] == ["Anthem", "Other Song"]
+    assert [track.title for track in _recordings(archived[0])] == ["Anthem", "Other Song"]
 
 
 def test_the_summary_counts_archived_set_playlists_that_have_changed_since_their_import(archive: Archive) -> None:

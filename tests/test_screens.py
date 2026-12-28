@@ -21,7 +21,7 @@ from support import (
 )
 
 from setledger import main, spotify_playlist
-from setledger.music_library import SourceError, UnreadablePlaylist
+from setledger.music_library import SourceError, UnavailableItem, UnreadablePlaylist
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
@@ -441,3 +441,138 @@ def test_import_summary_shows_why_a_set_playlist_could_not_be_read_on_one_line(
     main(["import"], library=library)
 
     assert capsys.readouterr().out.endswith('  "DD Rock 2020.01.07": Spotify said: not here\n')
+
+
+def test_the_dj_is_asked_whether_they_can_replace_a_set_playlists_unavailable_items(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(
+        set_playlist("DD Rock 2020.01.07"),
+        [made_up_track("Intro"), UnavailableItem(), made_up_track("Song"), UnavailableItem()],
+    )
+    library.add(set_playlist("DD Rock 2020.01.14"), [UnavailableItem()])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\ny\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        '"DD Rock 2020.01.07": items 2 and 4 aren\'t available on Spotify. '
+        "Will you replace them before the next import? [y/n] "
+        '"DD Rock 2020.01.14": item 1 isn\'t available on Spotify. '
+        "Will you replace it before the next import? [y/n] "
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Imported 1 set playlist with items recorded as not available on Spotify:\n"
+        '  "DD Rock 2020.01.07"\n'
+        "Left out 1 set playlist for you to replace its unavailable items, to import next time:\n"
+        '  "DD Rock 2020.01.14"\n'
+    )
+
+
+def test_unavailable_items_are_named_by_every_position(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [UnavailableItem(), UnavailableItem(), UnavailableItem()])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+
+    main(["import"], library=library)
+
+    assert "items 1, 2 and 3 aren't available on Spotify. Will you replace them" in capsys.readouterr().out
+
+
+def _stops_at_the_second(library: FakeMusicLibrary, error: BaseException) -> None:
+    """Three set playlists: the first imported, the second stopping the import, and the first left out as unreadable."""
+    library.add(set_playlist("DD Rock 2020.01.07"), [])
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.21"), [made_up_track("Anthem")])
+    del library.playlist_items["playlist-DD Rock 2020.01.07"]
+    library.reading_errors["playlist-DD Rock 2020.01.21"] = error
+
+
+def test_an_import_that_fails_part_way_shows_what_it_did_before_it_stopped(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    _stops_at_the_second(library, SourceError("could not reach Spotify: connection refused"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=library)
+
+    shown = capsys.readouterr()
+    assert shown.out == (
+        'Is "DD Rock" a standard venue name? [y/n] '
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Left out 1 set playlist that couldn't be read, to try again next time:\n"
+        '  "DD Rock 2020.01.07": no playlist playlist-DD Rock 2020.01.07\n'
+    )
+    assert shown.err.endswith(
+        "setledger import: error: could not reach Spotify: connection refused\n"
+        'Stopped at set playlist 3 of 3, "DD Rock 2020.01.21": the sets imported before it are kept, '
+        "and the next import carries on from there.\n"
+    )
+
+
+def test_an_import_stopped_with_ctrl_c_part_way_says_where_and_shows_what_it_did(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    _stops_at_the_second(library, KeyboardInterrupt())
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=library)
+
+    shown = capsys.readouterr()
+    assert shown.out.endswith("Imported 1 performed set and 0 planned sets.\n" + _UNREADABLE_FIRST)
+    assert shown.err.endswith(
+        "setledger import: error: stopped before the import finished\n"
+        'Stopped at set playlist 3 of 3, "DD Rock 2020.01.21": the sets imported before it are kept, '
+        "and the next import carries on from there.\n"
+    )
+
+
+_UNREADABLE_FIRST = (
+    "Left out 1 set playlist that couldn't be read, to try again next time:\n"
+    '  "DD Rock 2020.01.07": no playlist playlist-DD Rock 2020.01.07\n'
+)
+
+
+def test_an_import_with_no_answer_part_way_says_where_it_stopped(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2020.01.14"), [UnavailableItem()])
+    # The terminal closes at the question about the second playlist's unavailable item.
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    with pytest.raises(SystemExit):
+        main(["import"], library=library)
+
+    shown = capsys.readouterr()
+    assert shown.out.endswith("Imported 1 performed set and 0 planned sets.\n")
+    assert shown.err.endswith(
+        "setledger import: error: no answer\n"
+        'Stopped at set playlist 2 of 2, "DD Rock 2020.01.14": the sets imported before it are kept, '
+        "and the next import carries on from there.\n"
+    )
+
+
+def test_import_summary_for_several_set_playlists_left_to_replace(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [UnavailableItem()])
+    library.add(set_playlist("DD Rock 2020.01.14"), [UnavailableItem()])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\ny\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Left out 2 set playlists for you to replace their unavailable items, to import next time:\n"
+        '  "DD Rock 2020.01.07"\n'
+        '  "DD Rock 2020.01.14"\n'
+    )

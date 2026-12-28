@@ -5,9 +5,10 @@ import sys
 import unicodedata
 from collections.abc import Sequence
 from datetime import date
+from typing import NoReturn
 
 from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
-from setledger.operations import ConfirmVenueNames, ImportSummary, Reading, import_from_history
+from setledger.operations import ConfirmVenueNames, ImportSummary, Reading, ReplaceUnavailable, import_from_history
 from setledger.spotify import connect
 from setledger.storage import StorageError, open_archive
 
@@ -49,6 +50,17 @@ class _TerminalAsker:
             name for name in question.names if _yes(f'Is "{_one_line(name)}" a standard venue name? [y/n] ')
         )
 
+    def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
+        *before, last = [str(position) for position in question.positions]
+        if before:
+            items, are, them = f"items {', '.join(before)} and {last}", "aren't", "them"
+        else:
+            items, are, them = f"item {last}", "isn't", "it"
+        return _yes(
+            f'"{_one_line(question.name)}": {items} {are} available on Spotify. '
+            f"Will you replace {them} before the next import? [y/n] "
+        )
+
 
 def _yes(prompt: str) -> bool:
     """The DJ's yes or no, asking again until it's one of them."""
@@ -86,6 +98,17 @@ def _summary(summary: ImportSummary) -> list[str]:
     if summary.unreadable:
         lines.append(f"Left out {_playlists(len(summary.unreadable))} that couldn't be read, to try again next time:")
         lines.extend(f'  "{_one_line(found.name)}": {_one_line(found.reason)}' for found in summary.unreadable)
+    if summary.recorded_unavailable:
+        lines.append(
+            f"Imported {_playlists(len(summary.recorded_unavailable))} with items recorded as not available on Spotify:"
+        )
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.recorded_unavailable)
+    if summary.to_replace:
+        lines.append(
+            f"Left out {_playlists(len(summary.to_replace))} for you to replace "
+            f"{'its' if len(summary.to_replace) == 1 else 'their'} unavailable items, to import next time:"
+        )
+        lines.extend(f'  "{_one_line(name)}"' for name in summary.to_replace)
     if summary.duplicates:
         lines.append(
             f"Left out {_playlists(len(summary.duplicates))} naming the same set as another: "
@@ -138,23 +161,41 @@ def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> N
         with open_archive() as archive:
             summary = import_from_history(archive, library or connect(), _TerminalAsker(), date.today(), report)
     except (SourceError, StorageError) as error:
-        stopped = ""
-        if reading:
-            [at] = reading
-            stopped = (
-                f'Stopped at set playlist {at.number} of {at.total}, "{_one_line(at.name)}": the sets imported '
-                "before it are kept, and the next import carries on from there.\n"
-            )
-        command.exit(1, f"{command.prog}: error: {error}\n{stopped}")
+        _stop(command, 1, str(error), reading)
     except _NoAnswer:
-        command.exit(1, f"{command.prog}: error: no answer, so nothing was imported\n")
+        _stop(command, 1, "no answer", reading, before_reading="no answer, so nothing was imported")
     except KeyboardInterrupt:
         # 130, as for any command a shell sees stopped by Ctrl-C (128 plus SIGINT's 2).
-        command.exit(
-            130, f"{command.prog}: error: stopped before the import finished: any sets already imported are kept\n"
+        _stop(
+            command,
+            130,
+            "stopped before the import finished",
+            reading,
+            before_reading="stopped before the import finished: any sets already imported are kept",
         )
     for line in _summary(summary):
         print(line)
+
+
+def _stop(
+    command: argparse.ArgumentParser,
+    status: int,
+    reason: str,
+    reading: list[Reading],
+    before_reading: str | None = None,
+) -> NoReturn:
+    """Exit with the reason the import stopped. Once it's reading set playlists, say what it did and where it stopped."""
+    if not reading:
+        command.exit(status, f"{command.prog}: error: {before_reading or reason}\n")
+    [at] = reading
+    for line in _summary(at.so_far):
+        print(line)
+    command.exit(
+        status,
+        f"{command.prog}: error: {reason}\n"
+        f'Stopped at set playlist {at.number} of {at.total}, "{_one_line(at.name)}": the sets imported before it '
+        "are kept, and the next import carries on from there.\n",
+    )
 
 
 def spotify_playlist(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:

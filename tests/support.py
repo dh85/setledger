@@ -70,6 +70,8 @@ class FakeMusicLibrary:
         self.error = error
         # Raised by every read of a playlist's items, but not by listing playlists.
         self.reading_error: BaseException | None = None
+        # Raised by reading the items of the playlist with that ID.
+        self.reading_errors: dict[str, BaseException] = {}
 
     def add(self, playlist: Playlist, items: list[Item]) -> None:
         self.listed.append(playlist)
@@ -85,6 +87,8 @@ class FakeMusicLibrary:
             raise self.error
         if self.reading_error:
             raise self.reading_error
+        if playlist in self.reading_errors:
+            raise self.reading_errors[playlist]
         if playlist not in self.playlist_items:
             raise UnreadablePlaylist(f"no playlist {playlist}")
         return list(self.playlist_items[playlist])

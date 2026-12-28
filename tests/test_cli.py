@@ -426,3 +426,24 @@ def test_import_with_a_data_folder_it_cannot_make_exits_with_an_error(capsys: py
 
     assert exit_info.value.code == 1
     assert str(folder) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(SourceError("could not reach Spotify"), 1), (KeyboardInterrupt(), 130)],
+    ids=["error", "ctrl-c"],
+)
+def test_import_stopped_between_set_playlists_keeps_the_sets_before_it_and_exits_with_its_status(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException, status: int
+) -> None:
+    library = _set_library()
+    [*_, last] = library.playlists()
+    library.reading_errors[last.id] = error
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\n"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["import"], library=library)
+
+    assert exit_info.value.code == status
+    with open_archive() as archive:
+        assert len(sets(archive, date.today())) == len(library.playlists()) - 1

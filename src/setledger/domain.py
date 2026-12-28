@@ -65,10 +65,23 @@ class Recording:
 
 
 @dataclass(frozen=True)
+class Episode:
+    """A podcast episode at a position in a set."""
+
+    title: str | None
+    """None when it's unknown."""
+
+
+@dataclass(frozen=True)
+class Unavailable:
+    """A position whose item wasn't available in the provider when the set was imported, and the DJ couldn't replace."""
+
+
+@dataclass(frozen=True)
 class Set:
     venue: str
     set_date: date
     theme: str | None
     status: Status
-    tracks: tuple[Recording | None, ...]
-    """Each position's recording, in order. None for a position whose recording SetLedger doesn't know."""
+    tracks: tuple[Recording | Episode | Unavailable, ...]
+    """What was at each position, in order."""
