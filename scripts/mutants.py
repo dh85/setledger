@@ -8,13 +8,14 @@ retest only the mutants of what changed since:
 track, such as uv.lock or pyproject.toml, retests every mutant (see pyproject.toml).
 
 --changed is for quick feedback while working. It retests only the mutants of functions whose own code changed and
-those not caught last time, unless they're known to be harmless. It leaves a change to a test, a test helper, uv.lock or pyproject.toml for the next
---pull-request run, so it doesn't notice that a test no longer catches a mutant it used to.
+those not caught last time, unless they're known to be harmless. It leaves a change to a test, a test helper, uv.lock or
+pyproject.toml for the next --pull-request run, so it doesn't notice that a test no longer catches a mutant it used to.
 
 Both miss a mutant that another function's change let survive. The nightly run finds that.
 
 A mutant that takes too long counts as caught, but on a busy machine one that no test catches can take too long as well.
-So every run tests those again, few at a time, before counting them.
+So those are tested again, few at a time. That's slow, as most are stuck in a loop, so --changed only says how many there
+are, and leaves them for the next --pull-request run.
 
 Only one run goes at a time, as they share the mutants folder: with another going, this exits with status 75 at once.
 
@@ -90,6 +91,10 @@ UNTESTED = ROOT / "mutants" / "untested-changes.json"
 # catches them, so each runs every test it has.
 HARMLESS_LAST_TIME = ROOT / "mutants" / "harmless-last-time.json"
 
+# The mutants that took too long even when tested few at a time, with how long each took, which tells one run of a mutant
+# from another. Those not here are still to be tested again.
+CONFIRMED_TIMEOUTS = ROOT / "mutants" / "confirmed-timeouts.json"
+
 # What decides how mutmut mutates a file, besides the file: its settings and its version.
 MUTATION_SETTINGS = ("pyproject.toml", "uv.lock")
 
@@ -128,6 +133,7 @@ def keep_only_results(mutants: Path) -> None:
         SOURCES,
         UNTESTED,
         HARMLESS_LAST_TIME,
+        CONFIRMED_TIMEOUTS,
         *mutants.rglob("*.meta"),
         # A mutated copy, and the line spans mutmut keeps beside it, are worth keeping only alongside its results.
         *(copy for copy in unchanged if copy.with_name(copy.name + ".meta").exists()),
@@ -238,7 +244,7 @@ def forget_results(should_forget: Callable[[str, int], bool]) -> None:
 
 
 def timed_out() -> dict[str, float | None]:
-    """Each mutant that took too long, with how long it took, which tells one run of it from another."""
+    """Each mutant that took too long, with how long it took."""
     metas = [json.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "mutants").rglob("*.meta")]
     return {
         mutant: meta["durations_by_key"].get(mutant)
@@ -246,6 +252,11 @@ def timed_out() -> dict[str, float | None]:
         for mutant, code in meta["exit_code_by_key"].items()
         if code in TIMEOUT_CODES
     }
+
+
+def unconfirmed_timeouts() -> list[str]:
+    confirmed = json.loads(CONFIRMED_TIMEOUTS.read_text(encoding="utf-8")) if CONFIRMED_TIMEOUTS.exists() else {}
+    return [mutant for mutant, took in timed_out().items() if confirmed.get(mutant, ...) != took]
 
 
 def main() -> int:
@@ -290,17 +301,18 @@ def run() -> int:
             forget_results(lambda mutant, code: code in UNCAUGHT_CODES and mutant not in known)
         elif UNTESTED.exists() and stats.exists():
             take_up_what_was_left(stats)
-    already_timed_out = timed_out()
     # Taken before the run, so a file edited while it runs counts as changed next time.
     sources = source_digests()
     # Say why every mutant was retested, when a file mutmut can't track changed, since that run takes minutes.
     retested_all = [line.strip() for line in mutmut("run").splitlines() if "rerunning all mutants" in line]
     for line in retested_all:
         print(line)
-    suspects = [mutant for mutant, took in timed_out().items() if already_timed_out.get(mutant, ...) != took]
-    if suspects:
-        print(f"{len(suspects)} took too long: testing them again, {SUSPECTS_AT_ONCE} at a time")
-        mutmut("run", "--max-children", str(SUSPECTS_AT_ONCE), *suspects)
+    suspects = unconfirmed_timeouts()
+    if not options.changed:
+        if suspects:
+            print(f"{len(suspects)} took too long: testing them again, {SUSPECTS_AT_ONCE} at a time")
+            mutmut("run", "--max-children", str(SUSPECTS_AT_ONCE), *suspects)
+        CONFIRMED_TIMEOUTS.write_text(json.dumps(timed_out()), encoding="utf-8")
     # Only now: a run stopped part way must test the changes again. A --changed run that retested every mutant, because
     # another file mutmut can't track changed, has tested these changes too.
     if options.pull_request or retested_all:
@@ -339,6 +351,8 @@ def run() -> int:
         print(f"Every mutant was caught, apart from {len(missed)} known to be harmless.")
     if options.changed or options.pull_request:
         print("Only what changed was retested. main's nightly full run finds the rest.")
+    if options.changed and suspects:
+        print(f"{len(suspects)} took too long, so they may not be caught: --pull-request tests them again.")
     if options.changed and anything_left():
         print("Changes to tests or dependencies are left: run it with --pull-request before opening a pull request.")
     return int(failed)
