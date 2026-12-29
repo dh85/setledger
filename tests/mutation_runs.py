@@ -8,7 +8,8 @@ Two changes, each made only in a mutant's run, so ordinary test runs are as befo
 - The tests that killed a function's mutants last time run first. mutmut runs a mutant's tests fastest first and
   stops at the first failure, but the tests that catch a mutant tend to be the slow, specific ones, so most of a
   mutation run went on tests that pass before one fails. Only the order changes, never which tests run, so a
-  mutant's result is the same either way.
+  mutant's result is the same either way. A function that has moved goes by its name, as otherwise its mutants would
+  take many times as long in the next run (#135).
 
 scripts/mutants.py turns these on by setting SETLEDGER_MUTANT_KILLS to the file this run's kills are added to, and
 SETLEDGER_MUTANT_KILLERS to the file of the last run's, if there is one. Without them this does nothing.
@@ -39,6 +40,25 @@ def read_killers(text: str) -> dict[str, Counter[str]]:
         if test:
             killers[function][test] += 1
     return dict(killers)
+
+
+def kills_before(function: str, killers: dict[str, Counter[str]]) -> Counter[str]:
+    """How many of the function's mutants each test killed last time.
+
+    A function with no kills recorded may have moved from another module or class, so it goes by those of every function
+    of the same name, added together. One of those may be another function altogether. That can only make a run slower.
+    """
+    if function in killers:
+        return killers[function]
+    name = _name(function)
+    return sum((kills for other, kills in killers.items() if _name(other) == name), Counter())
+
+
+def _name(function: str) -> str:
+    """The function's own name, without its module, its class or any leading underscores."""
+    # mutmut names a function x_<name>, and a method xǁ<class>ǁ<name>.
+    mangled = function.rsplit(".", 1)[-1]
+    return mangled.rsplit("ǁ", 1)[-1].removeprefix("x_").lstrip("_")
 
 
 def killers_first(tests: list[str], killed_before: Counter[str]) -> list[str]:
@@ -74,7 +94,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     mutant = _mutant_under_test()
     if mutant is None:
         return
-    order = killers_first([item.nodeid for item in items], _killers.get(function_of(mutant), Counter()))
+    order = killers_first([item.nodeid for item in items], kills_before(function_of(mutant), _killers))
     position = {test: at for at, test in enumerate(order)}
     items.sort(key=lambda item: position[item.nodeid])
 

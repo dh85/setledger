@@ -2,7 +2,8 @@
 
 from collections import Counter
 
-from mutation_runs import function_of, killers_first, read_killers
+import pytest
+from mutation_runs import function_of, killers_first, kills_before, read_killers
 
 
 def test_a_mutant_is_known_by_its_function_whatever_its_number() -> None:
@@ -29,3 +30,56 @@ def test_a_function_with_no_kills_recorded_keeps_the_order_given() -> None:
 
     assert killers_first(tests, Counter()) == tests
     assert read_killers("") == {}
+
+
+def test_a_function_that_moved_module_goes_by_the_kills_recorded_before_it_moved() -> None:
+    killers = {"setledger.storage.x_songs": Counter({"test_a": 2})}
+
+    assert kills_before("setledger.storage.catalogue.x_songs", killers) == Counter({"test_a": 2})
+
+
+def test_a_function_with_kills_of_its_own_goes_by_those_alone() -> None:
+    killers = {
+        "setledger.operations.x_songs": Counter({"test_a": 2}),
+        "setledger.storage.catalogue.x_songs": Counter({"test_b": 1}),
+    }
+
+    assert kills_before("setledger.storage.catalogue.x_songs", killers) == Counter({"test_b": 1})
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("setledger.storage.x__recording", "setledger.storage.catalogue.x_recording"),
+        ("setledger.storage.xǁArchiveǁgroup_songs", "setledger.storage.catalogue.x_group_songs"),
+        ("setledger.operations.x_answer", "setledger.operations.xǁ_NearMissQueueǁ_answer"),
+    ],
+    ids=["made public", "a method made a function", "a function made a private method"],
+)
+def test_a_function_that_moved_is_known_whatever_its_class_and_leading_underscores(before: str, after: str) -> None:
+    assert kills_before(after, {before: Counter({"test_a": 2})}) == Counter({"test_a": 2})
+
+
+def test_the_kills_of_every_function_of_the_same_name_are_added_together() -> None:
+    killers = {
+        "setledger.operations.x_ungroup": Counter({"test_a": 1, "test_b": 2}),
+        "setledger.storage.xǁArchiveǁungroup": Counter({"test_b": 3}),
+        "setledger.operations.x_sets": Counter({"test_c": 5}),
+    }
+
+    assert kills_before("setledger.storage.catalogue.x_ungroup", killers) == Counter({"test_a": 1, "test_b": 5})
+
+
+def test_a_function_named_like_no_other_has_no_kills_to_go_by() -> None:
+    killers = {"setledger.operations.x_sets": Counter({"test_a": 1})}
+
+    assert kills_before("setledger.operations.x_songs", killers) == Counter()
+
+
+def test_a_special_method_goes_by_the_kills_of_the_same_special_method_only() -> None:
+    killers = {
+        "setledger.operations.xǁArtistNotFoundǁ__init__": Counter({"test_a": 1}),
+        "setledger.operations.x_init": Counter({"test_b": 1}),
+    }
+
+    assert kills_before("setledger.storage.archive.xǁArchiveǁ__init__", killers) == Counter({"test_a": 1})
