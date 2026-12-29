@@ -20,7 +20,8 @@ from support import archive_at, archive_from_before_songs
 
 import setledger
 from setledger.domain import Recording, UnknownTrack
-from setledger.storage import Base, StorageError, open_archive
+from setledger.storage import StorageError, open_archive
+from setledger.storage.models import Base
 
 
 def _backups(folder: Path) -> list[Path]:

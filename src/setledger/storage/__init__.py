@@ -1,0 +1,30 @@
+"""The archive's storage: SQLite through SQLAlchemy's typed ORM, with Alembic migrations run whenever it's opened.
+
+Songs, recordings and artists have SetLedger's own identity. Each provider's IDs for them are kept in their own tables, so a
+new provider needs no change to the schema.
+
+Archive is the whole interface: nothing outside this package imports its modules, except that Alembic and the schema's
+test need the tables. Archive opens every session and transaction, and passes its session to the functions that do the
+work, grouped by subject. There's no repository for each table, because storing one set can match, merge and group
+recordings across most of them, and that must all happen in one transaction or not at all.
+"""
+
+from setledger.storage.archive import (
+    Archive,
+    RecordingNotFound,
+    SongNotFound,
+    StorageError,
+    StoredSet,
+    default_path,
+    open_archive,
+)
+
+__all__ = [
+    "Archive",
+    "RecordingNotFound",
+    "SongNotFound",
+    "StorageError",
+    "StoredSet",
+    "default_path",
+    "open_archive",
+]
