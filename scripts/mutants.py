@@ -16,15 +16,19 @@ Both miss a mutant that another function's change let survive. The nightly run f
 A mutant that takes too long counts as caught, but on a busy machine one that no test catches can take too long as well.
 So every run tests those again, few at a time, before counting them.
 
+Only one run goes at a time, as they share the mutants folder: with another going, this exits with status 75 at once.
+
 Every run keeps .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
 (see tests/mutation_runs.py). That changes only the order tests run in, never a mutant's result.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tomllib
@@ -37,6 +41,9 @@ ROOT = Path(__file__).resolve().parent.parent
 HARMLESS = ROOT / "tests" / "harmless_mutants.toml"
 KILLERS = ROOT / ".mutant-killers.tsv"
 KILLS = ROOT / "mutants" / "kills.tsv"
+LOCK = ROOT / ".mutants.lock"
+# The exit status when another run is going: EX_TEMPFAIL, to try again later.
+BUSY = 75
 CAUGHT = {"killed", "timeout"}
 # mutmut's exit codes for a mutant no test caught, and for one stopped for taking too long.
 UNCAUGHT_CODES = {0, 5, 33}
@@ -88,9 +95,13 @@ MUTATION_SETTINGS = ("pyproject.toml", "uv.lock")
 
 
 def source_digests() -> dict[str, str]:
-    """The content hash of each source file and of mutmut's settings, by path from the project's folder."""
-    paths = [*sorted((ROOT / "src").rglob("*.py")), *(ROOT / name for name in MUTATION_SETTINGS)]
-    return {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+    """The content hash of each source file and of what decides how they're mutated, by path from the project's folder."""
+    paths = [*sorted((ROOT / "src").rglob("*.py")), ROOT / "uv.lock"]
+    digests = {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+    # Only mutmut's own table, so that a change to another tool's settings doesn't have every file mutated afresh.
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["mutmut"]
+    digests["pyproject.toml"] = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+    return digests
 
 
 def keep_only_results(mutants: Path) -> None:
@@ -238,6 +249,19 @@ def timed_out() -> dict[str, float | None]:
 
 
 def main() -> int:
+    # SQLite's lock works alike on every platform, and goes with the process however it ends.
+    with contextlib.closing(sqlite3.connect(LOCK, timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                raise
+            print("Another mutation run is going: they share the mutants folder, so run this once it's done.")
+            return BUSY
+        return run()
+
+
+def run() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     keeping = parser.add_mutually_exclusive_group()
     keeping.add_argument(
@@ -258,7 +282,11 @@ def main() -> int:
         keep_only_results(ROOT / "mutants")
         if options.changed and stats.exists():
             leave_for_later(stats)
-            known = json.loads(HARMLESS_LAST_TIME.read_text(encoding="utf-8")) if HARMLESS_LAST_TIME.exists() else []
+            known = (
+                set(json.loads(HARMLESS_LAST_TIME.read_text(encoding="utf-8")))
+                if HARMLESS_LAST_TIME.exists()
+                else set()
+            )
             forget_results(lambda mutant, code: code in UNCAUGHT_CODES and mutant not in known)
         elif UNTESTED.exists() and stats.exists():
             take_up_what_was_left(stats)

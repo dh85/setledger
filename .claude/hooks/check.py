@@ -16,6 +16,9 @@ from pathlib import Path
 # when a file mutmut can't track changed, can take minutes.
 MUTANTS_TIMEOUT = 480
 
+# scripts/mutants.py's exit status when another run is going. That run tests the changes, or the next stop does.
+MUTANTS_BUSY = 75
+
 CHECKS = (
     ("ruff", "check"),
     ("ruff", "format", "--check"),
@@ -78,6 +81,8 @@ def main() -> int:
                 "mutant when a file mutmut can't track changes, which can take longer: run it yourself.\n"
                 f"{output[-4000:]}"
             )
+        elif status == MUTANTS_BUSY:
+            print(output.strip())
         elif status:
             failures.append(f"$ uv run python scripts/mutants.py --changed\n{output[-4000:]}")
         else:

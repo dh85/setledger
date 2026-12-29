@@ -25,5 +25,5 @@ Superpowers' session-start message says to brainstorm first. In this repo the ta
 
 ## Hooks
 
-- **Stop** (`.claude/hooks/check.py`): when Python files, `pyproject.toml` or `uv.lock` have uncommitted changes, it runs the first four lines of the checks, then `scripts/mutants.py --changed` if an earlier mutation run left `mutants/`, and sends Claude back once if any fail.
+- **Stop** (`.claude/hooks/check.py`): when Python files, `pyproject.toml` or `uv.lock` have uncommitted changes, it runs the first four lines of the checks, then `scripts/mutants.py --changed` if an earlier mutation run left `mutants/` and none is going now, and sends Claude back once if any fail.
 - **PreToolUse** (`.claude/hooks/review.py`): sends Claude back once per commit, at `gh pr create` or `gh pr merge`, to do the review step. It checks the commit checked out, which is why you merge from the branch. It's a reminder, not proof that a review ran, and a command it doesn't recognise as `gh` gets past it (#54).
