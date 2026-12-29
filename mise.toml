@@ -10,3 +10,7 @@ run = "uv run python scripts/mutants.py"
 [tasks."mutants:changed"]
 description = "Retest only the mutants of what changed since the last mutation run: the check while working"
 run = "uv run python scripts/mutants.py --changed"
+
+[tasks."mutants:pull-request"]
+description = "Retest the mutants of what changed, or all of them if a dependency did, as a pull request's CI does"
+run = "uv run python scripts/mutants.py --pull-request"

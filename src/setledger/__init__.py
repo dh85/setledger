@@ -1,4 +1,6 @@
-"""SetLedger, a DJ's archive of sets: it imports set playlists into the archive, and prints a playlist's track list."""
+"""SetLedger, a DJ's archive of sets: it imports set playlists into the archive, answers questions about it in the DJ's
+own Claude, and prints a playlist's track list.
+"""
 
 import argparse
 import re
@@ -377,12 +379,22 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
     commands.add_parser("import", help="import your set playlists into the archive")
     ungrouping = commands.add_parser("ungroup", help="undo a grouping, making a recording its own song")
     ungrouping.add_argument("recording", type=int, help="the recording's number, as the import's summary gives it")
+    commands.add_parser("mcp", help="run the MCP server, for Claude Desktop or Claude Code to start")
     arguments = parser.parse_args(argv)
     if arguments.command == "import":
         _import(commands.choices["import"], library)
         return
     if arguments.command == "ungroup":
         _ungroup(ungrouping, arguments.recording)
+        return
+    if arguments.command == "mcp":
+        # Imported only here: the MCP SDK takes as long to import as all the rest, which every other command would wait for.
+        from setledger.mcp_server import make_server
+
+        try:
+            make_server().run()
+        except KeyboardInterrupt:
+            commands.choices["mcp"].exit(130)
         return
     try:
         items = (library or connect()).items(arguments.playlist)

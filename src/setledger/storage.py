@@ -640,10 +640,32 @@ class Archive:
             )
             return [(name, corrected) for name, corrected in rows if corrected is not None]
 
-    def sets(self, today: date) -> list[domain.Set]:
-        """Every set, by set date and then venue, with its status on the given day."""
+    def sets(
+        self,
+        today: date,
+        *,
+        venue: str | None = None,
+        since: date | None = None,
+        until: date | None = None,
+        theme: str | None = None,
+    ) -> list[domain.Set]:
+        """Every set meeting all the filters given, by set date and then venue, with its status on the given day.
+
+        The venue and theme are standard names, and the days since and until are both included.
+        """
+        wanted: list[ColumnElement[bool]] = []
+        if venue is not None:
+            wanted.append(VenueRow.name == venue)
+        if since is not None:
+            wanted.append(SetRow.set_date >= since)
+        if until is not None:
+            wanted.append(SetRow.set_date <= until)
+        if theme is not None:
+            wanted.append(SetRow.theme == theme)
         with self._session() as session:
-            rows = session.scalars(select(SetRow).join(SetRow.venue).order_by(SetRow.set_date, VenueRow.name))
+            rows = session.scalars(
+                select(SetRow).join(SetRow.venue).where(*wanted).order_by(SetRow.set_date, VenueRow.name)
+            )
             return [
                 domain.Set(
                     venue=row.venue.name,

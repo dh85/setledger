@@ -82,3 +82,17 @@ changes = [
         "song_of.update(dict.fromkeys(moving, ))",
     ],
 ]
+
+[[harmless]]
+reason = """The MCP SDK makes a Context itself when a call is given none, and only a tool that asks for its Context, \
+to log or report progress, could tell the two apart. None of SetLedger's tools does. Remove this once one does."""
+changes = [
+    [
+        "return await super().call_tool(name, arguments, context)",
+        "return await super().call_tool(name, arguments, None)",
+    ],
+    [
+        "return await super().call_tool(name, arguments, context)",
+        "return await super().call_tool(name, arguments, )",
+    ],
+]
