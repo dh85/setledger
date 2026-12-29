@@ -2544,7 +2544,7 @@ def test_a_streamed_track_with_no_id_or_isrc_is_the_first_added_of_several_recor
     assert played == original
 
 
-def test_a_streamed_track_with_an_unknown_id_is_not_matched_by_its_details(archive: Archive) -> None:
+def test_a_streamed_track_with_an_id_not_seen_before_is_not_matched_by_its_details(archive: Archive) -> None:
     library = _library(
         ("DD Rock 2025.01.07", [_streamed("original", None)]), ("DD Rock 2025.01.14", [_streamed("remake", None)])
     )
