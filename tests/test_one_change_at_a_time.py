@@ -1,6 +1,7 @@
 """Only one import or ungrouping runs on an archive at a time, whichever process starts it."""
 
 import re
+import time
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
@@ -66,6 +67,19 @@ def test_an_ungrouping_is_refused_while_an_import_runs_and_changes_nothing(archi
 
     assert recordings_of_its_song(archive, grouped.recording.id)[1] != []
     assert len(_backups(archive)) == backups
+
+
+def test_a_second_import_is_refused_at_once_not_left_waiting(archive: Archive) -> None:
+    waits: list[float] = []
+    with archive.hold():
+        # The shortest of three, so a pause of the machine's own doesn't count.
+        for _ in range(3):
+            started = time.monotonic()
+            with pytest.raises(ArchiveInUse):
+                import_from_history(archive, FakeMusicLibrary(), DJ(), TODAY)
+            waits.append(time.monotonic() - started)
+
+    assert min(waits) < 0.5
 
 
 def test_the_archive_can_be_changed_again_once_an_import_has_failed(archive: Archive) -> None:
