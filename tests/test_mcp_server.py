@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import sys
 from collections.abc import Buffer
 from datetime import date
@@ -158,8 +159,17 @@ def test_tells_claude_the_tools_only_read_the_archive() -> None:
         ("show_set", {"venue": "Made Up Venue", "set_date": "2025-10-31"}, ["Made Up Venue", "DD Rock", "Pepsi Blues"]),
         ("show_set", {"venue": "DD Rock", "set_date": "2025-11-01"}, ["DD Rock", "2025.11.01"]),
         ("show_set", {"venue": "DD Rock"}, ["set_date"]),
+        ("list_sets", {"song": "Anthem", "artist": "Artist A"}, ["artist, song", "venue, since, until, theme"]),
     ],
-    ids=["unknown venue", "unknown theme", "not a date", "a set at an unknown venue", "no such set", "no set date"],
+    ids=[
+        "unknown venue",
+        "unknown theme",
+        "not a date",
+        "a set at an unknown venue",
+        "no such set",
+        "no set date",
+        "filters it lacks",
+    ],
 )
 def test_a_refused_call_tells_claude_what_was_wrong(tool: str, arguments: dict[str, str], told: list[str]) -> None:
     message = _refusal(_call(tool, **arguments))
@@ -195,6 +205,29 @@ class _Answers(io.BytesIO):
         if self.getvalue().count(b"\n") == self.expected:
             self.stdin.close()
         return written
+
+
+class _CtrlC(_Answers):
+    """A terminal where the DJ presses Ctrl-C, and then Enter, once the server has answered."""
+
+    def write(self, data: Buffer) -> int:
+        signal.raise_signal(signal.SIGINT)
+        return super().write(data)
+
+
+def test_ctrl_c_stops_the_mcp_command_without_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    read_end, write_end = os.pipe()
+    with os.fdopen(read_end, encoding="utf-8") as stdin, os.fdopen(write_end, "wb") as sending:
+        sending.write(b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n')
+        sending.flush()
+        monkeypatch.setattr(sys, "stdin", stdin)
+        monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(_CtrlC(expected=1, stdin=sending)))
+
+        with pytest.raises(SystemExit) as stopped:
+            main(["mcp"])
+
+    # As for any command a shell sees stopped by Ctrl-C.
+    assert stopped.value.code == 130
 
 
 def test_the_mcp_command_serves_the_tools_over_stdin_and_stdout(monkeypatch: pytest.MonkeyPatch) -> None:

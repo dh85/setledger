@@ -391,7 +391,10 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
         # Imported only here: the MCP SDK takes as long to import as all the rest, which every other command would wait for.
         from setledger.mcp_server import make_server
 
-        make_server().run()
+        try:
+            make_server().run()
+        except KeyboardInterrupt:
+            commands.choices["mcp"].exit(130)
         return
     try:
         items = (library or connect()).items(arguments.playlist)

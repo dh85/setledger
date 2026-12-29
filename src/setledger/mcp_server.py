@@ -8,11 +8,12 @@ import contextlib
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 
 from setledger import domain, operations
 from setledger.domain import Status
@@ -78,9 +79,26 @@ def _asking() -> Generator[Archive]:
         raise ToolError(str(error)) from error
 
 
+class _Server(MCPServer):
+    """An MCP server that refuses an argument a tool doesn't have.
+
+    The SDK ignores one, so Claude could take every set for those that meet a filter that doesn't exist.
+    """
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        for tool in await self.list_tools():
+            known = tool.input_schema["properties"]
+            unknown = sorted(arguments.keys() - known.keys())
+            if tool.name == name and unknown:
+                raise ToolError(f"{name} has no argument {', '.join(unknown)}: it has {', '.join(known)}")
+        return await super().call_tool(name, arguments, context)
+
+
 def make_server(today: Callable[[], date] = date.today) -> MCPServer:
     """The MCP server, on the archive in the user's data folder. Today is asked for at each call, as it can run for days."""
-    server = MCPServer("setledger")
+    server = _Server("setledger")
     reads = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
     # The tools are coroutines, which the server runs one at a time on its event loop, so two calls made together never

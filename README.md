@@ -74,7 +74,7 @@ Before each import, and before the archive's schema is updated to a new version,
 
 ### Asking Claude about your sets
 
-SetLedger runs as a local MCP server, so you can ask about your archive in Claude Desktop or Claude Code, on the plan you already have. Import your sets first. Claude starts the server itself: you only tell it how, once. The server only reads the archive, and doesn't need your Spotify app's details. What Claude looks up, such as song titles, artists and set dates, goes to Anthropic as part of your conversation.
+SetLedger runs as a local MCP server, so you can ask about your archive in Claude Desktop or Claude Code, on the plan you already have. Import your sets first. Claude starts the server itself: you only tell it how, once. The server never changes your sets, though like any command it creates the archive, or updates it to a new version of SetLedger, when that's needed. It doesn't need your Spotify app's details. What Claude looks up, such as song titles, artists and set dates, goes to Anthropic as part of your conversation.
 
 You need two full paths:
 
