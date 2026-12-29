@@ -2,34 +2,22 @@
 
 import contextlib
 from collections.abc import Generator, Iterable, Sequence
-from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from sqlalchemy import ColumnElement, Engine, select
+from sqlalchemy import Engine
 from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import Session
 
 from setledger import domain, music_library
 from setledger.domain import NotASet, SetName
-from setledger.storage import backups, catalogue
+from setledger.storage import backups, catalogue, sets
 from setledger.storage import names as known_names
 from setledger.storage.database import StorageError, archive_engine, default_path
 from setledger.storage.migrate import migrate
-from setledger.storage.models import PlaylistRow, RecordingRow, SetRow, TrackRow, VenueRow
-
-
-@dataclass(frozen=True)
-class StoredSet:
-    """What storing a set did besides storing it."""
-
-    corrected: str | None
-    """The name its playlist is corrected to, when the playlist's own name doesn't name the set exactly: it waits to be
-    given in the provider. None when there's no correction."""
-    grouped: tuple[tuple[domain.Recording, domain.Recording], ...]
-    """Each new recording grouped automatically into another's song, with the recording it was grouped with."""
+from setledger.storage.sets import StoredSet
 
 
 def open_archive(path: Path | None = None) -> Archive:
@@ -129,12 +117,7 @@ class Archive:
     def has_set(self, name: SetName) -> bool:
         """Whether the archive already holds a set for the venue and set date."""
         with self._session() as session:
-            found = session.scalar(
-                select(SetRow.id)
-                .join(SetRow.venue)
-                .where(VenueRow.name == name.venue, SetRow.set_date == name.set_date)
-            )
-            return found is not None
+            return sets.has_set(session, name)
 
     def odd_name_answers(self, provider: str) -> dict[str, tuple[str, SetName | NotASet]]:
         """The DJ's answers about odd names, by the provider's ID for the playlist, with the name each was given for."""
@@ -151,10 +134,7 @@ class Archive:
     def playlist_change_markers(self, provider: str) -> dict[str, str]:
         """Each archived set's playlist, by the provider's ID, with its change marker when it was last read."""
         with self._session() as session:
-            rows = session.execute(
-                select(PlaylistRow.provider_id, PlaylistRow.change_marker).where(PlaylistRow.provider == provider)
-            )
-            return dict(rows.all())
+            return sets.playlist_change_markers(session, provider)
 
     def add_set(
         self, provider: str, name: SetName, playlist: music_library.Playlist, items: Sequence[music_library.Item]
@@ -163,24 +143,8 @@ class Archive:
 
         Each new recording that's one song automatically with a recording the archive holds is grouped into its song.
         """
-        corrected = None if playlist.name == name.playlist_name() else name.playlist_name()
-        grouped: list[tuple[RecordingRow, RecordingRow]] = []
         with self._session() as session, session.begin():
-            stored = _set_row(session, provider, name, items, grouped)
-            stored.playlists = [
-                PlaylistRow(
-                    provider=provider,
-                    provider_id=playlist.id,
-                    name=playlist.name,
-                    change_marker=playlist.change_marker,
-                    name_to_push=corrected,
-                )
-            ]
-            session.flush()
-            return StoredSet(
-                corrected=corrected,
-                grouped=tuple((catalogue.as_recording(new), catalogue.as_recording(found)) for new, found in grouped),
-            )
+            return sets.add_set(session, provider, name, playlist, items)
 
     def preview_set(
         self, provider: str, name: SetName, items: Sequence[music_library.Item]
@@ -191,9 +155,7 @@ class Archive:
         with self._session() as session:
             session.begin()
             try:
-                stored = _set_row(session, provider, name, items, [])
-                session.flush()
-                return tuple(_as_item(track) for track in stored.tracks)
+                return sets.preview_set(session, provider, name, items)
             finally:
                 session.rollback()
 
@@ -251,12 +213,7 @@ class Archive:
     def corrected_names(self) -> list[tuple[str, str]]:
         """Each playlist whose name SetLedger has corrected, by its name, with the name waiting to be given to it."""
         with self._session() as session:
-            rows = session.execute(
-                select(PlaylistRow.name, PlaylistRow.name_to_push)
-                .where(PlaylistRow.name_to_push.is_not(None))
-                .order_by(PlaylistRow.name)
-            )
-            return [(name, corrected) for name, corrected in rows if corrected is not None]
+            return sets.corrected_names(session)
 
     def sets(
         self,
@@ -271,88 +228,12 @@ class Archive:
 
         The venue and theme are standard names, and the days since and until are both included.
         """
-        wanted: list[ColumnElement[bool]] = []
-        if venue is not None:
-            wanted.append(VenueRow.name == venue)
-        if since is not None:
-            wanted.append(SetRow.set_date >= since)
-        if until is not None:
-            wanted.append(SetRow.set_date <= until)
-        if theme is not None:
-            wanted.append(SetRow.theme == theme)
         with self._session() as session:
-            rows = session.scalars(
-                select(SetRow).join(SetRow.venue).where(*wanted).order_by(SetRow.set_date, VenueRow.name)
-            )
-            return [
-                domain.Set(
-                    venue=row.venue.name,
-                    set_date=row.set_date,
-                    theme=row.theme,
-                    status=domain.status_on(row.set_date, today),
-                    tracks=tuple(_as_item(track) for track in row.tracks),
-                )
-                for row in rows
-            ]
+            return sets.sets(session, today, venue=venue, since=since, until=until, theme=theme)
 
     def placed_recordings(self) -> tuple[list[domain.Recording], list[domain.PlacedRecording]]:
         """Every recording, by identity, and every position in every set that holds one, the latest first: by set
         date, then venue, then position, each from the last.
         """
         with self._session() as session:
-            recordings = {recording.id: recording for recording in catalogue.plain_recordings(session)}
-            rows = session.execute(
-                select(VenueRow.name, SetRow.set_date, RecordingRow.id)
-                .select_from(TrackRow)
-                # Joined by their foreign keys.
-                .join(SetRow)
-                .join(VenueRow)
-                .join(RecordingRow)
-                .order_by(SetRow.set_date.desc(), VenueRow.name.desc(), TrackRow.position.desc())
-            )
-            placed = [
-                domain.PlacedRecording(venue, set_date, recordings[recording]) for venue, set_date, recording in rows
-            ]
-            return list(recordings.values()), placed
-
-
-def _set_row(
-    session: Session,
-    provider: str,
-    name: SetName,
-    items: Sequence[music_library.Item],
-    grouped: list[tuple[RecordingRow, RecordingRow]],
-) -> SetRow:
-    """A set added to the session with its items, its recordings and artists matched or added.
-
-    Each new recording grouped into another's song is added to grouped, with the recording it was grouped with.
-    """
-    venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
-    stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
-    session.add(stored)
-    # One at a time, so each track is in the session when the next recording is looked up.
-    for position, item in enumerate(items):
-        stored.tracks.append(
-            TrackRow(
-                position=position,
-                kind=_KINDS[type(item)],
-                recording=catalogue.recording(session, provider, item, grouped),
-                episode_title=item.title if isinstance(item, music_library.Episode) else None,
-            )
-        )
-    return stored
-
-
-_KINDS: dict[type, str] = {
-    music_library.Track: "track",
-    music_library.Episode: "episode",
-    music_library.UnavailableItem: "unknown",
-}
-
-
-def _as_item(track: TrackRow) -> domain.Recording | domain.Episode | domain.UnknownTrack:
-    if track.kind == "episode":
-        return domain.Episode(track.episode_title)
-    if track.recording is None:
-        return domain.UnknownTrack()
-    return catalogue.as_recording(track.recording)
+            return sets.placed_recordings(session)
