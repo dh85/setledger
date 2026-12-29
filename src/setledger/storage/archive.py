@@ -9,12 +9,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from sqlalchemy import (
-    ColumnElement,
-    Engine,
-    exists,
-    select,
-)
+from sqlalchemy import ColumnElement, Engine, exists, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import Session, aliased
@@ -22,30 +17,21 @@ from sqlalchemy.orm import Session, aliased
 from setledger import domain, music_library
 from setledger.domain import NotASet, SetName
 from setledger.storage import backups
-from setledger.storage.database import (
-    RecordingNotFound,
-    SongNotFound,
-    StorageError,
-    archive_engine,
-    default_path,
-)
+from setledger.storage import names as known_names
+from setledger.storage.database import RecordingNotFound, SongNotFound, StorageError, archive_engine, default_path
 from setledger.storage.migrate import migrate
 from setledger.storage.models import (
     ArtistIdRow,
     ArtistRow,
     CreditRow,
     KeptApartRow,
-    OddNameRow,
     PlaylistRow,
     RecordingIdRow,
     RecordingRow,
     SetRow,
     SongRow,
-    ThemeRow,
-    ThemeSpellingRow,
     TrackRow,
     VenueRow,
-    VenueSpellingRow,
 )
 
 
@@ -119,44 +105,40 @@ class Archive:
     def venue_names(self) -> set[str]:
         """Every standard venue name."""
         with self._session() as session:
-            return set(session.scalars(select(VenueRow.name)))
+            return known_names.venue_names(session)
 
     def add_venues(self, names: Iterable[str]) -> None:
         with self._session() as session, session.begin():
-            session.add_all(VenueRow(name=name) for name in names)
+            known_names.add_venues(session, names)
 
     def venue_spellings(self) -> dict[str, str]:
         """Each other spelling of a venue's name the DJ has resolved, with the venue's standard name."""
         with self._session() as session:
-            return {row.name: row.venue.name for row in session.scalars(select(VenueSpellingRow))}
+            return known_names.venue_spellings(session)
 
     def add_venue_spellings(self, spellings: Iterable[tuple[str, str]]) -> None:
         """Remember other spellings of venues' names, each with the standard name of a venue the archive holds."""
         with self._session() as session, session.begin():
-            for name, venue in spellings:
-                found = session.scalars(select(VenueRow).where(VenueRow.name == venue)).one()
-                session.add(VenueSpellingRow(name=name, venue=found))
+            known_names.add_venue_spellings(session, spellings)
 
     def theme_names(self) -> set[str]:
         """Every theme the DJ has confirmed."""
         with self._session() as session:
-            return set(session.scalars(select(ThemeRow.name)))
+            return known_names.theme_names(session)
 
     def add_themes(self, names: Iterable[str]) -> None:
         with self._session() as session, session.begin():
-            session.add_all(ThemeRow(name=name) for name in names)
+            known_names.add_themes(session, names)
 
     def theme_spellings(self) -> dict[str, str]:
         """Each other spelling of a theme the DJ has resolved, with the theme."""
         with self._session() as session:
-            return {row.name: row.theme.name for row in session.scalars(select(ThemeSpellingRow))}
+            return known_names.theme_spellings(session)
 
     def add_theme_spellings(self, spellings: Iterable[tuple[str, str]]) -> None:
         """Remember other spellings of themes, each with a theme the DJ has confirmed."""
         with self._session() as session, session.begin():
-            for name, theme in spellings:
-                found = session.scalars(select(ThemeRow).where(ThemeRow.name == theme)).one()
-                session.add(ThemeSpellingRow(name=name, theme=found))
+            known_names.add_theme_spellings(session, spellings)
 
     def has_set(self, name: SetName) -> bool:
         """Whether the archive already holds a set for the venue and set date."""
@@ -171,28 +153,14 @@ class Archive:
     def odd_name_answers(self, provider: str) -> dict[str, tuple[str, SetName | NotASet]]:
         """The DJ's answers about odd names, by the provider's ID for the playlist, with the name each was given for."""
         with self._session() as session:
-            return {
-                row.provider_id: (row.name, _odd_name_answer(row))
-                for row in session.scalars(select(OddNameRow).where(OddNameRow.provider == provider))
-            }
+            return known_names.odd_name_answers(session, provider)
 
     def remember_odd_names(
         self, provider: str, answers: Iterable[tuple[music_library.Playlist, SetName | NotASet]]
     ) -> None:
         """Keep the DJ's answers about odd names, each in place of any earlier one about the same playlist."""
         with self._session() as session, session.begin():
-            for playlist, answer in answers:
-                row = session.scalars(
-                    select(OddNameRow).where(OddNameRow.provider == provider, OddNameRow.provider_id == playlist.id)
-                ).one_or_none()
-                if row is None:
-                    row = OddNameRow(provider=provider, provider_id=playlist.id)
-                    session.add(row)
-                row.name = playlist.name
-                if isinstance(answer, SetName):
-                    row.venue, row.set_date, row.theme = answer.venue, answer.set_date, answer.theme
-                else:
-                    row.venue, row.set_date, row.theme = None, None, None
+            known_names.remember_odd_names(session, provider, answers)
 
     def playlist_change_markers(self, provider: str) -> dict[str, str]:
         """Each archived set's playlist, by the provider's ID, with its change marker when it was last read."""
@@ -492,12 +460,6 @@ def _group(session: Session, first: RecordingRow, second: RecordingRow) -> bool:
     session.flush()
     session.delete(session.get_one(SongRow, other))
     return True
-
-
-def _odd_name_answer(row: OddNameRow) -> SetName | NotASet:
-    if row.venue is None or row.set_date is None:
-        return NotASet()
-    return SetName(venue=row.venue, set_date=row.set_date, theme=row.theme)
 
 
 _KINDS: dict[type, str] = {

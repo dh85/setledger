@@ -4,13 +4,7 @@ import sqlite3
 from pathlib import Path
 
 import platformdirs
-from sqlalchemy import (
-    URL,
-    Connection,
-    Engine,
-    create_engine,
-    event,
-)
+from sqlalchemy import URL, Connection, Engine, create_engine, event
 
 
 def default_path() -> Path:
