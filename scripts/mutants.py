@@ -1,4 +1,4 @@
-"""Run every mutation test from a clean start, and fail on any mutant that isn't caught or known to be harmless.
+"""Run the mutation tests, and fail on any mutant that isn't caught or known to be harmless.
 
 mutmut keeps a mutant's result until its own function changes, but a change to one function can let a mutant of
 another survive, so this deletes the results first. With --changed it keeps them, and mutmut retests only the mutants
@@ -116,7 +116,9 @@ def main() -> int:
     if not failed:
         print(f"Every mutant was caught, apart from {len(missed)} known to be harmless.")
     if changed:
-        print("Only what changed was retested. Run this without --changed before opening a pull request.")
+        print(
+            "Only what changed was retested. A full run finds the rest: before opening a pull request, and main's nightly."
+        )
     return int(failed)
 
 

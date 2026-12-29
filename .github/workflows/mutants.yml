@@ -2,6 +2,9 @@ name: Mutation tests
 
 # A pull request retests only what it changed, starting from main's last full run (#108). The nightly full run on
 # main catches what that can miss, such as a change to one function that lets another function's mutant survive.
+# While it fails, pull requests start from the last night it passed, so they retest more until main is fixed. GitHub
+# reports a failed scheduled run to whoever last changed the schedule, and turns the schedule off after 60 days in
+# which nothing happens in the repository.
 on:
   pull_request:
   schedule:
@@ -32,13 +35,14 @@ jobs:
           key: mutant-killers-${{ github.run_id }}
           restore-keys: mutant-killers-
       # The results of main's last full run that passed. A pull request can read its base branch's caches. With none,
-      # for example once GitHub has evicted them, --changed runs every mutant.
+      # for example once GitHub has evicted them, --changed runs every mutant. They're kept by uv.lock, so a change of
+      # mutmut, which might read another version's results wrongly, starts afresh.
       - if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: mutants
-          key: mutants-full-${{ github.run_id }}
-          restore-keys: mutants-full-
+          key: mutants-full-${{ hashFiles('uv.lock') }}-${{ github.run_id }}
+          restore-keys: mutants-full-${{ hashFiles('uv.lock') }}-
       - run: uv run python scripts/mutants.py ${{ github.event_name == 'pull_request' && '--changed' || '' }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && hashFiles('.mutant-killers.tsv') != ''
@@ -50,4 +54,4 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: mutants
-          key: mutants-full-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mutants-full-${{ hashFiles('uv.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
