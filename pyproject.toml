@@ -74,6 +74,9 @@ source_paths = ["src/"]
 # Alembic loads migrations by path, so mutmut can't tell which tests run them. Their check is instead
 # tests/test_storage.py, which fails when the models and the latest migration disagree.
 do_not_mutate = ["src/setledger/migrations/*"]
+# Changing only a string's case is mostly harmless, as in SQL, and mutmut also changes every string's text, so a string no
+# test checks is still found.
+disable_mutation_types = ["string.lower", "string.upper"]
 # mutmut runs tests itself, many times over, so it needs one process and a fixed order.
 # Warnings stay warnings there: as errors, they break mutmut's forked test runs and caught mutants show as suspicious.
 pytest_add_cli_args = ["-n", "0", "-p", "no:randomly", "-W", "default"]
