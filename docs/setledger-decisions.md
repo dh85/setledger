@@ -38,7 +38,7 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
 
 ## Songs and recordings
 
-16. **There are two levels of sameness: recordings and songs.** A recording has SetLedger's own identity, matched through its ISRC, or through a provider's ID (Spotify's first) when it has no ISRC. A local file is its own recording. A song groups recordings, and a cover or a live version is a different song from the original. SetLedger only asks when it's genuinely uncertain:
+16. **There are two levels of sameness: recordings and songs.** A recording has SetLedger's own identity. A provider's ID (Spotify's first) that SetLedger has seen before always means the same recording, even if the provider later gives it another ISRC. An ID it hasn't seen is matched through its ISRC. A local file is its own recording. A song groups recordings, and a cover or a live version is a different song from the original. SetLedger only asks when it's genuinely uncertain:
     - a recording with no similar recording is its own song, without a question;
     - titles and artists that are identical once standard version suffixes ("Remastered", "Radio Edit", "Extended Mix") are removed are grouped automatically, and listed in a summary the DJ can undo;
     - live versions and covers are never grouped;

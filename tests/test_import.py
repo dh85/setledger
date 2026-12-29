@@ -116,10 +116,9 @@ def test_a_recording_with_no_isrc_is_matched_by_its_provider_id(archive: Archive
 
 
 def test_different_recordings_stay_apart(archive: Archive) -> None:
-    library = _library(
-        ("DD Rock 2025.01.07", [dataclasses.replace(made_up_track("Anthem", "Artist A"), isrc="GBAAA2500001")]),
-        ("Pepsi Blues 2025.01.08", [dataclasses.replace(made_up_track("Anthem", "Artist A"), isrc="GBAAA2500002")]),
-    )
+    original = dataclasses.replace(made_up_track("Anthem", "Artist A"), id="original-anthem", isrc="GBAAA2500001")
+    remake = dataclasses.replace(original, id="remade-anthem", isrc="GBAAA2500002")
+    library = _library(("DD Rock 2025.01.07", [original]), ("Pepsi Blues 2025.01.08", [remake]))
 
     import_from_history(archive, library, DJ(), TODAY)
 
@@ -1546,6 +1545,51 @@ def test_a_recording_first_seen_without_its_isrc_keeps_one_identity_once_the_isr
     assert recordings[0] is not None
     assert len({recording.id for recording in recordings if recording}) == 1
     assert recordings[0].isrc == "GBAAA2500001"
+
+
+def test_a_known_provider_id_keeps_its_recording_when_its_new_isrc_is_another_recordings(archive: Archive) -> None:
+    ballad = dataclasses.replace(made_up_track("Ballad", "Artist B"), isrc="GBAAA2500002")
+    anthem = dataclasses.replace(made_up_track("Anthem", "Artist A"), isrc="GBAAA2500001")
+    library = _library(
+        ("DD Rock 2025.01.07", [ballad]),
+        ("DD Rock 2025.01.14", [anthem]),
+        ("DD Rock 2025.01.21", [dataclasses.replace(anthem, isrc="GBAAA2500002")]),
+        ("DD Rock 2025.01.28", [ballad]),
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    played = [_recordings(found)[0] for found in sets(archive, TODAY)]
+    assert [(recording.title, recording.isrc) for recording in played if recording] == [
+        ("Ballad", "GBAAA2500002"),
+        ("Anthem", "GBAAA2500001"),
+        ("Anthem", "GBAAA2500001"),
+        ("Ballad", "GBAAA2500002"),
+    ]
+    # Nothing is reported: the set is stored as played, so there's nothing for the DJ to do.
+    assert summary == ImportSummary(
+        performed=4, planned=0, already_archived=0, unconfirmed_venue=(), duplicates=(), changed_since_import=0
+    )
+
+
+def test_a_known_provider_id_keeps_its_recording_when_its_new_isrc_is_no_recordings(archive: Archive) -> None:
+    single = dataclasses.replace(made_up_track("Anthem", "Artist A"), id="single-anthem", isrc="GBAAA2500001")
+    album = dataclasses.replace(single, id="album-anthem")
+    library = _library(
+        ("DD Rock 2025.01.07", [single]),
+        ("DD Rock 2025.01.14", [album]),
+        ("DD Rock 2025.01.21", [dataclasses.replace(single, isrc="GBAAA2500002")]),
+        ("DD Rock 2025.01.28", [album]),
+        ("DD Rock 2025.02.04", [dataclasses.replace(single, isrc=None)]),
+        # The first ISRC is still the recording's, for an ID that hasn't been seen.
+        ("DD Rock 2025.02.11", [dataclasses.replace(single, id="compilation-anthem")]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    [anthem] = _song_recordings(archive)
+    assert anthem.isrc == "GBAAA2500001"
+    assert [_recordings(found) for found in sets(archive, TODAY)] == [[anthem]] * 6
 
 
 @pytest.mark.parametrize("written", ["gbaaa2500001", " GBAAA2500001 "])
