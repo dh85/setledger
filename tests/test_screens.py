@@ -22,7 +22,7 @@ from support import (
     set_playlist,
 )
 
-from setledger import main, spotify_playlist
+from setledger.cli.main import main, spotify_playlist
 from setledger.music_library import Artist, Episode, SourceError, UnavailableItem, UnreadableListing, UnreadablePlaylist
 from setledger.operations import (
     DateRangeReversed,

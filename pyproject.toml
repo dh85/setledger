@@ -17,8 +17,8 @@ dependencies = [
 ]
 
 [project.scripts]
-setledger = "setledger:main"
-spotify-playlist = "setledger:spotify_playlist"
+setledger = "setledger.cli.main:main"
+spotify-playlist = "setledger.cli.main:spotify_playlist"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]

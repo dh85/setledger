@@ -2,6 +2,7 @@ import dataclasses
 import io
 import json
 import stat
+import subprocess
 import sys
 from datetime import date
 from importlib.metadata import entry_points
@@ -25,7 +26,7 @@ from support import (
     set_playlist,
 )
 
-from setledger import main, spotify_playlist
+from setledger.cli.main import main, spotify_playlist
 from setledger.domain import Recording, Status
 from setledger.music_library import Artist, Episode, Item, SourceError, Track, UnavailableItem
 from setledger.operations import corrected_names, sets
@@ -303,8 +304,17 @@ def test_old_command_errors_exit_with_their_code(
 def test_both_commands_are_installed() -> None:
     commands = {command.name: command.value for command in entry_points(group="console_scripts")}
 
-    assert commands["setledger"] == "setledger:main"
-    assert commands["spotify-playlist"] == "setledger:spotify_playlist"
+    assert commands["setledger"] == "setledger.cli.main:main"
+    assert commands["spotify-playlist"] == "setledger.cli.main:spotify_playlist"
+
+
+def test_importing_the_domain_loads_neither_spotify_nor_the_database() -> None:
+    """In a fresh process, as the tests themselves have already imported everything."""
+    script = "import sys, setledger.domain; print(*sorted({'spotipy', 'sqlalchemy'} & sys.modules.keys()))"
+
+    ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+
+    assert ran.stdout.split() == []
 
 
 def _set_library() -> FakeMusicLibrary:
