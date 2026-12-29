@@ -1,9 +1,9 @@
 """Run every mutation test from a clean start, and fail on any mutant that isn't caught or known to be harmless.
 
-mutmut can reuse out-of-date results, for example after a change to tests/support.py, so this deletes them first.
-With --changed it keeps them, and mutmut retests only the mutants of functions that changed since, or every mutant
-when a file it can't track changed (see pyproject.toml). That's quick feedback while working, not the check: a change
-to one function can let a mutant of another survive, and only a full run finds that. The full run is the check.
+mutmut keeps a mutant's result until its own function changes, but a change to one function can let a mutant of
+another survive, so this deletes the results first. With --changed it keeps them, and mutmut retests only the mutants
+of functions that changed since, or every mutant when a file it can't track changed (see pyproject.toml). That's
+quick feedback while working, not the check: only a full run finds a mutant another function's change let survive.
 
 Either way it keeps .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
 (see tests/mutation_runs.py). That changes only the order tests run in, never a mutant's result.
@@ -64,6 +64,10 @@ def main() -> int:
     if not changed:
         shutil.rmtree(ROOT / "mutants", ignore_errors=True)
     mutmut("run")
+    # A mutant's run stopped for taking too long leaves its temporary folder behind (see tests/mutation_runs.py).
+    shutil.rmtree(ROOT / "mutants" / "tmp", ignore_errors=True)
+    # Under --changed, kills.tsv keeps the earlier runs' kills too, so it grows until the next full run. That only
+    # weights the order tests run in towards tests that have killed more.
     if KILLS.exists():
         shutil.copyfile(KILLS, KILLERS)
 

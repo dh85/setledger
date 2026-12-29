@@ -83,7 +83,8 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     mutant = _mutant_under_test()
     if mutant is None or not report.failed:
         return
-    # Each mutant runs in its own process, so every kill is one short line added at the end, which no other
-    # process's line can interleave with.
+    # Each mutant runs in its own process, so every kill is one short line added at the end. On macOS and Linux,
+    # where mutation runs happen, no other process's line can interleave with it. Elsewhere one might, which would
+    # only muddle the order tests run in.
     with Path(os.environ[KILLS]).open("a", encoding="utf-8") as kills:
         kills.write(f"{function_of(mutant)}\t{report.nodeid}\n")
