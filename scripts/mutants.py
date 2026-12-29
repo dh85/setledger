@@ -1,8 +1,11 @@
 """Run every mutation test from a clean start, and fail on any mutant that isn't caught or known to be harmless.
 
 mutmut can reuse out-of-date results, for example after a change to tests/support.py, so this always deletes them.
+What it keeps is .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
+(see tests/mutation_runs.py). That changes only the order tests run in, never a mutant's result.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -13,6 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HARMLESS = ROOT / "tests" / "harmless_mutants.toml"
+KILLERS = ROOT / ".mutant-killers.tsv"
+KILLS = ROOT / "mutants" / "kills.tsv"
 CAUGHT = {"killed", "timeout"}
 
 # The lines a mutant removes and the lines it puts in their place.
@@ -21,7 +26,11 @@ type Change = tuple[str, str]
 
 def mutmut(*arguments: str) -> str:
     command = [sys.executable, "-m", "mutmut", *arguments]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
+    # The variables are inherited by mutmut's test processes, where tests/mutation_runs.py reads them.
+    environment = os.environ | {"SETLEDGER_MUTANT_KILLS": str(KILLS)}
+    if KILLERS.exists():
+        environment["SETLEDGER_MUTANT_KILLERS"] = str(KILLERS)
+    result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, check=False)
     if result.returncode:
         raise SystemExit(f"mutmut {arguments[0]} failed:\n{(result.stdout + result.stderr)[-4000:]}")
     return result.stdout
@@ -42,6 +51,8 @@ def harmless_changes() -> set[Change]:
 def main() -> int:
     shutil.rmtree(ROOT / "mutants", ignore_errors=True)
     mutmut("run")
+    if KILLS.exists():
+        shutil.copyfile(KILLS, KILLERS)
 
     lines = [line.strip() for line in mutmut("results", "--all", "true").splitlines() if ": " in line]
     results = dict(line.rsplit(": ", 1) for line in lines)
