@@ -1,9 +1,10 @@
 """SetLedger's domain model: sets, venues, songs, recordings and artists, in SetLedger's own terms. It depends on nothing."""
 
+import calendar
 import functools
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from difflib import SequenceMatcher
@@ -111,6 +112,35 @@ class Recording:
     """Whether it's a local file, which the DJ can link to a song."""
 
 
+def released_from(release_date: str | None) -> date | None:
+    """The first day a release date can mean: a year's or month's first day when that's all the provider knew. None when
+    there's no date, or an impossible one, such as the year 0000.
+    """
+    if release_date is None:
+        return None
+    try:
+        # Completed with as much of a month and day as it lacks.
+        return date.fromisoformat(release_date + "-01-01"[len(release_date) - len("YYYY") :])
+    except ValueError:
+        return None
+
+
+def months_before(day: date, months: int) -> date:
+    """The same day of the month that many months earlier, or that month's last day if it's shorter. The first day there
+    is, when that's before it.
+    """
+    year, month = divmod(day.year * 12 + day.month - 1 - months, 12)
+    if year < date.min.year:
+        return date.min
+    return date(year, month + 1, min(day.day, calendar.monthrange(year, month + 1)[1]))
+
+
+def earliest_release(release_dates: Iterable[str | None]) -> str | None:
+    """The earliest of the release dates, the first given if several mean the same day. None when none is a date."""
+    dated = [(day, written) for written in release_dates if (day := released_from(written)) is not None]
+    return min(dated, key=lambda found: found[0])[1] if dated else None
+
+
 @dataclass(frozen=True)
 class Episode:
     """A podcast episode at a position in a set."""
@@ -135,6 +165,24 @@ class Set:
     status: Status
     tracks: tuple[Recording | Episode | UnknownTrack, ...]
     """What was at each position, in order."""
+
+
+@dataclass(frozen=True)
+class PlacedRecording:
+    """A recording at a position in a set."""
+
+    venue: str
+    set_date: date
+    recording: Recording
+
+
+@dataclass(frozen=True)
+class Song:
+    id: int
+    """SetLedger's own identity for the song."""
+    title: str
+    artists: tuple[Artist, ...]
+    """Every artist credited on any of its recordings."""
 
 
 def repeated_songs(

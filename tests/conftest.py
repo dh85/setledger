@@ -23,6 +23,7 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pat
         "USERPROFILE",
         "XDG_CACHE_HOME",
         "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
         "LOCALAPPDATA",
         "WIN_PD_OVERRIDE_LOCAL_APPDATA",
     ):
@@ -31,6 +32,8 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pat
     assert cache.is_relative_to(tmp_path), f"the token cache would be {cache}, outside the test's folder"
     data = platformdirs.user_data_path("setledger")
     assert data.is_relative_to(tmp_path), f"the archive would be in {data}, outside the test's folder"
+    config = platformdirs.user_config_path("setledger")
+    assert config.is_relative_to(tmp_path), f"the settings would be in {config}, outside the test's folder"
 
     def no_browser(*_: object, **__: object) -> bool:
         raise AssertionError("a test tried to open a browser")

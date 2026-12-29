@@ -2,7 +2,7 @@
 
 A DJ's archive of performed sets, and a planner for new ones that avoids repeats and keeps sets fresh. Spotify is the first provider. It also turns a playlist into a track list of now-playing lines for display as TextMeshPro rich text.
 
-The track list, a first import of set playlists into the archive, and asking Claude to list and show sets exist in the code so far. The rest is agreed in `docs/setledger-decisions.md` but not yet built.
+The track list, a first import of set playlists into the archive, and asking Claude about sets, songs and plays exist in the code so far. The rest is agreed in `docs/setledger-decisions.md` but not yet built.
 
 ## Language
 
@@ -107,16 +107,20 @@ A song in a planned set that is also in one of the venue's eight most recent per
 **Fresh**:
 A song not played recently at any venue. The longer since it was last played, the fresher it is.
 
+**Play**:
+One time a song was played in a performed set, whichever of its recordings it was. A song played twice in one set is two plays. It's a play for every artist credited on the song.
+_Avoid_: Listen, stream
+
 **Unplayed**:
-A song the DJ has never played in any set, however old it is.
+A song the DJ has never played in any set, however old it is. One in a planned set is unplayed until that set is performed.
 _Avoid_: New (ambiguous: say unplayed or new release)
 
 **New release**:
-A song first released recently.
+A song first released recently, by the earliest release of any of its recordings, so an old song on a new compilation isn't one.
 _Avoid_: New
 
 **Rediscovery**:
-A fresh song the DJ has played before.
+A fresh song the DJ has played before. The longer since it was last played at any venue, the better a rediscovery it is.
 
 **Mainstream**:
 A song widely known to the public, by how many people listen to it overall.
