@@ -1,9 +1,13 @@
 """Restoring a backup: the list to choose from, putting one back, and refusing one that can't be."""
 
+import _thread
 import contextlib
 import re
 import shutil
+import signal
 import sqlite3
+import threading
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
 from functools import partial
@@ -249,3 +253,41 @@ def test_an_archive_that_cannot_be_written_to_is_a_storage_error_and_is_unchange
         restore(archive, empty)
 
     assert _venues(archive) == ["DD Rock"]
+
+
+def test_ctrl_c_while_a_restore_waits_for_another_program_stops_it_at_once_and_leaves_the_archive(
+    archive: Archive,
+) -> None:
+    _import_set(archive, "DD Rock 2025.01.07")
+    [empty] = backups(archive)
+    on_ctrl_c = signal.getsignal(signal.SIGINT)
+    ctrl_c = threading.Timer(0.5, _thread.interrupt_main)
+
+    with contextlib.closing(sqlite3.connect(archive.path)) as reading:
+        reading.execute("BEGIN")
+        reading.execute("SELECT * FROM sets").fetchall()
+        started = time.monotonic()
+        ctrl_c.start()
+        with pytest.raises(KeyboardInterrupt):
+            restore(archive, empty)
+        waited = time.monotonic() - started
+
+    # Without waiting out the few seconds it gives the other program.
+    assert waited < 3
+    assert _venues(archive) == ["DD Rock"]
+    assert signal.getsignal(signal.SIGINT) is on_ctrl_c
+
+
+def test_a_restore_waits_for_another_program_to_finish_reading_the_archive(archive: Archive) -> None:
+    _import_set(archive, "DD Rock 2025.01.07")
+    [empty] = backups(archive)
+
+    with contextlib.closing(sqlite3.connect(archive.path, check_same_thread=False)) as reading:
+        reading.execute("BEGIN")
+        reading.execute("SELECT * FROM sets").fetchall()
+        finished = threading.Timer(0.5, reading.rollback)
+        finished.start()
+        restore(archive, empty)
+        finished.join()
+
+    assert _venues(archive) == []

@@ -1,7 +1,11 @@
 """Backing the archive up, and putting a backup back."""
 
 import contextlib
+import signal
 import sqlite3
+import threading
+import time
+from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,6 +14,8 @@ from setledger.storage.database import StorageError
 
 _MADE = "%Y%m%dT%H%M%S%fZ"
 """How a backup's name says when it was made, in UTC."""
+_WAIT_SECONDS = 5
+"""How long a restore waits for others to finish reading the archive."""
 
 
 @dataclass(frozen=True)
@@ -60,22 +66,44 @@ def put_back(path: Path, backup: Path) -> None:
     """Copy the backup over the archive at the path, whole or not at all.
 
     SQLite copies it in one transaction, so an archive that others have open is safe, as a file swapped for it wouldn't
-    be. One that's being read can't be changed: SQLite waits a few seconds for it, and then it's refused.
-    """
+    be. One that's being read can't be changed: it waits a few seconds for that to end, and then it's refused.
 
-    def refuse_if_busy(status: int, _remaining: int, _total: int) -> None:
-        # Without this, SQLite's copy would be tried again for ever, and Ctrl-C wouldn't stop it.
-        if status == sqlite3.SQLITE_BUSY:
+    Ctrl-C stops the wait. Python can't notice it during the copy itself, only once SQLite has put the backup back, so by
+    then it's ignored: stopping would look as if nothing had changed. Only the main thread may call this, as only it can
+    hold Ctrl-C back.
+    """
+    ctrl_c = threading.Event()
+    give_up = time.monotonic() + _WAIT_SECONDS
+
+    def stop_waiting(status: int, _remaining: int, _total: int) -> None:
+        # Called after each try. Until it raises an error, a copy that found the archive busy is tried again.
+        if status != sqlite3.SQLITE_BUSY:
+            return
+        if ctrl_c.is_set():
+            raise KeyboardInterrupt
+        if time.monotonic() > give_up:
             raise StorageError(f"could not restore the backup {backup}: the archive {path} is in use")
 
     try:
         with (
+            _ctrl_c_held_back(ctrl_c),
             contextlib.closing(sqlite3.connect(backup)) as source,
-            contextlib.closing(sqlite3.connect(path)) as target,
+            # With no timeout, each try returns at once, so Ctrl-C is noticed between them.
+            contextlib.closing(sqlite3.connect(path, timeout=0)) as target,
         ):
-            source.backup(target, progress=refuse_if_busy)
+            source.backup(target, progress=stop_waiting, sleep=0.1)
     except sqlite3.Error as error:
         raise StorageError(f"could not restore the backup {backup} to the archive {path}: {error}") from error
+
+
+@contextlib.contextmanager
+def _ctrl_c_held_back(pressed: threading.Event) -> Generator[None]:
+    """Meanwhile, Ctrl-C only sets the event."""
+    before = signal.signal(signal.SIGINT, lambda *_: pressed.set())
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def _folder(path: Path) -> Path:

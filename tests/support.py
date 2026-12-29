@@ -212,9 +212,11 @@ class DJ:
 
 
 class Interrupted(io.StringIO):
-    """A terminal where the DJ presses Ctrl-C at the first prompt."""
+    """A terminal where the DJ gives these answers, if any, and presses Ctrl-C at the next prompt."""
 
-    def readline(self, _: int | None = -1) -> str:
+    def readline(self, size: int | None = -1) -> str:
+        if answer := super().readline(-1 if size is None else size):
+            return answer
         raise KeyboardInterrupt
 
 

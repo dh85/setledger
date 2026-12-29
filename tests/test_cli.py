@@ -1,12 +1,17 @@
+import _thread
 import dataclasses
 import io
 import json
+import signal
+import sqlite3
 import stat
 import subprocess
 import sys
 from datetime import date
+from functools import partial
 from importlib.metadata import entry_points
 from pathlib import Path
+from typing import Any
 
 import platformdirs
 import pytest
@@ -690,11 +695,41 @@ def test_restore_with_no_answer_exits_with_an_error_and_leaves_the_archive_as_it
     assert _sets_and_backups() == (2, 1)
 
 
-def test_restore_stopped_at_a_prompt_leaves_the_archive_as_it_is_and_exits_as_interrupted(
-    monkeypatch: pytest.MonkeyPatch,
+def test_restore_stopped_once_the_backup_is_put_back_reports_it_as_restored(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _anthem_grouped_with_its_radio_edit(monkeypatch)
-    monkeypatch.setattr(sys, "stdin", Interrupted())
+    on_ctrl_c = signal.getsignal(signal.SIGINT)
+    connect = sqlite3.connect
+    pressed: list[Path] = []
+
+    class StoppedWhileCopying(sqlite3.Connection):
+        """The DJ presses Ctrl-C during a copy, which Python only notices once SQLite has finished it."""
+
+        def backup(self, target: sqlite3.Connection, **options: Any) -> None:
+            super().backup(target, **options)
+            [(_, _, copied_to)] = target.execute("PRAGMA database_list").fetchall()
+            if Path(copied_to).name == "archive.db":
+                pressed.append(Path(copied_to))
+                _thread.interrupt_main()
+
+    monkeypatch.setattr(sqlite3, "connect", partial(connect, factory=StoppedWhileCopying))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("1\ny\n"))
+
+    main(["restore"])
+
+    assert len(pressed) == 1
+    assert "Restored" in capsys.readouterr().out
+    assert _sets_and_backups() == (0, 2)
+    assert signal.getsignal(signal.SIGINT) is on_ctrl_c
+
+
+@pytest.mark.parametrize("answers", ["", "1\n"])
+def test_restore_stopped_at_a_prompt_leaves_the_archive_as_it_is_and_exits_as_interrupted(
+    answers: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _anthem_grouped_with_its_radio_edit(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", Interrupted(answers))
 
     with pytest.raises(SystemExit) as exit_info:
         main(["restore"])
