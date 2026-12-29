@@ -1166,3 +1166,13 @@ def test_refusals_claude_reads(new_archive: Path) -> None:
         "the date range starts on 2025.11.01, after it ends on 2025.10.31",
         "the archive holds no set at DD Rock on 2025.11.01",
     ]
+
+
+def test_error_message_for_an_import_while_another_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    with open_archive() as archive, archive.hold(), pytest.raises(SystemExit):
+        main(["import"], library=FakeMusicLibrary())
+
+    assert capsys.readouterr().err == (
+        "setledger import: error: another import or ungrouping is changing the archive, so nothing was changed: "
+        "try again when it has finished\n"
+    )

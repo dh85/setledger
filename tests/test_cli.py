@@ -635,3 +635,17 @@ def test_import_with_no_answer_to_a_near_miss_exits_with_an_error_and_keeps_the_
     assert exit_info.value.code == 1
     with open_archive() as archive:
         assert len(sets(archive, date.today())) == 2
+
+
+@pytest.mark.parametrize("argv", [["import"], ["ungroup", "2"]])
+def test_a_command_that_changes_the_archive_exits_with_an_error_while_an_import_runs(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _anthem_grouped_with_its_radio_edit(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    with open_archive() as archive, archive.hold(), pytest.raises(SystemExit) as exit_info:
+        main(argv, library=FakeMusicLibrary())
+
+    assert exit_info.value.code == 1
+    assert _one_song()

@@ -72,6 +72,8 @@ The archive is a SQLite database in your user data folder:
 
 Before each import, and before the archive's schema is updated to a new version, a copy goes into the `backups` folder beside it, named for when it was made, in UTC. Old backups aren't deleted yet.
 
+Only one import or `ungroup` changes the archive at a time. A second one, even in another terminal, is refused and changes nothing, so run it again when the first has finished. You can still ask Claude about your sets while one runs. SetLedger uses the empty file `archive.db.lock`, beside the archive, for this. It stays there when nothing is running, and never needs deleting.
+
 ### Asking Claude about your sets
 
 SetLedger runs as a local MCP server, so you can ask about your archive in Claude Desktop or Claude Code, on the plan you already have. Import your sets first. Claude starts the server itself: you only tell it how, once. The server never changes your sets, though like any command it creates the archive, or updates it to a new version of SetLedger, when that's needed. It doesn't need your Spotify app's details. What Claude looks up, such as song titles, artists and set dates, goes to Anthropic as part of your conversation.
