@@ -1557,7 +1557,7 @@ def test_a_known_provider_id_keeps_its_recording_when_its_new_isrc_is_another_re
         ("DD Rock 2025.01.28", [ballad]),
     )
 
-    import_from_history(archive, library, DJ(), TODAY)
+    summary = import_from_history(archive, library, DJ(), TODAY)
 
     played = [_recordings(found)[0] for found in sets(archive, TODAY)]
     assert [(recording.title, recording.isrc) for recording in played if recording] == [
@@ -1566,6 +1566,10 @@ def test_a_known_provider_id_keeps_its_recording_when_its_new_isrc_is_another_re
         ("Anthem", "GBAAA2500001"),
         ("Ballad", "GBAAA2500002"),
     ]
+    # Nothing is reported: the set is stored as played, so there's nothing for the DJ to do.
+    assert summary == ImportSummary(
+        performed=4, planned=0, already_archived=0, unconfirmed_venue=(), duplicates=(), changed_since_import=0
+    )
 
 
 def test_a_known_provider_id_keeps_its_recording_when_its_new_isrc_is_no_recordings(archive: Archive) -> None:

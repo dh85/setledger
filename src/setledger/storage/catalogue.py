@@ -153,7 +153,8 @@ def recording(
     local = item.id is None
     found = None
     if known_id is not None and (isrc is None or known_id.recording.isrc is not None):
-        # Its ISRC may be another now. The recording keeps its first, as its other IDs may still come with that one.
+        # The provider may have given it another ISRC since. The recording keeps its first, as its other IDs may still
+        # come with that one.
         found = known_id.recording
     elif isrc is not None:
         found = session.scalars(select(RecordingRow).where(RecordingRow.isrc == isrc)).one_or_none()
