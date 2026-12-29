@@ -8,14 +8,19 @@ test need the tables. Archive opens every session and transaction, and passes it
 work, grouped by subject. Migrations and backups use connections of their own. There's no repository for each table,
 because storing one set can match, merge and group recordings across most of them, and that must all happen in one
 transaction or not at all.
+
+ArchiveReader is the part of Archive that only reads. An operation that only reads takes an ArchiveReader, so the type
+checker refuses one that changes the archive.
 """
 
 from setledger.storage.archive import Archive, open_archive
 from setledger.storage.database import RecordingNotFound, SongNotFound, StorageError, default_path
+from setledger.storage.reader import ArchiveReader
 from setledger.storage.sets import StoredSet
 
 __all__ = [
     "Archive",
+    "ArchiveReader",
     "RecordingNotFound",
     "SongNotFound",
     "StorageError",

@@ -10,7 +10,7 @@ from setledger import domain
 from setledger.domain import Status, status_on
 from setledger.operations.names import likeness, standard_theme, standard_venue
 from setledger.settings import Settings
-from setledger.storage import Archive
+from setledger.storage import ArchiveReader
 
 
 class SetNotFound(LookupError):
@@ -48,7 +48,7 @@ def _in_range(day: date, since: date | None, until: date | None) -> bool:
 
 
 def sets(
-    archive: Archive,
+    archive: ArchiveReader,
     today: date,
     *,
     venue: str | None = None,
@@ -72,7 +72,7 @@ def sets(
     )
 
 
-def show_set(archive: Archive, venue: str, set_date: date, today: date) -> domain.Set:
+def show_set(archive: ArchiveReader, venue: str, set_date: date, today: date) -> domain.Set:
     """The set at a venue on a set date, with its status on the given day.
 
     The venue can be given as for sets, and is refused as there when the archive doesn't know it. A set the archive
@@ -123,7 +123,7 @@ class _SongInSets:
     """Its places in performed sets, the latest first."""
 
 
-def _songs_in_sets(archive: Archive, today: date) -> list[_SongInSets]:
+def _songs_in_sets(archive: ArchiveReader, today: date) -> list[_SongInSets]:
     recordings, placed = archive.placed_recordings()
     recordings_of: dict[int, list[domain.Recording]] = {}
     for recording in recordings:
@@ -187,7 +187,7 @@ def _check_limit(limit: int) -> None:
 
 
 def find_songs(
-    archive: Archive,
+    archive: ArchiveReader,
     today: date,
     *,
     venue: str | None = None,
@@ -279,7 +279,7 @@ class PlayCounts:
 
 
 def play_counts(
-    archive: Archive,
+    archive: ArchiveReader,
     today: date,
     *,
     by: CountedBy,
@@ -313,7 +313,7 @@ def play_counts(
     return PlayCounts(tuple(PlayCount(name, of, count) for (name, of), count in ordered[:limit]), len(ordered))
 
 
-def rediscoveries(archive: Archive, today: date, *, limit: int = ANSWER_LIMIT) -> FoundSongs:
+def rediscoveries(archive: ArchiveReader, today: date, *, limit: int = ANSWER_LIMIT) -> FoundSongs:
     """Every song played before, the longest since it was last played at any venue first, and then by title.
 
     Its plays are counted at every venue. A limit below 1 is refused with ImpossibleFilter.

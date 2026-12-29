@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from setledger.storage import Archive
+from setledger.storage import ArchiveReader
 
 
 class NameNotFound(LookupError):
@@ -36,7 +36,7 @@ def _known_as(name: str, names: set[str], spellings: dict[str, str]) -> str | No
     return alike.pop() if len(alike) == 1 else None
 
 
-def standard_venue(archive: Archive, name: str) -> str:
+def standard_venue(archive: ArchiveReader, name: str) -> str:
     names = archive.venue_names()
     found = _known_as(name, names, archive.venue_spellings())
     if found is None:
@@ -44,7 +44,7 @@ def standard_venue(archive: Archive, name: str) -> str:
     return found
 
 
-def standard_theme(archive: Archive, name: str) -> str:
+def standard_theme(archive: ArchiveReader, name: str) -> str:
     names = archive.theme_names()
     found = _known_as(name, names, archive.theme_spellings())
     if found is None:
@@ -67,7 +67,7 @@ class CorrectedName:
     """The name it's to be given."""
 
 
-def corrected_names(archive: Archive) -> list[CorrectedName]:
+def corrected_names(archive: ArchiveReader) -> list[CorrectedName]:
     """Every set playlist whose name SetLedger has corrected, by name, waiting to be renamed in its provider.
 
     Nothing renames them yet: SetLedger only reads from providers until two-way sync arrives.
