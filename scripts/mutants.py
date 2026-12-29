@@ -54,6 +54,31 @@ def harmless_changes() -> set[Change]:
     return {(before, after) for group in groups for before, after in group["changes"]}
 
 
+def git(*arguments: str) -> str:
+    """git's output, or "" if git isn't there or fails, as outside a checkout."""
+    try:
+        result = subprocess.run(("git", *arguments), cwd=ROOT, capture_output=True, text=True, check=False)
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def committed_head() -> str:
+    """The commit checked out, if nothing differs from it, so a run's result is that commit's. Otherwise ""."""
+    head = git("rev-parse", "HEAD")
+    return head if head and not git("status", "--porcelain") else ""
+
+
+def record_full_run(head: str) -> None:
+    """Note that a full run passed at this commit, for the hook that reminds Claude before it opens a pull request.
+
+    Kept in the git directory, so it's never committed and each worktree has its own.
+    """
+    path = git("rev-parse", "--git-path", "mutants-full-run")
+    if path:
+        (ROOT / path).write_text(head + "\n", encoding="utf-8")
+
+
 def keep_only_results(mutants: Path) -> None:
     """Leave only the last run's results and kills in the mutants folder, so mutmut copies everything else afresh.
 
@@ -81,6 +106,7 @@ def main() -> int:
         help="keep the last run's results and retest only what changed since: quicker, but misses what only a full run finds",
     )
     changed = parser.parse_args().changed
+    head = "" if changed else committed_head()
     if not changed:
         shutil.rmtree(ROOT / "mutants", ignore_errors=True)
     elif (ROOT / "mutants").exists():
@@ -115,6 +141,9 @@ def main() -> int:
         print(f"\nNo longer needed in {HARMLESS.relative_to(ROOT)}:\n- {before}\n+ {after}")
     if not failed:
         print(f"Every mutant was caught, apart from {len(missed)} known to be harmless.")
+        # Only if nothing changed while it ran either.
+        if head and committed_head() == head:
+            record_full_run(head)
     if changed:
         print(
             "Only what changed was retested. A full run finds the rest: before opening a pull request, and main's nightly."

@@ -24,7 +24,7 @@ GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging 
 
 ## Checks
 
-CI runs all of these, and `main` requires them. On a pull request CI tests only Linux and Windows, so run them on a Mac before opening one and after every later commit: those runs are the PR's macOS check. They're also the PR's only full mutation run: CI's retests only what the PR changed since `main`'s nightly full run, so it misses a change to one function that lets another function's mutant survive.
+CI runs all of these, and `main` requires them. On a pull request CI tests only Linux and Windows, so run them on a Mac before opening one and after every later commit: those runs are the PR's macOS check.
 
 ```sh
 uv run ruff check && uv run ruff format --check
@@ -34,6 +34,8 @@ uv run pytest --cov                # 100% lines and branches
 uv run python scripts/mutants.py   # every mutant caught or listed in tests/harmless_mutants.toml
 uv audit --locked --preview-features audit-command
 ```
+
+Mutation runs come in two sizes. While developing, and after a commit to an open PR, run `scripts/mutants.py --changed`: it retests only the mutants of what changed, in seconds. Just before opening a PR, run it in full with everything committed. That's the PR's only full run: CI's retests only what the PR changed since `main`'s nightly full run, and a change to one function can let another function's mutant survive, which only a full run finds.
 
 ## Agent skills
 
