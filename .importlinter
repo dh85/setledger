@@ -1,6 +1,7 @@
 # Which code may import which, checked by `uv run lint-imports`. The rules enforce ADR 0005.
 # If one fails, fix the import or ask the maintainer. Don't loosen a rule only to pass.
-# Import Linter reads imports without running the code, so it can't see one made with importlib.
+# Import Linter reads imports without running the code, so it can't see one made with importlib. Nor does it follow a
+# bare `import setledger` to the modules then used through it: import the module itself.
 
 [importlinter]
 root_package = setledger
@@ -23,6 +24,14 @@ layers =
     migrations
     storage | settings | text
     domain | music_library
+
+# The layers leave out the package's own __init__.py, so code put there would escape them.
+[importlinter:contract:root]
+name = The package's __init__.py imports no SetLedger code
+type = forbidden
+source_modules = setledger
+as_packages = False
+forbidden_modules = setledger.*
 
 # Asking about the archive must never import, sync or regroup anything. Syncing goes above queries when it's built.
 [importlinter:contract:operations]

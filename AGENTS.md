@@ -36,7 +36,7 @@ uv run python scripts/mutants.py             # every mutant caught or listed in 
 uv audit --locked --preview-features audit-command
 ```
 
-`.importlinter` holds the import rules, each with its reason. When one fails, fix the import, or ask the maintainer if the rule looks wrong. Never loosen a rule or add an exception just to pass. A new top-level module, or a new one in `operations`, fails until you give it a layer there.
+`.importlinter` holds the import rules, each with its reason. When one fails, fix the import, or ask the maintainer if the rule looks wrong. Never loosen a rule or add an exception just to pass. A new top-level module, or a new one in `operations`, fails until you give it a layer there. Nothing fails for a new outside library, so give it an owner there when you add it.
 
 There are four mutation runs:
 
