@@ -1,10 +1,15 @@
 """Run every mutation test from a clean start, and fail on any mutant that isn't caught or known to be harmless.
 
-mutmut can reuse out-of-date results, for example after a change to tests/support.py, so this always deletes them.
-What it keeps is .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
+mutmut can reuse out-of-date results, for example after a change to tests/support.py, so this deletes them first.
+With --changed it keeps them, and mutmut retests only the mutants of functions that changed since, or every mutant
+when a file it can't track changed (see pyproject.toml). That's quick feedback while working, not the check: a change
+to one function can let a mutant of another survive, and only a full run finds that. The full run is the check.
+
+Either way it keeps .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
 (see tests/mutation_runs.py). That changes only the order tests run in, never a mutant's result.
 """
 
+import argparse
 import os
 import shutil
 import subprocess
@@ -49,7 +54,15 @@ def harmless_changes() -> set[Change]:
 
 
 def main() -> int:
-    shutil.rmtree(ROOT / "mutants", ignore_errors=True)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--changed",
+        action="store_true",
+        help="keep the last run's results and retest only what changed since: quicker, but not the check",
+    )
+    changed = parser.parse_args().changed
+    if not changed:
+        shutil.rmtree(ROOT / "mutants", ignore_errors=True)
     mutmut("run")
     if KILLS.exists():
         shutil.copyfile(KILLS, KILLERS)
@@ -76,6 +89,8 @@ def main() -> int:
         print(f"\nNo longer needed in {HARMLESS.relative_to(ROOT)}:\n- {before}\n+ {after}")
     if not failed:
         print(f"Every mutant was caught, apart from {len(missed)} known to be harmless.")
+    if changed:
+        print("Only what changed was retested. Run this without --changed before opening a pull request.")
     return int(failed)
 
 
