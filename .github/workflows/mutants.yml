@@ -1,18 +1,38 @@
 name: Mutation tests
 
-# A pull request retests only what it changed, starting from main's last full run (#108). The nightly full run on
-# main catches what that can miss, such as a change to one function that lets another function's mutant survive.
-# While it fails, pull requests start from the last night it passed, so they retest more until main is fixed. GitHub
+# A pull request retests only what it changed, starting from main's last full run (#108), or nothing when it changes
+# only Markdown (#114). The nightly full run on main catches what that can miss, such as a change to one function that
+# lets another function's mutant survive.
+# While it fails, pull requests start from the last full run that passed, so they retest more until main is fixed. GitHub
 # reports a failed scheduled run to whoever last changed the schedule, and turns the schedule off after 60 days in
 # which nothing happens in the repository.
 on:
   pull_request:
+  # A change to any of these makes the next pull request retest every mutant, so main's results are refreshed at once
+  # rather than that night. They're the files mutmut watches: conftest.py, uv.lock, pyproject.toml, and the
+  # cache_invalidation_files that pyproject.toml lists.
+  push:
+    branches: [main]
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - mise.toml
+      - tests/conftest.py
+      - tests/support.py
+      - tests/spotify_json.py
+      - src/setledger/migrations/**
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer full run replaces one still going, whose results would be out of date. Each pull request's run is in a group of
+# its own, so nothing cancels it.
+concurrency:
+  group: mutants-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   mutants:
@@ -24,6 +44,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge of the pull request into main, and its parents, to compare it with main.
+          fetch-depth: 2
+      # The job still runs and passes, since main requires its check. Only a name ending in .md counts, and a file
+      # renamed from anything else counts under its old name too, so whatever isn't recognised is tested.
+      - id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if [ -n "$changed" ] && ! grep -qv '\.md$' <<< "$changed"; then
+            echo "Only Markdown changed, so no mutant needs retesting."
+            echo "only-markdown=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
@@ -45,9 +77,10 @@ jobs:
           path: mutants
           key: mutants-full-${{ hashFiles('uv.lock') }}-${{ github.run_id }}
           restore-keys: mutants-full-${{ hashFiles('uv.lock') }}-
-      - run: uv run python scripts/mutants.py ${{ github.event_name == 'pull_request' && '--pull-request' || '' }}
+      - if: steps.changes.outputs.only-markdown != 'true'
+        run: uv run python scripts/mutants.py ${{ github.event_name == 'pull_request' && '--pull-request' || '' }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && hashFiles('.mutant-killers.tsv') != ''
+        if: always() && steps.changes.outputs.only-markdown != 'true' && hashFiles('.mutant-killers.tsv') != ''
         with:
           path: .mutant-killers.tsv
           key: mutant-killers-${{ github.run_id }}-${{ github.run_attempt }}
