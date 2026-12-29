@@ -31,13 +31,13 @@ def check_restorable(backup: Path) -> None:
     called = f"the backup {backup}"
     try:
         with tempfile.TemporaryDirectory() as folder:
-            copy = Path(shutil.copyfile(backup, Path(folder) / "archive.db"))
+            copy = Path(shutil.copyfile(backup, Path(folder) / backup.name))
             with contextlib.closing(sqlite3.connect(copy)) as connection:
                 if connection.execute("PRAGMA integrity_check").fetchone() != ("ok",):
                     raise StorageError(f"{called} is damaged")
                 if not connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'alembic_version'").fetchall():
                     raise StorageError(f"{called} isn't an archive")
-            _migrate(copy, called, back_up_first=False)
+            _migrate(copy, called)
     except (OSError, sqlite3.Error) as error:
         raise StorageError(f"could not read {called}: {error}") from error
     except NoSuchTableError as error:
@@ -46,7 +46,7 @@ def check_restorable(backup: Path) -> None:
         raise StorageError(f"could not migrate {called}: {error.orig}") from error
 
 
-def _migrate(path: Path, called: str, *, back_up_first: bool) -> None:
+def _migrate(path: Path, called: str, *, back_up_first: bool = False) -> None:
     """Bring the archive at the path to the latest schema. An error calls it what the DJ knows it as."""
     config = Config()
     config.set_main_option("script_location", str(_MIGRATIONS))
