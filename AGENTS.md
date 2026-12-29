@@ -31,11 +31,17 @@ uv run ruff check && uv run ruff format --check
 uv run ty check
 uv run deptry src && uv run deptry tests --exclude '^$' --ignore DEP002,DEP004
 uv run pytest --cov                          # 100% lines and branches
-uv run python scripts/mutants.py --changed   # every mutant caught or listed in tests/harmless_mutants.toml
+uv run python scripts/mutants.py --pull-request   # every mutant caught or listed in tests/harmless_mutants.toml
 uv audit --locked --preview-features audit-command
 ```
 
-The mutation run retests only the mutants of what changed since the last run, in about 10 seconds, locally and on a PR's CI. A change to one function can let another function's mutant survive, which only a full run finds: CI runs one on `main` every night. When it fails, fix `main` first. The first run on a machine has nothing to start from, so it runs every mutant.
+There are three mutation runs:
+
+- **While working**, `scripts/mutants.py --changed` gives quick feedback. It retests only the mutants of what changed since the last run, and leaves a change to `pyproject.toml` or `uv.lock` for the next one.
+- **Before opening a PR, and after every later commit**, `--pull-request` is the run a PR's CI does. It too retests only what changed, but a change to `pyproject.toml` or `uv.lock` retests every mutant.
+- **Every night**, CI runs every mutant on `main`.
+
+A change to one function can let another function's mutant survive, which only the nightly run finds. When it fails, fix `main` first. The first run on a machine has nothing to start from, so it runs every mutant.
 
 ## Agent skills
 
