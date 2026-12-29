@@ -4,7 +4,7 @@ Where only the DJ can decide, an operation asks a structured question and acts o
 """
 
 import dataclasses
-import itertools
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -168,6 +168,8 @@ class NearMisses:
 
 NEAR_MISS_BATCH = 10
 """The most near-misses put to the DJ at once."""
+_NEAR_MISSES_READ = 100
+"""How many near-misses are read at a time to fill a batch."""
 
 
 class Asker(Protocol):
@@ -360,7 +362,9 @@ def import_from_history(
     """
     archive.backup()
     plan = _plan_import(archive, library, ask)
-    run = _ImportRun(archive, library, ask, today, plan)
+    # Recordings archived before songs, or before a change to how they're grouped, are grouped as a new one would be.
+    grouped = [Grouped(recording, with_recording) for recording, with_recording in archive.group_songs()]
+    run = _ImportRun(archive, library, ask, today, plan, grouped)
     for number, (name, playlist) in enumerate(plan.sets, start=1):
         progress(Reading(number, len(plan.sets), playlist.name, run.summary()))
         run.read_set(name, playlist)
@@ -565,15 +569,21 @@ def _choose_between_duplicates(sets: list[_NamedSet], ask: Asker) -> tuple[list[
 class _ImportRun:
     """The part of an import that reads the set playlists, and what it has done so far."""
 
-    def __init__(self, archive: Archive, library: MusicLibrary, ask: Asker, today: date, plan: _ImportPlan) -> None:
+    def __init__(
+        self,
+        archive: Archive,
+        library: MusicLibrary,
+        ask: Asker,
+        today: date,
+        plan: _ImportPlan,
+        grouped: list[Grouped],
+    ) -> None:
         self._archive = archive
         self._library = library
         self._ask = ask
         self._today = today
         self._plan = plan
-        # Recordings archived before songs, or before a change to how they're grouped, are grouped as a new one would
-        # be.
-        self._grouped = [Grouped(recording, with_recording) for recording, with_recording in archive.group_songs()]
+        self._grouped = grouped
         self._imported: list[_NamedSet] = []
         self._corrected: list[CorrectedName] = []
         self._unreadable: list[Unreadable] = []
@@ -685,7 +695,7 @@ class _NearMissQueue:
 
     def __init__(self, archive: Archive) -> None:
         self._archive = archive
-        self._pending = iter(archive.near_misses())
+        self._pending = deque(archive.near_misses())
         self._later_pairs: set[tuple[int, int]] = set()
         """The recordings of each near-miss left for later, so it isn't asked about again in this import."""
         self.later_songs: set[frozenset[int]] = set()
@@ -695,10 +705,14 @@ class _NearMissQueue:
         """The next near-misses still to be answered. None are left when it's empty."""
         batch: list[NearMiss] = []
         asked: set[frozenset[int]] = set()
-        # Only as many as the batch has room for, so none is passed without being asked about or settled.
-        while chunk := list(itertools.islice(self._pending, NEAR_MISS_BATCH - len(batch))):
+        pending = tuple(self._pending)
+        for start in range(0, len(pending), _NEAR_MISSES_READ):
+            chunk = pending[start : start + _NEAR_MISSES_READ]
             songs, apart = self._archive.songs(recording.id for pair in chunk for recording in pair)
             for first, second in chunk:
+                if len(batch) == NEAR_MISS_BATCH:
+                    return batch
+                self._pending.popleft()
                 pair = frozenset({songs[first.id], songs[second.id]})
                 if len(pair) == 2 and pair not in apart and pair not in self.later_songs and pair not in asked:
                     asked.add(pair)
