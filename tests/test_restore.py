@@ -261,19 +261,20 @@ def test_ctrl_c_while_a_restore_waits_for_another_program_stops_it_at_once_and_l
     _import_set(archive, "DD Rock 2025.01.07")
     [empty] = backups(archive)
     on_ctrl_c = signal.getsignal(signal.SIGINT)
-    ctrl_c = threading.Timer(0.5, _thread.interrupt_main)
+    waits: list[float] = []
 
     with contextlib.closing(sqlite3.connect(archive.path)) as reading:
         reading.execute("BEGIN")
         reading.execute("SELECT * FROM sets").fetchall()
-        started = time.monotonic()
-        ctrl_c.start()
-        with pytest.raises(KeyboardInterrupt):
-            restore(archive, empty)
-        waited = time.monotonic() - started
+        # The shortest of three, so a pause of the machine's own doesn't count.
+        for _ in range(3):
+            started = time.monotonic()
+            threading.Timer(0.3, _thread.interrupt_main).start()
+            with pytest.raises(KeyboardInterrupt):
+                restore(archive, empty)
+            waits.append(time.monotonic() - started)
 
-    # Without waiting out the few seconds it gives the other program.
-    assert waited < 3
+    assert min(waits) < 0.9
     assert _venues(archive) == ["DD Rock"]
     assert signal.getsignal(signal.SIGINT) is on_ctrl_c
 

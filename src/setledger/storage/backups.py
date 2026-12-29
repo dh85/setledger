@@ -91,7 +91,7 @@ def put_back(path: Path, backup: Path) -> None:
             # With no timeout, each try returns at once, so Ctrl-C is noticed between them.
             contextlib.closing(sqlite3.connect(path, timeout=0)) as target,
         ):
-            source.backup(target, progress=stop_waiting, sleep=0.1)
+            source.backup(target, progress=stop_waiting)
     except sqlite3.Error as error:
         raise StorageError(f"could not restore the backup {backup} to the archive {path}: {error}") from error
 

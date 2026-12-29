@@ -73,3 +73,13 @@ changes = [
         "def _migrate(path: Path, called: str, *, back_up_first: bool = True) -> None:",
     ],
 ]
+
+[[harmless]]
+reason = """A restore gives up waiting for the archive once some seconds have passed. The two differ only when a try \
+ends at exactly that instant of the clock, and then only by whether there's one more try, a quarter of a second later."""
+changes = [
+    [
+        "if time.monotonic() > give_up:",
+        "if time.monotonic() >= give_up:",
+    ],
+]
