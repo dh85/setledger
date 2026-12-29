@@ -33,6 +33,8 @@ jobs:
       # deptry skips paths matching "tests" by default; --exclude '^$' makes it scan them.
       # DEP002 (unused dependency) is checked by the src run; DEP004 (dev dependency imported) is expected in tests.
       - run: uv run deptry tests --exclude '^$' --ignore DEP002,DEP004
+      # Which code may import which: the rules and their reasons are in .importlinter.
+      - run: uv run lint-imports
       # Known vulnerabilities in uv.lock, from OSV. Experimental in uv 0.14, which is pinned above.
       # For an advisory with no fixed version yet, add --ignore-until-fixed <ID> with the reason.
       - run: uv audit --locked --preview-features audit-command

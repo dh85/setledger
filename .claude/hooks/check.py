@@ -1,4 +1,4 @@
-"""Stop hook: send Claude back once if uncommitted Python changes fail the checks.
+"""Stop hook: send Claude back once if uncommitted changes to Python files or the import rules fail the checks.
 
 Once the others pass, it retests the mutants of what changed (scripts/mutants.py --changed), for quick feedback while
 working. That needs an earlier mutation run to start from; with none it's left out, since --changed would then run
@@ -25,6 +25,7 @@ CHECKS = (
     ("ty", "check"),
     ("deptry", "src"),
     ("deptry", "tests", "--exclude", "^$", "--ignore", "DEP002,DEP004"),
+    ("lint-imports",),
     ("pytest", "--cov"),
 )
 
@@ -64,7 +65,8 @@ def main() -> int:
     root = run("git", "rev-parse", "--show-toplevel", cwd=event["cwd"]).stdout.strip()
     if not root:
         return 0
-    changed = run("git", "status", "--porcelain", "-uall", "--", "*.py", "pyproject.toml", "uv.lock", cwd=root)
+    watched = ("*.py", "pyproject.toml", "uv.lock", ".importlinter")
+    changed = run("git", "status", "--porcelain", "-uall", "--", *watched, cwd=root)
     if not changed.stdout.strip():
         return 0
 

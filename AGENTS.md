@@ -30,10 +30,13 @@ CI runs all of these, and `main` requires them, though on a pull request its mut
 uv run ruff check && uv run ruff format --check
 uv run ty check
 uv run deptry src && uv run deptry tests --exclude '^$' --ignore DEP002,DEP004
+uv run lint-imports                          # which code may import which
 uv run pytest --cov                          # 100% lines and branches
 uv run python scripts/mutants.py             # every mutant caught or listed in tests/harmless_mutants.toml
 uv audit --locked --preview-features audit-command
 ```
+
+`.importlinter` holds the import rules, each with its reason. When one fails, fix the import, or ask the maintainer if the rule looks wrong. Never loosen a rule or add an exception just to pass. A new top-level module, or a new one in `operations`, fails until you give it a layer there.
 
 There are four mutation runs:
 

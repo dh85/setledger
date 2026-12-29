@@ -13,7 +13,7 @@ The implementer passes these. The reviewer reads them itself:
 ## Rules
 
 - Read-only: don't edit files, commit or move `HEAD`. Report; the implementer fixes.
-- Don't re-check what CI enforces: lint, formatting, types, 100% coverage, mutants (on a PR, those of what it changed; the nightly run on `main` checks the rest), `deptry` and `uv audit`. Do judge what those can't, such as whether a test checks the behaviour, or whether a mutant listed as harmless really is.
+- Don't re-check what CI enforces: lint, formatting, types, 100% coverage, mutants (on a PR, those of what it changed; the nightly run on `main` checks the rest), `deptry`, the import rules in `.importlinter` and `uv audit`. Do judge what those can't, such as whether a test checks the behaviour, or whether a mutant listed as harmless really is.
 - Keep **confirmed defects**, which you can show with a scenario, a quoted line or a command's output, apart from **suggestions**, which are judgement calls.
 
 ## What to check
@@ -23,7 +23,8 @@ General:
 - Requirements: every acceptance criterion and decision is met; nothing asked for is missing or partial.
 - Scope: behaviour, options or abstractions nobody asked for.
 - Correctness and regressions: what a user would see go wrong, including edge cases the issue doesn't mention.
-- Architecture: outside systems behind SetLedger's own interfaces, today the music library (ADR 0005), with only `spotify.py` importing `spotipy`, and tests through public interfaces (ADR 0001).
+- Architecture: outside systems behind SetLedger's own interfaces, today the music library (ADR 0005), and tests through public interfaces (ADR 0001).
+- Import rules: any change to `.importlinter` is justified. A new module's layer fits what it does, and no rule is loosened just to pass. Nothing gets round the rules with `importlib`, which Import Linter can't see.
 - Types: precise types at module edges; no `Any` or casts that hide unchecked data.
 - Errors: expected failures become `SourceError` or `InvalidPlaylist`, with a one-line message and no traceback; unexpected ones aren't swallowed.
 - Tests: they would fail if the behaviour broke, use `GLOSSARY.md` terms, and follow `.claude/rules/testing.md`.
