@@ -140,6 +140,8 @@ def test_offers_the_tools_with_their_inputs() -> None:
     assert "required" not in tools["list_sets"].input_schema
     assert tools["show_set"].input_schema["required"] == ["venue", "set_date"]
     assert all(tool.description for tool in tools.values())
+    # It's not a count of tracks, so Claude has to be told.
+    assert "positions" in (tools["list_sets"].description or "")
 
 
 def test_tells_claude_the_tools_only_read_the_archive() -> None:
@@ -156,6 +158,7 @@ def test_tells_claude_the_tools_only_read_the_archive() -> None:
         ("list_sets", {"venue": "Made Up Venue"}, ["Made Up Venue", "DD Rock", "Pepsi Blues"]),
         ("list_sets", {"theme": "Easter"}, ["Easter", "Halloween"]),
         ("list_sets", {"since": "last week"}, ["since"]),
+        ("list_sets", {"since": "2025-11-01", "until": "2025-10-31"}, ["2025.11.01", "2025.10.31"]),
         ("show_set", {"venue": "Made Up Venue", "set_date": "2025-10-31"}, ["Made Up Venue", "DD Rock", "Pepsi Blues"]),
         ("show_set", {"venue": "DD Rock", "set_date": "2025-11-01"}, ["DD Rock", "2025.11.01"]),
         ("show_set", {"venue": "DD Rock"}, ["set_date"]),
@@ -165,6 +168,7 @@ def test_tells_claude_the_tools_only_read_the_archive() -> None:
         "unknown venue",
         "unknown theme",
         "not a date",
+        "dates the wrong way round",
         "a set at an unknown venue",
         "no such set",
         "no set date",

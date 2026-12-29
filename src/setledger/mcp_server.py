@@ -75,7 +75,12 @@ def _asking() -> Generator[Archive]:
     try:
         with open_archive() as archive:
             yield archive
-    except (StorageError, operations.NameNotFound, operations.SetNotFound) as error:
+    except (
+        StorageError,
+        operations.NameNotFound,
+        operations.DateRangeReversed,
+        operations.SetNotFound,
+    ) as error:
         raise ToolError(str(error)) from error
 
 
@@ -112,8 +117,8 @@ def make_server(today: Callable[[], date] = date.today) -> MCPServer:
         Xmas or Halloween.
 
         Dates are YYYY-MM-DD, and since and until are both included. A set is identified by its venue and set date, the
-        date of the night it started. A performed set has been played, and a planned set hasn't yet. Use show_set for a
-        set's tracks.
+        date of the night it started. A performed set has been played, and a planned set hasn't yet. A set's
+        positions count everything in it: tracks, podcast episodes and unknown tracks. Use show_set to see them.
         """
         with _asking() as archive:
             found = operations.sets(archive, today(), venue=venue, since=since, until=until, theme=theme)

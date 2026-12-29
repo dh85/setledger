@@ -785,6 +785,10 @@ class SetNotFound(LookupError):
     """The archive holds no set at that venue on that set date."""
 
 
+class DateRangeReversed(ValueError):
+    """The date range ends before it starts, so it would hold no set, whatever the archive does."""
+
+
 def _known_as(name: str, names: set[str], spellings: dict[str, str]) -> str | None:
     """The standard name a name the DJ gives stands for: that name or another spelling of it, exactly as given if
     there's one, or else whatever its case. None when nothing matches, or names that aren't one do.
@@ -825,8 +829,11 @@ def sets(
     day. The days since and until are both included.
 
     The venue and theme can be given in any case or by another spelling the DJ has resolved. One the archive doesn't
-    know is refused with VenueNotFound or ThemeNotFound.
+    know is refused with VenueNotFound or ThemeNotFound, and a range that ends before it starts with DateRangeReversed.
     """
+    if since is not None and until is not None and since > until:
+        starts, ends = domain.written_set_date(since), domain.written_set_date(until)
+        raise DateRangeReversed(f"the date range starts on {starts}, after it ends on {ends}")
     return archive.sets(
         today,
         venue=None if venue is None else _standard_venue(archive, venue),

@@ -10,7 +10,15 @@ from support import DJ, FakeMusicLibrary, made_up_track, set_playlist
 from setledger import domain
 from setledger.domain import Recording, Status, UnknownTrack
 from setledger.music_library import Episode, Item, UnavailableItem
-from setledger.operations import SetNotFound, ThemeNotFound, VenueNotFound, import_from_history, sets, show_set
+from setledger.operations import (
+    DateRangeReversed,
+    SetNotFound,
+    ThemeNotFound,
+    VenueNotFound,
+    import_from_history,
+    sets,
+    show_set,
+)
 from setledger.storage import Archive, open_archive
 
 TODAY = date(2026, 12, 28)
@@ -56,6 +64,15 @@ def test_lists_only_the_sets_in_a_date_range_its_first_and_last_days_included(
     _import(archive, "DD Rock 2025.10.24", "DD Rock 2025.10.31", "DD Rock 2025.11.07")
 
     assert _names(sets(archive, TODAY, since=since, until=until)) == listed
+
+
+def test_a_date_range_that_ends_before_it_starts_is_refused(archive: Archive) -> None:
+    _import(archive, "DD Rock 2025.10.31")
+
+    with pytest.raises(DateRangeReversed):
+        sets(archive, TODAY, since=date(2025, 11, 1), until=date(2025, 10, 31))
+    # One day is a range.
+    assert _names(sets(archive, TODAY, since=date(2025, 10, 31), until=date(2025, 10, 31))) == ["DD Rock 2025.10.31"]
 
 
 def test_lists_only_the_sets_with_a_theme(archive: Archive) -> None:

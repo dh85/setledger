@@ -24,7 +24,15 @@ from support import (
 
 from setledger import main, spotify_playlist
 from setledger.music_library import Artist, Episode, SourceError, UnavailableItem, UnreadableListing, UnreadablePlaylist
-from setledger.operations import SetNotFound, ThemeNotFound, VenueNotFound, import_from_history, sets, show_set
+from setledger.operations import (
+    DateRangeReversed,
+    SetNotFound,
+    ThemeNotFound,
+    VenueNotFound,
+    import_from_history,
+    sets,
+    show_set,
+)
 from setledger.storage import open_archive
 
 
@@ -1131,7 +1139,7 @@ def test_error_message_for_ungroup_stopped_with_ctrl_c(
     assert capsys.readouterr().err == "setledger ungroup: error: stopped, so nothing changed\n"
 
 
-def test_refusals_claude_reads_for_a_venue_theme_or_set_the_archive_does_not_know(new_archive: Path) -> None:
+def test_refusals_claude_reads(new_archive: Path) -> None:
     today = date(2026, 12, 28)
     with open_archive(new_archive) as archive:
         with pytest.raises(VenueNotFound) as nothing_imported:
@@ -1144,12 +1152,17 @@ def test_refusals_claude_reads_for_a_venue_theme_or_set_the_archive_does_not_kno
             sets(archive, today, venue="Pepsi")
         with pytest.raises(ThemeNotFound) as unknown_theme:
             sets(archive, today, theme="Easter")
+        with pytest.raises(DateRangeReversed) as reversed_dates:
+            sets(archive, today, since=date(2025, 11, 1), until=date(2025, 10, 31))
         with pytest.raises(SetNotFound) as no_set:
             show_set(archive, "dd rock", date(2025, 11, 1), today)
 
-    assert [str(refused.value) for refused in (nothing_imported, unknown_venue, unknown_theme, no_set)] == [
+    assert [
+        str(refused.value) for refused in (nothing_imported, unknown_venue, unknown_theme, reversed_dates, no_set)
+    ] == [
         "the archive knows no venue 'Pepsi': it has no venues yet",
         "the archive knows no venue 'Pepsi': it knows DD Rock, Pepsi Blues",
         "the archive knows no theme 'Easter': it knows Halloween, Xmas",
+        "the date range starts on 2025.11.01, after it ends on 2025.10.31",
         "the archive holds no set at DD Rock on 2025.11.01",
     ]
