@@ -213,6 +213,23 @@ def test_an_artist_of_a_song_and_of_a_local_file_linked_to_it_is_one_artist(
     assert _plays(find_songs(empty, TODAY, artist="Artist A")) == [(found.song.title, 2)]
 
 
+def test_an_artists_name_matches_however_its_accents_are_stored(empty: Archive) -> None:
+    # One character for an accented letter, or the letter and then its accent: they look the same.
+    composed, decomposed = "Beyonc\N{LATIN SMALL LETTER E WITH ACUTE}", "Beyonce\N{COMBINING ACUTE ACCENT}"
+    _import(
+        empty,
+        {
+            "DD Rock 2025.01.07": [made_up_track("Duet", composed)],
+            "DD Rock 2025.01.14": [_local_file("My Edit", decomposed)],
+        },
+    )
+    _link(empty, "My Edit", "Duet")
+
+    assert _counted(play_counts(empty, TODAY, by="artist")) == [(composed, 2)]
+    assert find_songs(empty, TODAY, artist=decomposed).total == 1
+    assert find_songs(empty, TODAY, artist=composed.upper()).total == 1
+
+
 def test_an_artist_of_two_local_files_of_one_song_is_one_artist(empty: Archive) -> None:
     _import(
         empty,

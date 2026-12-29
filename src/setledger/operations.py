@@ -4,6 +4,7 @@ Where only the DJ can decide, an operation asks a structured question and acts o
 """
 
 import dataclasses
+import unicodedata
 from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -912,7 +913,7 @@ class DateRangeReversed(ValueError):
 
 
 class ImpossibleFilter(ValueError):
-    """Nothing could meet a filter, whatever the archive holds."""
+    """A range of plays that ends before it starts, or a limit below 1: nothing could meet it, whatever the archive holds."""
 
 
 def _known_as(name: str, names: set[str], spellings: dict[str, str]) -> str | None:
@@ -1052,6 +1053,11 @@ def _songs_in_sets(archive: Archive, today: date) -> list[_SongInSets]:
     return found
 
 
+def _comparable(name: str) -> str:
+    """An artist's name, to compare with another, whatever its case and however its accents are stored."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def _credited_on(recordings: list[domain.Recording]) -> tuple[domain.Artist, ...]:
     """Every artist credited on a song's recordings, in the order given, each once.
 
@@ -1062,10 +1068,10 @@ def _credited_on(recordings: list[domain.Recording]) -> tuple[domain.Artist, ...
     for recording in sorted(recordings, key=lambda recording: recording.local):
         for artist in recording.artists:
             if artist.name:
-                named.setdefault(artist.name.casefold(), artist)
+                named.setdefault(_comparable(artist.name), artist)
     return tuple(
         dict.fromkeys(
-            named[artist.name.casefold()] if recording.local and artist.name else artist
+            named[_comparable(artist.name)] if recording.local and artist.name else artist
             for recording in recordings
             for artist in recording.artists
         )
@@ -1075,7 +1081,7 @@ def _credited_on(recordings: list[domain.Recording]) -> tuple[domain.Artist, ...
 def _artists_named(songs: list[_SongInSets], name: str) -> set[domain.Artist]:
     """Every artist with a name, whatever its case: two artists can share one."""
     named = {artist: artist.name for one in songs for artist in one.song.artists if artist.name}
-    found = {artist for artist, known in named.items() if known.casefold() == name.casefold()}
+    found = {artist for artist, known in named.items() if _comparable(known) == _comparable(name)}
     if not found:
         likely = sorted(sorted(set(named.values())), key=lambda known: _likeness(name, known), reverse=True)
         raise ArtistNotFound(name, tuple(likely[:_CLOSEST_ARTISTS]))
