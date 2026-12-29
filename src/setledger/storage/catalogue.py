@@ -131,7 +131,11 @@ def link_local_file(session: Session, recording: int, song: int) -> None:
 def recording(
     session: Session, provider: str, item: music_library.Item, grouped: list[tuple[RecordingRow, RecordingRow]]
 ) -> RecordingRow | None:
-    """The recording a track plays, matched by its ISRC, or by its provider ID when it has no ISRC, and added when it's new.
+    """The recording a track plays, added when it's new.
+
+    A provider ID seen before always means the same recording, even if the provider later gives it another ISRC. An ID
+    that hasn't been seen is matched through its ISRC, and a recording first seen without an ISRC takes the one that
+    appears, or joins the recording that has it.
 
     A new recording is grouped into the song of the first recording it's one song with automatically, and added to
     grouped with that recording. Otherwise it's its own song. None for an item that isn't a track.
@@ -148,18 +152,19 @@ def recording(
     # local files come without one.
     local = item.id is None
     found = None
-    if isrc is not None:
+    if known_id is not None and (isrc is None or known_id.recording.isrc is not None):
+        # Its ISRC may be another now. The recording keeps its first, as its other IDs may still come with that one.
+        found = known_id.recording
+    elif isrc is not None:
         found = session.scalars(select(RecordingRow).where(RecordingRow.isrc == isrc)).one_or_none()
         # The provider may have left out the ISRC when the recording was first seen, as Spotify did for a month in 2026.
         # The provider's ID is the same recording, so it takes the ISRC, or joins the recording found by it.
-        if known_id is not None and known_id.recording.isrc is None:
+        if known_id is not None:
             if found is None:
                 found = known_id.recording
                 found.isrc = isrc
             else:
                 _merge(session, known_id.recording, into=found)
-    elif known_id is not None:
-        found = known_id.recording
     elif local:
         found = _same_local_file(session, item)
     if found is None:
