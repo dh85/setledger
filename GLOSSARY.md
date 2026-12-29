@@ -91,6 +91,10 @@ The end of a recording's title, after ` - ` or in brackets, naming another recor
 Two recordings by the same lead artist, marked live, acoustic or unplugged alike, with nearly the same title, that only the DJ can say are one song. SetLedger asks about them in batches and remembers the answers.
 _Avoid_: Odd name (an odd name is a question about a playlist's name)
 
+**Open question**:
+Something only the DJ can decide, such as an odd name, a duplicate set or a near-miss, that an import or sync leaves until they answer. What depends on it waits, and it's asked again next time.
+_Avoid_: Pending question, prompt
+
 **Lead artist**:
 The first artist credited on a recording. Only the one-artist-per-set rule and near-misses use it. Everywhere else, all of a track's artists count equally.
 
@@ -154,7 +158,7 @@ _Avoid_: Entry, song
 A music item with a title and one or more artists, at its place in a playlist or set. It plays one recording. Local files count as tracks.
 
 **Episode**:
-A podcast episode in a playlist. Episodes are left out of the track list. On import, the DJ is asked about each one in a set playlist: if it's part of the set, its position is kept in the archive as an episode, with its title; if it's a mistake, it's left out.
+A podcast episode in a playlist. Episodes are left out of the track list. On import, the DJ is asked about each one in a set playlist: if it's part of the set, its position is kept in the archive as an episode, with its title; if it's a mistake, it's left out; if they leave it for later, the set waits for the next import.
 
 **Unavailable item**:
 An item Spotify returns with no content, for example because it was removed. Left out of the track list. On import, the DJ is asked whether they'll replace it in Spotify: if so, the set waits for the next import; if not, its position is kept in the archive as an unknown track, and the import reports it.

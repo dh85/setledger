@@ -18,7 +18,7 @@ Status: agreed on 2026-12-28. Nothing is implemented yet. The next steps are `/t
 
 ## Keeping SetLedger and Spotify in sync
 
-7. **Syncing happens only when the DJ runs a command.** Nothing runs in the background.
+7. **Syncing happens only when the DJ runs a command, or asks Claude to (item 51).** Nothing runs in the background.
 8. **A playlist renamed in Spotify is picked up by SetLedger** the next time it syncs. A rename that changes the set's venue, set date or theme, or that no longer fits the pattern in item 37, is reported first, as item 37 reports odd names, and checked for duplicate sets (item 3). Only a rename that keeps all three is applied without asking.
 9. **A performed set whose playlist's tracks changed in Spotify is reported.** If the DJ accepts the change, SetLedger updates the set to match Spotify. If not, SetLedger puts the playlist in Spotify back to the set's tracks, in order.
 10. **A performed set whose playlist was deleted in Spotify is reported.** If the DJ confirms the deletion, SetLedger deletes the set too. If it was a mistake, SetLedger restores the playlist in Spotify from the archive.
@@ -28,13 +28,13 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
 
 ## Tracks Spotify no longer has
 
-12. **Every position in a set is kept, with what's known about it.** A track that has disappeared from Spotify stays at its position with the details SetLedger already has, or as an unknown track if it never had them. Local files and greyed-out tracks are kept with whatever details they have. A local file is its own recording, which the DJ can link to a song. An episode in a set playlist is reported for the DJ to keep or treat as a mistake. A restore puts back everything Spotify allows and lists what it couldn't.
+12. **Every position in a set is kept, with what's known about it.** A track that has disappeared from Spotify stays at its position with the details SetLedger already has, or as an unknown track if it never had them. Local files and greyed-out tracks are kept with whatever details they have. A local file is its own recording, which the DJ can link to a song. An episode in a set playlist is reported for the DJ to keep, treat as a mistake, or leave for later (item 52). A restore puts back everything Spotify allows and lists what it couldn't.
 13. **Sets with tracks that have disappeared from Spotify are reviewed on every sync, until each is resolved.** For each one, SetLedger asks the DJ whether to replace it with another recording of the song or to mark it as no longer available, taking it out of the Spotify playlist (item 14). Nothing runs in the background (item 7), so the review is part of syncing.
 14. **The archive keeps what was played, for songs without a preferred recording.** A song with a preferred recording shows it in every set instead, in the archive and in Spotify, and a disappeared track of that song is replaced by it (ADR 0006). For any other song: if the DJ finds another recording of the song, the Spotify playlist gets that recording, and the archive keeps the original recording at that position and notes which recording stands in for it on Spotify. If no other recording can be found, the archive keeps the track as played, marked as no longer available in Spotify, and stops asking about it. The track comes out of the Spotify playlist. Rules and statistics always use the songs played. A restore uses the stand-ins and leaves out tracks marked no longer available.
 
 ## Spotify data
 
-15. **SetLedger keeps whatever Spotify data syncing and restoring need, indefinitely, knowingly against Spotify's Developer Terms** (ADR 0003). There is no compliant way to sync or restore, because both need the Spotify IDs kept. SetLedger is a personal tool used by one person. Real Spotify data still never goes into tests, examples or AI-assisted development tools. The DJ's own planning conversation in Claude is the exception (ADR 0004).
+15. **SetLedger keeps whatever Spotify data syncing and restoring need, indefinitely, knowingly against Spotify's Developer Terms** (ADR 0003). There is no compliant way to sync or restore, because both need the Spotify IDs kept. SetLedger is a personal tool used by one person. Real Spotify data still never goes into tests, examples or AI-assisted development tools. The DJ's own conversation in Claude is the exception (ADRs 0004 and 0007).
 
 ## Songs and recordings
 
@@ -69,7 +69,7 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
 31. **The DJ challenges and refines the suggestion with the AI** until it's settled. Every revision is checked against the rules again.
 32. **SetLedger creates the settled set as a playlist in Spotify,** where the DJ reviews it and fixes anything wrong. SetLedger picks up those fixes and saves them.
 
-Song titles, artists and the DJ's play history reach Anthropic through the DJ's Claude conversation. The maintainer accepted this (ADR 0003).
+Song and episode titles, artists, playlist names and the DJ's play history reach Anthropic through the DJ's Claude conversation, whether planning, importing or syncing. The maintainer accepted this (ADR 0003).
 
 ## Mainstream and deep cuts
 
@@ -79,7 +79,7 @@ Song titles, artists and the DJ's play history reach Anthropic through the DJ's 
 
 ## Interfaces
 
-36. **The terminal and Claude first, and a local web app later if it's needed.** The import from history, syncing and the now-playing track list are subcommands that ask their questions in the terminal. Browsing the archive and its statistics happens in Claude, through the same MCP tools used for planning. The web app would sit on the same core.
+36. **The terminal and Claude first, and a local web app later if it's needed.** The import from history, syncing and the now-playing track list are subcommands that ask their questions in the terminal. Later imports and syncing can also be done through Claude (items 51 to 63). Browsing the archive and its statistics happens in Claude, through the same MCP tools used for planning. The web app would sit on the same core.
 
 ## Importing playlists
 
@@ -96,7 +96,7 @@ Song titles, artists and the DJ's play history reach Anthropic through the DJ's 
 
 ## Storage
 
-41. **SQLite, through SQLAlchemy 2's typed ORM, with Alembic for schema changes.** The database lives in the user's data folder, not the cache folder. SetLedger backs it up with SQLite's backup function before every schema change and every import or sync. Migrations ship inside the package and run on start-up, and a check confirms the models and the latest migration agree.
+41. **SQLite, through SQLAlchemy 2's typed ORM, with Alembic for schema changes.** The database lives in the user's data folder, not the cache folder. SetLedger backs it up with SQLite's backup function before every schema change and every import or sync (item 60 says when, for a call through Claude). Migrations ship inside the package and run on start-up, and a check confirms the models and the latest migration agree.
 
 ## Boundaries
 
@@ -108,7 +108,7 @@ Song titles, artists and the DJ's play history reach Anthropic through the DJ's 
 
 ## Order of work
 
-44. **Features arrive in this order, each usable on its own:**
+44. **Features arrive in this order, each usable on its own** (item 64 adds importing through Claude, during step 3)**:**
     1. the rename;
     2. the first import from history, read-only, with corrections kept in SetLedger;
     3. the MCP server and its query tools;
@@ -129,6 +129,25 @@ Song titles, artists and the DJ's play history reach Anthropic through the DJ's 
 
 Items 20 (no fixed cross-venue window), 35 (how a new release is dated), 41 (backups, migrations on start-up, the models-and-migrations check), 5 (former venue names remembered), 12 (unusual items) and ADR 0003's consequences were confirmed as written.
 
+## Importing and syncing through Claude
+
+Agreed on 2026-12-29 while grilling #111. These change items 7, 12, 15, 36, 41 and 44, and what reaches Anthropic (after item 32). The spec is #112.
+
+51. **The DJ can import and sync by asking Claude, as well as in the terminal.** The first import from history stays in the terminal: the MCP server refuses to import while the archive holds no sets.
+52. **A call never waits for the DJ. It returns its open questions** (ADR 0007). It imports everything it can, leaves out each set with an open question, and returns the summary with the questions. A near-miss doesn't hold a set back: its two songs stay separate until it's answered. Nothing is kept for an unanswered question, which is asked again at the next import. If the DJ answers only some of the questions about a set's items, none of those answers is kept and all of them are asked again. Answers about names are always kept. Whether an episode is part of the set can be left for later too, as the other questions can.
+53. **Claude passes on the DJ's answers and never gives its own.** One tool imports and takes no answers. A second takes the answers, each repeating its question in words, so the DJ can check them when approving the call. That tool asks for approval on every call wherever the client supports it, and its description tells Claude to put every question to the DJ and leave out any they skip.
+54. **An answer counts only for the question exactly as it was asked.** If the playlist was renamed or changed since, that answer is refused and the new question asked. The other answers still apply.
+55. **An import through Claude always covers every new set playlist,** as in the terminal, even when the DJ says "this week's". It names the archived sets whose playlists have changed in Spotify since, which only syncing picks up. Once syncing finds new playlists (#76), one sync tool replaces the import tool.
+56. **A call stops starting new playlists after about two minutes** and says how many are left, so Claude can call again. Claude Desktop is reported to end a call after about four. It reports progress as it goes. The terminal has no limit.
+57. **At most ten near-misses are returned at a time,** after the questions about sets, with a count of the rest. One left for later is passed over for the rest of that conversation's import.
+58. **The server never logs in to Spotify.** Without a usable login it refuses and tells the DJ to log in from the terminal: once now, and once more when syncing needs write permission. The Spotify app's client ID and redirect URI go in Claude's settings for the server.
+59. **Spotify's silent waits are fixed first** (#52 and #58). On a long rate limit, the import stops, keeps the sets already stored and says how long Spotify asked it to wait.
+60. **A call through Claude backs up the archive just before it first stores something or changes anything in Spotify,** so a call that only finds questions makes no copy. Its result names the backup.
+61. **`setledger restore` puts a backup back,** after backing up the current archive. It lists the backups to choose from, and undoes everything since the one chosen. It's in the terminal only, so Claude can't replace the archive.
+62. **`ungroup` becomes a tool in two steps:** one shows what the recording is grouped with, and one, with the DJ's approval, changes it. Linking a local file to a song waits until Claude can find songs (#71).
+63. **Each sync ticket (#75 to #78) adds its part to the sync tool,** under items 51 to 60. Renaming a venue and deleting a set through Claude also show what will change and need the DJ's approval.
+64. **This comes next in the order of work (item 44):** #52 and #58, then importing through Claude, then the rest of the query tools (#71) and the rules.
+
 ## Still open
 
 - What the middle and last slots should aim for: the DJ writes these descriptions before step 7.
@@ -137,6 +156,7 @@ Items 20 (no fixed cross-venue window), 35 (how a new release is dated), 41 (bac
 
 Details for the spec to settle, raised in review:
 
+- What restoring a backup means once syncing has changed Spotify since (item 61). Needed for #75.
 - When exactly a set date "has passed", given that sets run past midnight (items 25 and 46). For example, the morning after, or the first sync on a later day.
 - Whether an unknown track takes part in the review of disappeared tracks (item 13), given that it has no details to search on.
 - Whether "an earlier planned set" (item 17) means an earlier set date or one planned earlier.
