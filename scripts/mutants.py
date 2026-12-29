@@ -46,8 +46,10 @@ LOCK = ROOT / ".mutants.lock"
 # The exit status when another run is going: EX_TEMPFAIL, to try again later.
 BUSY = 75
 CAUGHT = {"killed", "timeout"}
-# mutmut's exit codes for a mutant no test caught, and for one stopped for taking too long.
-UNCAUGHT_CODES = {0, 5, 33}
+# mutmut's exit codes for a mutant whose function no test is known to run, for one no test caught, and for one stopped
+# for taking too long.
+NO_TESTS_CODES = {5, 33}
+UNCAUGHT_CODES = {0, *NO_TESTS_CODES}
 TIMEOUT_CODES = {-24, 24, 36, 152, 255}
 # Few enough not to slow each other down.
 SUSPECTS_AT_ONCE = 2
@@ -243,6 +245,21 @@ def forget_results(should_forget: Callable[[str, int], bool]) -> None:
         path.write_text(json.dumps(meta), encoding="utf-8")
 
 
+def has_mutants_without_tests() -> bool:
+    metas = [json.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "mutants").rglob("*.meta")]
+    return any(code in NO_TESTS_CODES for meta in metas for code in meta["exit_code_by_key"].values())
+
+
+def forget_what_tests_cover(stats: Path) -> None:
+    """Have mutmut find again which functions every test covers. It takes every test as new, so it keeps the results of
+    the mutants that were caught, and tests again those that weren't.
+    """
+    recorded = json.loads(stats.read_text(encoding="utf-8"))
+    recorded["tests_by_mangled_function_name"] = {}
+    recorded["duration_by_test"] = {}
+    stats.write_text(json.dumps(recorded), encoding="utf-8")
+
+
 def timed_out() -> dict[str, float | None]:
     """Each mutant that took too long, with how long it took."""
     metas = [json.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "mutants").rglob("*.meta")]
@@ -307,6 +324,12 @@ def run() -> int:
     retested_all = [line.strip() for line in mutmut("run").splitlines() if "rerunning all mutants" in line]
     for line in retested_all:
         print(line)
+    # mutmut finds which functions a test covers only when the test is new or changed, so it knows of no tests for a new
+    # function that tests it already knew run, such as one split from another.
+    if has_mutants_without_tests():
+        print("No test is known to run some functions: finding again which functions each test covers")
+        forget_what_tests_cover(stats)
+        mutmut("run")
     suspects = unconfirmed_timeouts()
     if not options.changed:
         if suspects:
