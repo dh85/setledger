@@ -91,6 +91,10 @@ The end of a recording's title, after ` - ` or in brackets, naming another recor
 Two recordings by the same lead artist, marked live, acoustic or unplugged alike, with nearly the same title, that only the DJ can say are one song. SetLedger asks about them in batches and remembers the answers.
 _Avoid_: Odd name (an odd name is a question about a playlist's name)
 
+**Open question**:
+Something only the DJ can decide, such as an odd name, a duplicate set or a near-miss, that an import or sync leaves until they answer. What depends on it waits, and it's asked again next time.
+_Avoid_: Pending question, prompt
+
 **Lead artist**:
 The first artist credited on a recording. Only the one-artist-per-set rule and near-misses use it. Everywhere else, all of a track's artists count equally.
 
