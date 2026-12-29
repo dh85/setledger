@@ -13,7 +13,7 @@ The implementer passes these. The reviewer reads them itself:
 ## Rules
 
 - Read-only: don't edit files, commit or move `HEAD`. Report; the implementer fixes.
-- Don't re-check what CI enforces: lint, formatting, types, 100% coverage, mutants, `deptry` and `uv audit`. Do judge what those can't, such as whether a test checks the behaviour, or whether a mutant listed as harmless really is.
+- Don't re-check what CI enforces: lint, formatting, types, 100% coverage, mutants (on a PR, those of what it changed; the nightly run on `main` checks the rest), `deptry` and `uv audit`. Do judge what those can't, such as whether a test checks the behaviour, or whether a mutant listed as harmless really is.
 - Keep **confirmed defects**, which you can show with a scenario, a quoted line or a command's output, apart from **suggestions**, which are judgement calls.
 
 ## What to check

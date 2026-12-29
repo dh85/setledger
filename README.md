@@ -106,7 +106,7 @@ The old command, `spotify-playlist <playlist>`, still works for now. It prints t
 
 Changes follow the workflow in [AGENTS.md](AGENTS.md): an issue, a branch, tests first, a review, and every check passing before the PR is merged. AGENTS.md lists the checks.
 
-The mutation run, `uv run python scripts/mutants.py`, is one of the checks. While working, use `uv run python scripts/mutants.py --changed` (`mise run mutants:changed`): it keeps the last run's results and retests only the mutants of functions that changed since, in seconds. A change to one function can let another function's mutant survive, which only the full run finds, so run it without `--changed` just before opening a PR, with everything committed. On CI, a pull request's run uses `--changed`, starting from `main`'s last full run, and `main` gets a full run every night.
+The mutation run is one of the checks: `uv run python scripts/mutants.py --changed` (`mise run mutants:changed`). It keeps the last run's results and retests only the mutants of functions that changed since, in about 10 seconds. A pull request's CI run does the same, starting from `main`'s last full run. A change to one function can let another function's mutant survive, which only a full run finds, so CI runs one on `main` every night. `mise run mutants` runs one locally.
 
 With [Claude Code](https://claude.com/claude-code), install the skills the workflow uses once per machine:
 

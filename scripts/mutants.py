@@ -3,14 +3,16 @@
 mutmut keeps a mutant's result until its own function changes, but a change to one function can let a mutant of
 another survive, so this deletes the results first. With --changed it keeps them, and mutmut retests only the mutants
 of functions that changed since, or every mutant when a file it can't track changed (see pyproject.toml). That's
-quick feedback while working, and what CI runs on a pull request, but it misses a mutant that another function's
-change let survive. Only a full run finds that: the one before opening a pull request, and main's nightly one.
+what runs while working and on a pull request's CI, in about 10 seconds, but it misses a mutant that another function's
+change let survive. main's nightly full run on CI finds that.
 
 Either way it keeps .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
 (see tests/mutation_runs.py). That changes only the order tests run in, never a mutant's result.
 """
 
 import argparse
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -54,40 +56,46 @@ def harmless_changes() -> set[Change]:
     return {(before, after) for group in groups for before, after in group["changes"]}
 
 
-def git(*arguments: str) -> str:
-    """git's output, or "" if git isn't there or fails, as outside a checkout."""
-    try:
-        result = subprocess.run(("git", *arguments), cwd=ROOT, capture_output=True, text=True, check=False)
-    except OSError:
-        return ""
-    return result.stdout.strip() if result.returncode == 0 else ""
+SOURCES = ROOT / "mutants" / "sources.json"
 
 
-def committed_head() -> str:
-    """The commit checked out, if nothing differs from it, so a run's result is that commit's. Otherwise ""."""
-    head = git("rev-parse", "HEAD")
-    return head if head and not git("status", "--porcelain") else ""
+# What decides how mutmut mutates a file, besides the file: its settings and its version.
+MUTATION_SETTINGS = ("pyproject.toml", "uv.lock")
 
 
-def record_full_run(head: str) -> None:
-    """Note that a full run passed at this commit, for the hook that reminds Claude before it opens a pull request.
-
-    Kept in the git directory, so it's never committed and each worktree has its own.
-    """
-    path = git("rev-parse", "--git-path", "mutants-full-run")
-    if path:
-        (ROOT / path).write_text(head + "\n", encoding="utf-8")
+def source_digests() -> dict[str, str]:
+    """The content hash of each source file and of mutmut's settings, by path from the project's folder."""
+    paths = [*sorted((ROOT / "src").rglob("*.py")), *(ROOT / name for name in MUTATION_SETTINGS)]
+    return {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
 
 
 def keep_only_results(mutants: Path) -> None:
-    """Leave only the last run's results and kills in the mutants folder, so mutmut copies everything else afresh.
+    """Leave the last run's results and kills in the mutants folder, and the mutated copies of source files that
+    haven't changed since, so mutmut copies and mutates everything else afresh.
 
     mutmut never replaces a copy it has already made, and skips mutating a source file whose copy is newer than it.
-    Results restored from somewhere else, such as CI's cache, are newer than the files checked out, so without this a
-    changed source file, migration or test would go on running from its old copy. mutmut then keeps a mutant's result
-    only if its function's code is unchanged.
+    Results restored from somewhere else, such as CI's cache, are newer than the files checked out, so a changed
+    source file, migration or test would go on running from its old copy. Which copies are still right is decided
+    by content, recorded in sources.json after each run, since times can't be trusted. mutmut then keeps a mutant's
+    result only if its function's code is unchanged.
     """
-    keep = {mutants / "mutmut-stats.json", KILLS, *mutants.rglob("*.meta")}
+    recorded = json.loads(SOURCES.read_text(encoding="utf-8")) if SOURCES.exists() else {}
+    current = source_digests()
+    settings_unchanged = all(recorded.get(name) == current[name] for name in MUTATION_SETTINGS)
+    unchanged = [
+        mutants / source
+        for source, digest in current.items()
+        if settings_unchanged and source not in MUTATION_SETTINGS and recorded.get(source) == digest
+    ]
+    keep = {
+        mutants / "mutmut-stats.json",
+        KILLS,
+        SOURCES,
+        *mutants.rglob("*.meta"),
+        # A mutated copy, and the line spans mutmut keeps beside it, are worth keeping only alongside its results.
+        *(copy for copy in unchanged if copy.with_name(copy.name + ".meta").exists()),
+        *(copy.with_name(copy.name + ".spans") for copy in unchanged if copy.with_name(copy.name + ".meta").exists()),
+    }
     for path in sorted(mutants.rglob("*"), reverse=True):
         if path in keep:
             continue
@@ -103,17 +111,22 @@ def main() -> int:
     parser.add_argument(
         "--changed",
         action="store_true",
-        help="keep the last run's results and retest only what changed since: quicker, but misses what only a full run finds",
+        help="keep the last run's results and retest only what changed since, as while working and on a pull request",
     )
     changed = parser.parse_args().changed
-    head = "" if changed else committed_head()
     if not changed:
         shutil.rmtree(ROOT / "mutants", ignore_errors=True)
     elif (ROOT / "mutants").exists():
         keep_only_results(ROOT / "mutants")
-    mutmut("run")
+    # Taken before the run, so a file edited while it runs counts as changed next time.
+    sources = source_digests()
+    # Say why every mutant was retested, when a file mutmut can't track changed, since that run takes minutes.
+    for line in mutmut("run").splitlines():
+        if "rerunning all mutants" in line:
+            print(line.strip())
     # A mutant's run stopped for taking too long leaves its temporary folder behind (see tests/mutation_runs.py).
     shutil.rmtree(ROOT / "mutants" / "tmp", ignore_errors=True)
+    SOURCES.write_text(json.dumps(sources, indent=1), encoding="utf-8")
     # Under --changed, kills.tsv keeps the earlier runs' kills too, so it grows until the next full run. That only
     # weights the order tests run in towards tests that have killed more.
     if KILLS.exists():
@@ -141,13 +154,8 @@ def main() -> int:
         print(f"\nNo longer needed in {HARMLESS.relative_to(ROOT)}:\n- {before}\n+ {after}")
     if not failed:
         print(f"Every mutant was caught, apart from {len(missed)} known to be harmless.")
-        # Only if nothing changed while it ran either.
-        if head and committed_head() == head:
-            record_full_run(head)
     if changed:
-        print(
-            "Only what changed was retested. A full run finds the rest: before opening a pull request, and main's nightly."
-        )
+        print("Only what changed was retested. main's nightly full run finds the rest.")
     return int(failed)
 
 

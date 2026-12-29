@@ -17,7 +17,9 @@ permissions:
 jobs:
   mutants:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A full run takes about 15 minutes with #69's code, and grows faster than the code does: the nightly one, and a
+    # pull request's with nothing to start from. Raise this, or split the run across jobs, as it nears the limit.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
