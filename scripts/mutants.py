@@ -2,9 +2,9 @@
 
 mutmut keeps a mutant's result until its own function changes, but a change to one function can let a mutant of
 another survive, so this deletes the results first. With --changed it keeps them, and mutmut retests only the mutants
-of functions that changed since, or every mutant when a file it can't track changed (see pyproject.toml). That's
-what runs while working and on a pull request's CI, in about 10 seconds, but it misses a mutant that another function's
-change let survive. main's nightly full run on CI finds that.
+of functions that changed since, or every mutant when a file it can't track changed (see pyproject.toml, which itself
+counts only on CI). That's what runs while working and on a pull request's CI, in about 10 seconds, but it misses a
+mutant that another function's change let survive. main's nightly full run on CI finds that.
 
 Either way it keeps .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
 (see tests/mutation_runs.py). That changes only the order tests run in, never a mutant's result.
@@ -106,6 +106,19 @@ def keep_only_results(mutants: Path) -> None:
             path.unlink()
 
 
+def accept_pyproject(stats: Path) -> None:
+    """Have mutmut take pyproject.toml as it is now for the one its last results came from.
+
+    mutmut would otherwise retest every mutant whenever any of it changes, which takes minutes and is hardly ever about
+    the tests. It still notices by itself when its own settings there change. CI doesn't do this.
+    """
+    recorded = json.loads(stats.read_text(encoding="utf-8"))
+    # As mutmut hashes the files it watches.
+    digest = hashlib.sha256((ROOT / "pyproject.toml").read_bytes()).hexdigest()[:12]
+    recorded.setdefault("watched_file_hashes", {})["pyproject.toml"] = digest
+    stats.write_text(json.dumps(recorded), encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -118,6 +131,9 @@ def main() -> int:
         shutil.rmtree(ROOT / "mutants", ignore_errors=True)
     elif (ROOT / "mutants").exists():
         keep_only_results(ROOT / "mutants")
+        stats = ROOT / "mutants" / "mutmut-stats.json"
+        if "CI" not in os.environ and stats.exists():
+            accept_pyproject(stats)
     # Taken before the run, so a file edited while it runs counts as changed next time.
     sources = source_digests()
     # Say why every mutant was retested, when a file mutmut can't track changed, since that run takes minutes.
