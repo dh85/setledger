@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from setledger import domain
-from setledger.storage import Archive
+from setledger.storage import Archive, ArchiveReader
 
 
 @dataclass(frozen=True)
@@ -103,7 +103,7 @@ class Ungrouped:
     """Whether it was in a song with other recordings. If not, nothing changed."""
 
 
-def recordings_of_its_song(archive: Archive, recording: int) -> tuple[domain.Recording, list[domain.Recording]]:
+def recordings_of_its_song(archive: ArchiveReader, recording: int) -> tuple[domain.Recording, list[domain.Recording]]:
     """A recording, and the other recordings of its song by identity, for the DJ to see before undoing a grouping.
 
     A recording the archive doesn't hold is refused with RecordingNotFound.

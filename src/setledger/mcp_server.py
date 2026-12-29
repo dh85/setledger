@@ -18,7 +18,7 @@ from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from setledger import domain, operations
 from setledger.domain import Status
 from setledger.settings import Settings, SettingsError, load_settings
-from setledger.storage import Archive, StorageError, open_archive
+from setledger.storage import ArchiveReader, StorageError, open_archive
 
 
 @dataclass(frozen=True)
@@ -122,8 +122,8 @@ def _shown(position: int, track: domain.Recording | domain.Episode | domain.Unkn
 
 
 @contextlib.contextmanager
-def _asking() -> Generator[Archive]:
-    """The archive, with a refusal the DJ or Claude can act on given to Claude in its own words.
+def _asking() -> Generator[ArchiveReader]:
+    """The archive, for a tool that only reads, with a refusal the DJ or Claude can act on given to Claude in its own words.
 
     Opened for each call, so a problem opening it is Claude's to report, and not a server that never starts.
     """

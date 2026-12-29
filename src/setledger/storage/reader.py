@@ -1,0 +1,118 @@
+"""The archive's reading methods, for what must not change it."""
+
+import contextlib
+from collections.abc import Generator, Iterable
+from datetime import date
+from pathlib import Path
+
+from sqlalchemy.exc import DatabaseError
+from sqlalchemy.orm import Session
+
+from setledger import domain
+from setledger.domain import NotASet, SetName
+from setledger.storage import catalogue, sets
+from setledger.storage import names as known_names
+from setledger.storage.database import StorageError, archive_engine
+
+
+class ArchiveReader:
+    """The archive, as an operation that only reads is given it: with no public way to change it.
+
+    Archive adds the methods that change it, and open_archive opens it.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._engine = archive_engine(path)
+        """Private, as anything given it could write through it."""
+
+    @contextlib.contextmanager
+    def _session(self) -> Generator[Session]:
+        """A session on the archive, reporting a database error, such as the file being locked, as a storage error."""
+        try:
+            with Session(self._engine) as session:
+                yield session
+        except DatabaseError as error:
+            raise StorageError(f"could not use the archive {self.path}: {error.orig}") from error
+
+    def venue_names(self) -> set[str]:
+        """Every standard venue name."""
+        with self._session() as session:
+            return known_names.venue_names(session)
+
+    def venue_spellings(self) -> dict[str, str]:
+        """Each other spelling of a venue's name the DJ has resolved, with the venue's standard name."""
+        with self._session() as session:
+            return known_names.venue_spellings(session)
+
+    def theme_names(self) -> set[str]:
+        """Every theme the DJ has confirmed."""
+        with self._session() as session:
+            return known_names.theme_names(session)
+
+    def theme_spellings(self) -> dict[str, str]:
+        """Each other spelling of a theme the DJ has resolved, with the theme."""
+        with self._session() as session:
+            return known_names.theme_spellings(session)
+
+    def has_set(self, name: SetName) -> bool:
+        """Whether the archive already holds a set for the venue and set date."""
+        with self._session() as session:
+            return sets.has_set(session, name)
+
+    def odd_name_answers(self, provider: str) -> dict[str, tuple[str, SetName | NotASet]]:
+        """The DJ's answers about odd names, by the provider's ID for the playlist, with the name each was given for."""
+        with self._session() as session:
+            return known_names.odd_name_answers(session, provider)
+
+    def playlist_change_markers(self, provider: str) -> dict[str, str]:
+        """Each archived set's playlist, by the provider's ID, with its change marker when it was last read."""
+        with self._session() as session:
+            return sets.playlist_change_markers(session, provider)
+
+    def near_misses(self) -> list[tuple[domain.Recording, domain.Recording]]:
+        """A near-miss between recordings of each two songs only the DJ can say are one, unless the DJ has kept the
+        songs apart: one near-miss for each two songs, in order of the recordings' identities.
+        """
+        with self._session() as session:
+            recordings = catalogue.plain_recordings(session)
+            apart = catalogue.songs_kept_apart(session)
+        return catalogue.near_misses(recordings, apart)
+
+    def songs(self, recordings: Iterable[int]) -> tuple[dict[int, int], set[frozenset[int]]]:
+        """The song each of the recordings is of, by their identities, and each two songs the DJ has kept apart."""
+        with self._session() as session:
+            return catalogue.songs(session, recordings)
+
+    def recordings_of_its_song(self, recording: int) -> tuple[domain.Recording, list[domain.Recording]]:
+        """A recording, and every other recording of its song, by identity."""
+        with self._session() as session:
+            return catalogue.recordings_of_its_song(session, recording)
+
+    def corrected_names(self) -> list[tuple[str, str]]:
+        """Each playlist whose name SetLedger has corrected, by its name, with the name waiting to be given to it."""
+        with self._session() as session:
+            return sets.corrected_names(session)
+
+    def sets(
+        self,
+        today: date,
+        *,
+        venue: str | None = None,
+        since: date | None = None,
+        until: date | None = None,
+        theme: str | None = None,
+    ) -> list[domain.Set]:
+        """Every set meeting all the filters given, by set date and then venue, with its status on the given day.
+
+        The venue and theme are standard names, and the days since and until are both included.
+        """
+        with self._session() as session:
+            return sets.sets(session, today, venue=venue, since=since, until=until, theme=theme)
+
+    def placed_recordings(self) -> tuple[list[domain.Recording], list[domain.PlacedRecording]]:
+        """Every recording, by identity, and every position in every set that holds one, the latest first: by set
+        date, then venue, then position, each from the last.
+        """
+        with self._session() as session:
+            return sets.placed_recordings(session)
