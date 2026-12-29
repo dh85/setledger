@@ -161,6 +161,9 @@ _Avoid_: Entry, song
 **Track**:
 A music item with a title and one or more artists, at its place in a playlist or set. It plays one recording. Local files count as tracks.
 
+**Local file**:
+A track from the DJ's own files rather than the provider's catalogue. It's its own recording, and only the DJ can link it to a song. A track whose provider ID is merely unknown isn't one.
+
 **Episode**:
 A podcast episode in a playlist. Episodes are left out of the track list. On import, the DJ is asked about each one in a set playlist: if it's part of the set, its position is kept in the archive as an episode, with its title; if it's a mistake, it's left out; if they leave it for later, the set waits for the next import.
 

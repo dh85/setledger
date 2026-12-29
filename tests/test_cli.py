@@ -76,9 +76,12 @@ def test_track_list_leaves_out_episodes_and_unavailable_items(capsys: pytest.Cap
 
 def test_track_list_leaves_out_artists_with_no_name(capsys: pytest.CaptureFixture[str]) -> None:
     demo = dataclasses.replace(
-        made_up_track("Duet"), artists=(Artist(None, None), Artist("", None), Artist("Singer", None)), local=True
+        made_up_track("Duet"),
+        id=None,
+        artists=(Artist(None, None), Artist("", None), Artist("Singer", None)),
+        local=True,
     )
-    nameless = dataclasses.replace(made_up_track("Demo Take 3"), artists=(Artist(None, None),), local=True)
+    nameless = dataclasses.replace(made_up_track("Demo Take 3"), id=None, artists=(Artist(None, None),), local=True)
 
     main(["now-playing", "demos"], library=FakeMusicLibrary({"demos": [demo, nameless]}))
 

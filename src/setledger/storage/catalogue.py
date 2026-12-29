@@ -135,7 +135,8 @@ def recording(
 
     A provider ID seen before always means the same recording, even if the provider later gives it another ISRC. An ID
     that hasn't been seen is matched through its ISRC, and a recording first seen without an ISRC takes the one that
-    appears, or joins the recording that has it.
+    appears, or joins the recording that has it. A track with neither, as every local file is, is matched by its
+    details.
 
     A new recording is grouped into the song of the first recording it's one song with automatically, and added to
     grouped with that recording. Otherwise it's its own song. None for an item that isn't a track.
@@ -148,9 +149,6 @@ def recording(
         known_id = session.scalars(
             select(RecordingIdRow).where(RecordingIdRow.provider == provider, RecordingIdRow.provider_id == item.id)
         ).one_or_none()
-    # A recording with no provider ID is a local file, as the migration that marked local files takes it to be: only
-    # local files come without one.
-    local = item.id is None
     found = None
     if known_id is not None and (isrc is None or known_id.recording.isrc is not None):
         # The provider may have given it another ISRC since. The recording keeps its first, as its other IDs may still
@@ -166,15 +164,15 @@ def recording(
                 found.isrc = isrc
             else:
                 _merge(session, known_id.recording, into=found)
-    elif local:
-        found = _same_local_file(session, item)
+    elif item.id is None:
+        found = _with_the_same_details(session, item)
     if found is None:
         found = RecordingRow(
             title=item.title,
             isrc=isrc,
             duration_ms=item.duration_ms,
             release_date=item.release_date,
-            local=local,
+            local=item.local,
             song=SongRow(),
             credits=[
                 CreditRow(position=position, artist=_artist(session, provider, artist))
@@ -197,14 +195,15 @@ def recording(
     return found
 
 
-def _same_local_file(session: Session, track: music_library.Track) -> RecordingRow | None:
-    """The local file a track plays, when it's been played before: the one with the same title, the same artists by
-    name and in order, and the same length. A local file has no ID or ISRC to be matched by.
+def _with_the_same_details(session: Session, track: music_library.Track) -> RecordingRow | None:
+    """The first recording added with a track's title, artists by name and in order, and length, for a track with no ID
+    or ISRC to be matched by. A local file is matched only with local files, and a streamed track only with streamed
+    recordings.
     """
     names = tuple(artist.name for artist in track.artists)
     for recording in plain_recordings(
         session,
-        RecordingRow.local.is_(True),
+        RecordingRow.local.is_(track.local),
         RecordingRow.title == track.title,
         RecordingRow.duration_ms.is_not_distinct_from(track.duration_ms),
     ):

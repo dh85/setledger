@@ -30,15 +30,18 @@ class Artist:
 
 @dataclass(frozen=True)
 class Track:
-    """A music item: it plays one recording. Local files count as tracks."""
+    """A music item: it plays one recording. Local files count as tracks.
+
+    A local file never has an ID or an ISRC: making one with either is a ValueError.
+    """
 
     title: str
     artists: tuple[Artist, ...]
     """Every credited artist, in the provider's order."""
     id: str | None
-    """The provider's ID for the recording. None when it's unknown, as for a local file."""
+    """The provider's ID for the recording. None for a local file, and when it's unknown."""
     isrc: str | None
-    """None when it's unknown."""
+    """None for a local file, and when it's unknown."""
     duration_ms: int | None
     """None when it's unknown."""
     release_date: str | None
@@ -46,8 +49,15 @@ class Track:
 
     None when it's unknown.
     """
-    local: bool | None
-    """Whether the track is a local file. None when it's unknown."""
+    local: bool
+    """Whether the track is a local file. A track isn't one just because its ID is unknown.
+
+    When the provider doesn't say, the music library decides: a track with no ID is a local file, and any other isn't.
+    """
+
+    def __post_init__(self) -> None:
+        if self.local and (self.id is not None or self.isrc is not None):
+            raise ValueError(f"{self.title!r} is a local file, which can't have an ID or an ISRC")
 
 
 @dataclass(frozen=True)

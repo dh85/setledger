@@ -2450,15 +2450,117 @@ def test_a_local_file_with_other_details_is_another_recording(archive: Archive, 
     assert len(_song_recordings(archive)) == 2
 
 
-def test_a_track_with_no_id_is_a_local_file_when_the_provider_does_not_say(archive: Archive) -> None:
-    unsaid = dataclasses.replace(_local_file("anthem (my edit)"), local=None)
-    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]), ("DD Rock 2025.01.14", [unsaid]))
+def test_a_streamed_track_with_no_id_is_not_a_local_file(archive: Archive) -> None:
+    radio_edit = dataclasses.replace(made_up_track("Anthem - Radio Edit", "Artist A"), id=None)
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A"), made_up_track("Ballad", "Artist B")]),
+        ("DD Rock 2025.01.14", [radio_edit]),
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    anthem, ballad, streamed = _song_recordings(archive)
+    assert not streamed.local
+    assert summary.grouped == (Grouped(streamed, anthem),)
+    with pytest.raises(ValueError, match="local file"):
+        link_local_file(archive, streamed.id, ballad.song)
+
+
+def _streamed(identifier: str | None, isrc: str | None) -> Track:
+    return dataclasses.replace(made_up_track("Duet", "Artist A", "Artist B"), id=identifier, isrc=isrc)
+
+
+def test_a_streamed_track_with_no_id_is_matched_by_its_isrc(archive: Archive) -> None:
+    known = _streamed("recording-duet", "GBAAA2500001")
+    retitled = dataclasses.replace(known, id=None, title="Duet (Album Version)")
+    another = dataclasses.replace(known, id=None, isrc="GBAAA2500002")
+    library = _library(("DD Rock 2025.01.07", [known]), ("DD Rock 2025.01.14", [retitled, another]))
+
     import_from_history(archive, library, DJ(), TODAY)
-    anthem, local = _song_recordings(archive)
 
-    link_local_file(archive, local.id, anthem.song)
+    [first], [second, third] = (_recordings(found) for found in sets(archive, TODAY))
+    assert first == second
+    assert third is not None
+    # The same details don't make it the same recording when its ISRC says otherwise.
+    assert third.isrc == "GBAAA2500002"
 
-    assert [recording.song for recording in _song_recordings(archive)] == [anthem.song, anthem.song]
+
+@pytest.mark.parametrize("isrc", [None, " "], ids=["no ISRC", "blank ISRC"])
+@pytest.mark.parametrize(
+    "known",
+    [
+        _streamed("recording-duet", "GBAAA2500001"),
+        _streamed("recording-duet", None),
+        _streamed(None, "GBAAA2500001"),
+        _streamed(None, None),
+    ],
+    ids=["ID and ISRC", "ID", "ISRC", "neither"],
+)
+def test_a_streamed_track_with_no_id_or_isrc_is_matched_by_its_details(
+    archive: Archive, known: Track, isrc: str | None
+) -> None:
+    library = _library(("DD Rock 2025.01.07", [known]), ("DD Rock 2025.01.14", [_streamed(None, isrc)]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
+    assert first == second
+
+
+@pytest.mark.parametrize(
+    "known",
+    [
+        dataclasses.replace(_streamed("known", None), title="Duet - Live"),
+        dataclasses.replace(_streamed("known", None), duration_ms=200001),
+        dataclasses.replace(_streamed("known", None), artists=(Artist("Artist A", None), Artist("Artist C", None))),
+        dataclasses.replace(_streamed("known", None), artists=(Artist("Artist B", None), Artist("Artist A", None))),
+        dataclasses.replace(_streamed(None, None), local=True),
+    ],
+    ids=["another title", "another length", "another artist", "artists in another order", "a local file"],
+)
+def test_a_streamed_track_with_no_id_or_isrc_and_other_details_is_a_new_recording(
+    archive: Archive, known: Track
+) -> None:
+    library = _library(("DD Rock 2025.01.07", [known]), ("DD Rock 2025.01.14", [_streamed(None, None)]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert len(_song_recordings(archive)) == 2
+
+
+def test_a_streamed_track_with_no_id_or_isrc_is_the_first_added_of_several_recordings_with_its_details(
+    archive: Archive,
+) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [_streamed("original", "GBAAA2500002")]),
+        ("DD Rock 2025.01.14", [_streamed("remake", "GBAAA2500001")]),
+        ("DD Rock 2025.01.21", [_streamed(None, None)]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    original, remake, played = (_recordings(found)[0] for found in sets(archive, TODAY))
+    assert original != remake
+    assert played == original
+
+
+def test_a_streamed_track_with_an_id_not_seen_before_is_not_matched_by_its_details(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [_streamed("original", None)]), ("DD Rock 2025.01.14", [_streamed("remake", None)])
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert len(_song_recordings(archive)) == 2
+
+
+def test_a_local_file_with_a_streamed_recordings_details_is_another_recording(archive: Archive) -> None:
+    local = dataclasses.replace(_streamed(None, None), local=True)
+    library = _library(("DD Rock 2025.01.07", [_streamed(None, None)]), ("DD Rock 2025.01.14", [local, local]))
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert [recording.local for recording in _song_recordings(archive)] == [False, True]
 
 
 def test_undoing_a_grouping_backs_up_the_archive_first(archive: Archive) -> None:
