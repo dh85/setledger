@@ -8,14 +8,16 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from typing import NoReturn
 
-from setledger.domain import NotASet, SetName, written_set_date
+from setledger.domain import NotASet, Recording, SetName, written_set_date
 from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
 from setledger.operations import (
+    AskingNearMisses,
     ConfirmThemes,
     ConfirmVenueNames,
     DuplicateSet,
     ImportSummary,
     KeepEpisode,
+    NearMisses,
     OddName,
     Reading,
     ReplaceUnavailable,
@@ -23,9 +25,11 @@ from setledger.operations import (
     ThemeSpelling,
     VenueSpelling,
     import_from_history,
+    recordings_of_its_song,
+    ungroup,
 )
 from setledger.spotify import connect
-from setledger.storage import StorageError, open_archive
+from setledger.storage import RecordingNotFound, StorageError, open_archive
 
 __all__ = ["main", "spotify_playlist"]
 
@@ -145,6 +149,19 @@ class _TerminalAsker:
                 print(f"  Keep at least one of {items}.")
             else:
                 return numbers
+
+    def resolve_near_misses(self, question: NearMisses) -> tuple[bool | None, ...]:
+        print("Are these recordings one song? Answer y if they are, n if they're different songs, or later.")
+        return tuple(
+            _choice(f'  "{_recording(pair.first)}" and "{_recording(pair.second)}"? [y/n/later] ', _YES_NO_LATER)
+            for pair in question.pairs
+        )
+
+
+def _recording(recording: Recording) -> str:
+    """A recording as the DJ reads it, on one line: its named artists and its title."""
+    artists = ", ".join(_one_line(artist.name) for artist in recording.artists if artist.name is not None)
+    return f"{artists} — {_one_line(recording.title)}" if artists else _one_line(recording.title)
 
 
 def _items(positions: tuple[int, ...]) -> str:
@@ -311,6 +328,27 @@ def _summary(summary: ImportSummary) -> list[str]:
             "to be renamed in Spotify once SetLedger can change playlists:"
         )
         lines.extend(f'  "{_one_line(found.name)}" as "{_one_line(found.corrected)}"' for found in summary.corrected)
+    if summary.grouped:
+        one = len(summary.grouped) == 1
+        lines.append(
+            f"Grouped {len(summary.grouped)} recording{'' if one else 's'} into {'a song' if one else 'songs'} "
+            "automatically. To undo a grouping, run its command:"
+        )
+        lines.extend(
+            f'  "{_recording(found.recording)}" with "{_recording(found.with_recording)}": '
+            f"setledger ungroup {found.recording.id}"
+            for found in summary.grouped
+        )
+    if summary.near_misses_for_later:
+        count = summary.near_misses_for_later
+        lines.append(f"Left {count} near-miss{'' if count == 1 else 'es'} for later, to answer at the next import.")
+    if summary.overruled:
+        count = len(summary.overruled)
+        lines.append(
+            f"Kept {count} near-miss{'' if count == 1 else 'es'} as two songs, though you said "
+            f"{'it was' if count == 1 else 'they were'} one, as your other answers keep them apart:"
+        )
+        lines.extend(f'  "{_recording(pair.first)}" and "{_recording(pair.second)}"' for pair in summary.overruled)
     skipped = [
         (count, what)
         for count, what in [
@@ -337,9 +375,14 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
     )
     now_playing.add_argument("playlist")
     commands.add_parser("import", help="import your set playlists into the archive")
+    ungrouping = commands.add_parser("ungroup", help="undo a grouping, making a recording its own song")
+    ungrouping.add_argument("recording", type=int, help="the recording's number, as the import's summary gives it")
     arguments = parser.parse_args(argv)
     if arguments.command == "import":
         _import(commands.choices["import"], library)
+        return
+    if arguments.command == "ungroup":
+        _ungroup(ungrouping, arguments.recording)
         return
     try:
         items = (library or connect()).items(arguments.playlist)
@@ -353,13 +396,41 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
             print(now_playing_line(item))
 
 
+def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:
+    """`setledger ungroup <recording>`: only a backup undoes it, so the DJ sees what it changes and confirms it first."""
+    try:
+        with open_archive() as archive:
+            found, others = recordings_of_its_song(archive, recording)
+            if not others:
+                print(f'"{_recording(found)}" is its own song already.')
+                return
+            print(f'"{_recording(found)}" is grouped with:')
+            for other in others:
+                print(f'  "{_recording(other)}"')
+            prompt = (
+                "Make it its own song? It won't be grouped with that song again. The archive is backed up first. [y/n] "
+            )
+            if not _choice(prompt, {"y": True, "n": False}):
+                print(f'"{_recording(found)}" is still grouped.')
+                return
+            ungroup(archive, recording)
+    except (StorageError, RecordingNotFound) as error:
+        command.exit(1, f"{command.prog}: error: {error.args[0]}\n")
+    except _NoAnswer:
+        command.exit(1, f"{command.prog}: error: no answer, so nothing changed\n")
+    except KeyboardInterrupt:
+        command.exit(130, f"{command.prog}: error: stopped, so nothing changed\n")
+    print(f'"{_recording(found)}" is its own song now, and won\'t be grouped with that song again.')
+
+
 def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> None:
     """`setledger import`: the archive is opened, and so migrated, before anything is read from the provider."""
-    reading: list[Reading] = []
+    reading: list[Reading | AskingNearMisses] = []
 
-    def report(now: Reading) -> None:
+    def report(now: Reading | AskingNearMisses) -> None:
         reading[:] = [now]
-        print(f'Reading set playlist {now.number} of {now.total}: "{_one_line(now.name)}"', file=sys.stderr)
+        if isinstance(now, Reading):
+            print(f'Reading set playlist {now.number} of {now.total}: "{_one_line(now.name)}"', file=sys.stderr)
 
     try:
         with open_archive() as archive:
@@ -385,7 +456,7 @@ def _stop(
     command: argparse.ArgumentParser,
     status: int,
     reason: str,
-    reading: list[Reading],
+    reading: list[Reading | AskingNearMisses],
     before_reading: str | None = None,
 ) -> NoReturn:
     """Exit with the reason the import stopped. Once it's reading set playlists, say what it did and where it stopped."""
@@ -394,6 +465,12 @@ def _stop(
     [at] = reading
     for line in _summary(at.so_far):
         print(line)
+    if isinstance(at, AskingNearMisses):
+        command.exit(
+            status,
+            f"{command.prog}: error: {reason}\n"
+            "Stopped at a near-miss: every set playlist is read, and the next import asks about the near-misses left.\n",
+        )
     command.exit(
         status,
         f"{command.prog}: error: {reason}\n"

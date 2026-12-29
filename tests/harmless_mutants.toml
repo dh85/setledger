@@ -29,3 +29,56 @@ changes = [
         "if row.venue is None and row.set_date is None:",
     ],
 ]
+
+[[harmless]]
+reason = "SQLite reads pragma names whatever their case, so the migration's foreign keys are checked either way."
+changes = [
+    [
+        'if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:',
+        'if connection.exec_driver_sql("pragma foreign_key_check").first() is not None:',
+    ],
+    [
+        'if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:',
+        'if connection.exec_driver_sql("PRAGMA FOREIGN_KEY_CHECK").first() is not None:',
+    ],
+]
+
+[[harmless]]
+reason = """Grouping only compares recordings that share artists, or a lead artist for near-misses, so it needn't \
+compare every two recordings in the archive. same_song_automatically and near_miss check the artists themselves, so \
+comparing every two groups the same songs and asks about the same pairs of songs, only more slowly. A near-miss \
+between two songs may then be shown by another pair of their recordings, but the DJ is asked the same question \
+about the same two songs, and their answer is kept the same way."""
+changes = [
+    [
+        "earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])",
+        "earlier = by_artists.setdefault(None, [])",
+    ],
+    [
+        "by_lead_artist.setdefault(recording.artists[0], []).append(recording)",
+        "by_lead_artist.setdefault(None, []).append(recording)",
+    ],
+    [
+        "others = _plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)",
+        "others = _plain_recordings(session, RecordingRow.id != recording.id)",
+    ],
+]
+
+[[harmless]]
+reason = """group_songs keeps each recording's song as its groupings change, only so that recordings already one \
+song aren't read from the archive to be grouped again. With the songs it keeps wrong, two recordings it then \
+compares are either told apart (so _group, which checks the songs in the archive itself, groups them or finds them \
+one song already), or both left with no song. Two left with no song were each moved into the song of a recording \
+they're one song with automatically; that is the same artists, markers and version-free title, so it holds through a \
+third, and those two recordings were compared when the later was read, so their songs are one already or kept \
+apart. Either way the same recordings are grouped, only more slowly."""
+changes = [
+    [
+        "song_of.update(dict.fromkeys(moving, into.song_id))",
+        "song_of.update(dict.fromkeys(moving, None))",
+    ],
+    [
+        "song_of.update(dict.fromkeys(moving, into.song_id))",
+        "song_of.update(dict.fromkeys(moving, ))",
+    ],
+]

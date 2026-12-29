@@ -84,8 +84,15 @@ _Avoid_: Album (as the general word)
 A piece of music by particular artists, grouping every recording of it, remixes and re-recordings included. A cover, a live version or an acoustic version is a separate song.
 _Avoid_: Tune
 
+**Version suffix**:
+The end of a recording's title, after ` - ` or in brackets, naming another recording of the same song, such as "Remastered", "Radio Edit" or "Extended Mix". Recordings with the same artists and the same title once these are removed are one song, grouped without asking. A suffix marking a live, acoustic or unplugged recording, a demo, an instrumental, a karaoke or an a cappella version isn't one.
+
+**Near-miss**:
+Two recordings by the same lead artist, marked live, acoustic or unplugged alike, with nearly the same title, that only the DJ can say are one song. SetLedger asks about them in batches and remembers the answers.
+_Avoid_: Odd name (an odd name is a question about a playlist's name)
+
 **Lead artist**:
-The first artist credited on a recording. Only the one-artist-per-set rule uses it. Everywhere else, all of a track's artists count equally.
+The first artist credited on a recording. Only the one-artist-per-set rule and near-misses use it. Everywhere else, all of a track's artists count equally.
 
 **Request**:
 A song a guest asks for during a set. Requests are played, so they end up in the performed set, but they aren't recorded as requests.
