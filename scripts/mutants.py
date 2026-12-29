@@ -3,7 +3,8 @@
 mutmut keeps a mutant's result until its own function changes, but a change to one function can let a mutant of
 another survive, so this deletes the results first. With --changed it keeps them, and mutmut retests only the mutants
 of functions that changed since, or every mutant when a file it can't track changed (see pyproject.toml). That's
-quick feedback while working, not the check: only a full run finds a mutant another function's change let survive.
+quick feedback while working, and what CI runs on a pull request, but it misses a mutant that another function's
+change let survive. Only a full run finds that: the one before opening a pull request, and main's nightly one.
 
 Either way it keeps .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
 (see tests/mutation_runs.py). That changes only the order tests run in, never a mutant's result.
@@ -53,16 +54,37 @@ def harmless_changes() -> set[Change]:
     return {(before, after) for group in groups for before, after in group["changes"]}
 
 
+def keep_only_results(mutants: Path) -> None:
+    """Leave only the last run's results and kills in the mutants folder, so mutmut copies everything else afresh.
+
+    mutmut never replaces a copy it has already made, and skips mutating a source file whose copy is newer than it.
+    Results restored from somewhere else, such as CI's cache, are newer than the files checked out, so without this a
+    changed source file, migration or test would go on running from its old copy. mutmut then keeps a mutant's result
+    only if its function's code is unchanged.
+    """
+    keep = {mutants / "mutmut-stats.json", KILLS, *mutants.rglob("*.meta")}
+    for path in sorted(mutants.rglob("*"), reverse=True):
+        if path in keep:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            if not any(path.iterdir()):
+                path.rmdir()
+        else:
+            path.unlink()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--changed",
         action="store_true",
-        help="keep the last run's results and retest only what changed since: quicker, but not the check",
+        help="keep the last run's results and retest only what changed since: quicker, but misses what only a full run finds",
     )
     changed = parser.parse_args().changed
     if not changed:
         shutil.rmtree(ROOT / "mutants", ignore_errors=True)
+    elif (ROOT / "mutants").exists():
+        keep_only_results(ROOT / "mutants")
     mutmut("run")
     # A mutant's run stopped for taking too long leaves its temporary folder behind (see tests/mutation_runs.py).
     shutil.rmtree(ROOT / "mutants" / "tmp", ignore_errors=True)

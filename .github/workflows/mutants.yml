@@ -1,11 +1,12 @@
 name: Mutation tests
 
+# A pull request retests only what it changed, starting from main's last full run (#108). The nightly full run on
+# main catches what that can miss, such as a change to one function that lets another function's mutant survive.
 on:
   pull_request:
-  # On main too, so each pull request starts from main's record of which tests killed which mutants: a pull request
-  # can read its base branch's caches, but not another pull request's.
-  push:
-    branches: [main]
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,9 +31,23 @@ jobs:
           path: .mutant-killers.tsv
           key: mutant-killers-${{ github.run_id }}
           restore-keys: mutant-killers-
-      - run: uv run python scripts/mutants.py
+      # The results of main's last full run that passed. A pull request can read its base branch's caches. With none,
+      # for example once GitHub has evicted them, --changed runs every mutant.
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants
+          key: mutants-full-${{ github.run_id }}
+          restore-keys: mutants-full-
+      - run: uv run python scripts/mutants.py ${{ github.event_name == 'pull_request' && '--changed' || '' }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && hashFiles('.mutant-killers.tsv') != ''
         with:
           path: .mutant-killers.tsv
           key: mutant-killers-${{ github.run_id }}-${{ github.run_attempt }}
+      # Only a full run that passed, so a failing night doesn't make every pull request fail.
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants
+          key: mutants-full-${{ github.run_id }}-${{ github.run_attempt }}
