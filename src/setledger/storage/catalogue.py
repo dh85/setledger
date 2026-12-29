@@ -1,0 +1,372 @@
+"""Artists, recordings and songs: matching what a provider credits with what the archive holds, and grouping recordings
+into songs.
+
+Archive's methods of the same names say what each function does.
+"""
+
+import itertools
+from collections.abc import Iterable
+
+from sqlalchemy import ColumnElement, exists, select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.orm import Session, aliased
+
+from setledger import domain, music_library
+from setledger.storage.database import RecordingNotFound, SongNotFound
+from setledger.storage.models import (
+    ArtistIdRow,
+    ArtistRow,
+    CreditRow,
+    KeptApartRow,
+    RecordingIdRow,
+    RecordingRow,
+    SongRow,
+    TrackRow,
+)
+
+
+def group_songs(session: Session) -> list[tuple[domain.Recording, domain.Recording]]:
+    grouped: list[tuple[int, int]] = []
+    recordings = plain_recordings(session)
+    # Kept as groupings in this pass change them, so recordings already one song aren't read to be grouped.
+    song_of = {recording.id: recording.song for recording in recordings}
+    by_artists: dict[frozenset[int], list[domain.Recording]] = {}
+    for found in recordings:
+        earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])
+        for known in earlier:
+            if song_of[found.id] != song_of[known.id] and domain.same_song_automatically(found, known):
+                # Their songs are as an earlier grouping in this pass left them.
+                row, into = session.get_one(RecordingRow, found.id), session.get_one(RecordingRow, known.id)
+                moving = session.scalars(select(RecordingRow.id).where(RecordingRow.song_id == row.song_id)).all()
+                if _group(session, into, row):
+                    grouped.extend((moved, known.id) for moved in moving)
+                    song_of.update(dict.fromkeys(moving, into.song_id))
+        earlier.append(found)
+    session.flush()
+    return [
+        (
+            as_recording(session.get_one(RecordingRow, moved)),
+            as_recording(session.get_one(RecordingRow, other)),
+        )
+        for moved, other in grouped
+    ]
+
+
+def near_misses(
+    recordings: Iterable[domain.Recording], apart: set[frozenset[int]]
+) -> list[tuple[domain.Recording, domain.Recording]]:
+    """The near-misses between the recordings, given each two songs the DJ has kept apart.
+
+    It takes no session, so the archive isn't held while it compares them.
+    """
+    by_lead_artist: dict[domain.Artist, list[domain.Recording]] = {}
+    for recording in recordings:
+        if recording.artists:
+            by_lead_artist.setdefault(recording.artists[0], []).append(recording)
+    found: dict[frozenset[int], tuple[domain.Recording, domain.Recording]] = {}
+    for led in by_lead_artist.values():
+        for first, second in itertools.combinations(led, 2):
+            songs = frozenset({first.song, second.song})
+            if len(songs) == 2 and songs not in apart and songs not in found and domain.near_miss(first, second):
+                found[songs] = (first, second)
+    return sorted(found.values(), key=lambda pair: (pair[0].id, pair[1].id))
+
+
+def songs(session: Session, recordings: Iterable[int]) -> tuple[dict[int, int], set[frozenset[int]]]:
+    wanted = set(recordings)
+    rows = session.execute(select(RecordingRow.id, RecordingRow.song_id).where(RecordingRow.id.in_(wanted)))
+    return dict(rows.all()), songs_kept_apart(session)
+
+
+def answer_near_misses(session: Session, answers: Iterable[tuple[int, int, bool]]) -> list[tuple[int, int]]:
+    answers = list(answers)
+    for first, second, same in answers:
+        if not same:
+            _keep_apart(session, first, second)
+    session.flush()
+    refused: list[tuple[int, int]] = []
+    for first, second, same in answers:
+        if same:
+            one, other = session.get_one(RecordingRow, first), session.get_one(RecordingRow, second)
+            if not _group(session, one, other) and one.song_id != other.song_id:
+                refused.append((first, second))
+    return refused
+
+
+def recordings_of_its_song(session: Session, recording: int) -> tuple[domain.Recording, list[domain.Recording]]:
+    found = session.get(RecordingRow, recording)
+    if found is None:
+        raise RecordingNotFound(f"the archive holds no recording {recording}")
+    others = plain_recordings(session, RecordingRow.song_id == found.song_id, RecordingRow.id != recording)
+    return as_recording(found), others
+
+
+def ungroup(session: Session, recording: int) -> tuple[domain.Recording, bool]:
+    found = session.get_one(RecordingRow, recording)
+    others = session.scalars(
+        select(RecordingRow.id).where(RecordingRow.song_id == found.song_id, RecordingRow.id != recording)
+    ).all()
+    if others:
+        for other in others:
+            _keep_apart(session, recording, other)
+        found.song = SongRow()
+        session.flush()
+    return as_recording(found), bool(others)
+
+
+def link_local_file(session: Session, recording: int, song: int) -> None:
+    found = session.get(RecordingRow, recording)
+    if found is None:
+        raise RecordingNotFound(f"the archive holds no recording {recording}")
+    if not found.local:
+        raise ValueError(f"recording {recording}, {found.title!r}, isn't a local file")
+    linked = session.get(SongRow, song)
+    if linked is None:
+        raise SongNotFound(f"the archive holds no song {song}")
+    alone = found.song
+    found.song = linked
+    _drop_if_empty(session, alone)
+
+
+def recording(
+    session: Session, provider: str, item: music_library.Item, grouped: list[tuple[RecordingRow, RecordingRow]]
+) -> RecordingRow | None:
+    """The recording a track plays, matched by its ISRC, or by its provider ID when it has no ISRC, and added when it's new.
+
+    A new recording is grouped into the song of the first recording it's one song with automatically, and added to
+    grouped with that recording. Otherwise it's its own song. None for an item that isn't a track.
+    """
+    if not isinstance(item, music_library.Track):
+        return None
+    isrc = _isrc(item.isrc)
+    known_id = None
+    if item.id is not None:
+        known_id = session.scalars(
+            select(RecordingIdRow).where(RecordingIdRow.provider == provider, RecordingIdRow.provider_id == item.id)
+        ).one_or_none()
+    # A recording with no provider ID is a local file, as the migration that marked local files takes it to be: only
+    # local files come without one.
+    local = item.id is None
+    found = None
+    if isrc is not None:
+        found = session.scalars(select(RecordingRow).where(RecordingRow.isrc == isrc)).one_or_none()
+        # The provider may have left out the ISRC when the recording was first seen, as Spotify did for a month in 2026.
+        # The provider's ID is the same recording, so it takes the ISRC, or joins the recording found by it.
+        if known_id is not None and known_id.recording.isrc is None:
+            if found is None:
+                found = known_id.recording
+                found.isrc = isrc
+            else:
+                _merge(session, known_id.recording, into=found)
+    elif known_id is not None:
+        found = known_id.recording
+    elif local:
+        found = _same_local_file(session, item)
+    if found is None:
+        found = RecordingRow(
+            title=item.title,
+            isrc=isrc,
+            duration_ms=item.duration_ms,
+            release_date=item.release_date,
+            local=local,
+            song=SongRow(),
+            credits=[
+                CreditRow(position=position, artist=_artist(session, provider, artist))
+                for position, artist in enumerate(item.artists)
+            ],
+        )
+        session.add(found)
+        session.flush()
+        same = _first_of_the_same_song(session, found)
+        if same is not None:
+            alone = found.song
+            found.song = same.song
+            session.delete(alone)
+            grouped.append((found, same))
+    else:
+        # Met again on another release, such as a compilation, it's still as old as its earliest.
+        found.release_date = domain.earliest_release([found.release_date, item.release_date])
+    if item.id is not None and known_id is None:
+        session.add(RecordingIdRow(recording=found, provider=provider, provider_id=item.id))
+    return found
+
+
+def _same_local_file(session: Session, track: music_library.Track) -> RecordingRow | None:
+    """The local file a track plays, when it's been played before: the one with the same title, the same artists by
+    name and in order, and the same length. A local file has no ID or ISRC to be matched by.
+    """
+    names = tuple(artist.name for artist in track.artists)
+    for recording in plain_recordings(
+        session,
+        RecordingRow.local.is_(True),
+        RecordingRow.title == track.title,
+        RecordingRow.duration_ms.is_not_distinct_from(track.duration_ms),
+    ):
+        if tuple(artist.name for artist in recording.artists) == names:
+            return session.get_one(RecordingRow, recording.id)
+    return None
+
+
+def _artist(session: Session, provider: str, artist: music_library.Artist) -> ArtistRow:
+    """The artist a provider credits, matched by their provider ID, and added when they're new.
+
+    An artist with no provider ID, as a local file's, is a new artist each time.
+    """
+    if artist.id is not None:
+        known = session.scalars(
+            select(ArtistIdRow).where(ArtistIdRow.provider == provider, ArtistIdRow.provider_id == artist.id)
+        ).one_or_none()
+        if known is not None:
+            return known.artist
+    found = ArtistRow(name=artist.name)
+    session.add(found)
+    if artist.id is not None:
+        session.add(ArtistIdRow(artist=found, provider=provider, provider_id=artist.id))
+    return found
+
+
+def _isrc(isrc: str | None) -> str | None:
+    """An ISRC as SetLedger compares it: upper case, without spaces at either end. None for an empty one."""
+    return (isrc or "").strip().upper() or None
+
+
+def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> None:
+    """Make every track, provider ID and kept-apart pair of a recording another's, group their songs unless the DJ has
+    kept them apart, and delete the recording, and its song if that has no other recording.
+    """
+    for track in session.scalars(select(TrackRow).where(TrackRow.recording_id == recording.id)):
+        track.recording = into
+    for link in session.scalars(select(RecordingIdRow).where(RecordingIdRow.recording_id == recording.id)):
+        link.recording = into
+    into.release_date = domain.earliest_release([into.release_date, recording.release_date])
+    # What it was kept apart from, the recording it joins is kept apart from, except itself.
+    pairs = session.scalars(
+        select(KeptApartRow).where(
+            (KeptApartRow.recording_id == recording.id) | (KeptApartRow.other_recording_id == recording.id)
+        )
+    ).all()
+    for pair in pairs:
+        session.delete(pair)
+    session.flush()
+    for pair in pairs:
+        other = pair.other_recording_id if pair.recording_id == recording.id else pair.recording_id
+        if other != into.id:
+            _keep_apart(session, into.id, other)
+    # The same recording is the same song, so their songs are one, unless the DJ has kept them apart.
+    _group(session, into, recording)
+    song = session.get_one(SongRow, recording.song_id)
+    session.delete(recording)
+    _drop_if_empty(session, song)
+
+
+def _first_of_the_same_song(session: Session, recording: RecordingRow) -> RecordingRow | None:
+    """The first other recording, by identity, that's one song automatically with the recording.
+
+    Only a recording crediting one of its artists can be.
+    """
+    credited = select(CreditRow.recording_id).where(
+        CreditRow.artist_id.in_([credit.artist_id for credit in recording.credits])
+    )
+    others = plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)
+    found = as_recording(recording)
+    same = next((other for other in others if domain.same_song_automatically(found, other)), None)
+    return None if same is None else session.get_one(RecordingRow, same.id)
+
+
+def _group(session: Session, first: RecordingRow, second: RecordingRow) -> bool:
+    """Make every recording of the second recording's song one of the first's song, unless they're one song already or
+    the DJ has kept them apart. Whether it did.
+    """
+    keep, other = first.song_id, second.song_id
+    if keep == other or frozenset({keep, other}) in songs_kept_apart(session):
+        return False
+    # Moved by the relationship, not the column, so no row loaded earlier is left holding the song that goes.
+    kept = session.get_one(SongRow, keep)
+    for recording in session.scalars(select(RecordingRow).where(RecordingRow.song_id == other)):
+        recording.song = kept
+    session.flush()
+    session.delete(session.get_one(SongRow, other))
+    return True
+
+
+def _keep_apart(session: Session, first: int, second: int) -> None:
+    """Remember that two recordings are of different songs, once however often it's said."""
+    low, high = sorted((first, second))
+    session.execute(insert(KeptApartRow).values(recording_id=low, other_recording_id=high).on_conflict_do_nothing())
+
+
+def songs_kept_apart(session: Session) -> set[frozenset[int]]:
+    """Each two songs the DJ has kept apart, by their identities."""
+    first, second = aliased(RecordingRow), aliased(RecordingRow)
+    rows = session.execute(
+        select(first.song_id, second.song_id)
+        .select_from(KeptApartRow)
+        .join(first, first.id == KeptApartRow.recording_id)
+        .join(second, second.id == KeptApartRow.other_recording_id)
+    )
+    return {frozenset(songs) for songs in rows}
+
+
+def _drop_if_empty(session: Session, song: SongRow) -> None:
+    """Delete a song no recording is of any more."""
+    session.flush()
+    if not session.scalar(select(exists().where(RecordingRow.song_id == song.id))):
+        session.delete(song)
+
+
+def plain_recordings(session: Session, *conditions: ColumnElement[bool]) -> list[domain.Recording]:
+    """The recordings meeting the conditions, by identity, each with its artists in credited order, read in one query
+    rather than loaded as rows: grouping compares each recording with many others, and loading them all as rows is slow.
+    """
+    rows = session.execute(
+        select(
+            RecordingRow.id,
+            RecordingRow.song_id,
+            RecordingRow.title,
+            RecordingRow.isrc,
+            RecordingRow.duration_ms,
+            RecordingRow.release_date,
+            RecordingRow.local,
+            CreditRow.position,
+            ArtistRow.id,
+            ArtistRow.name,
+        )
+        .select_from(RecordingRow)
+        # Joined by their foreign keys.
+        .outerjoin(CreditRow)
+        .outerjoin(ArtistRow)
+        .where(*conditions)
+    )
+    details: dict[int, tuple[int, str, str | None, int | None, str | None, bool]] = {}
+    artists_by_position: dict[int, dict[int, domain.Artist]] = {}
+    for recording, song, title, isrc, duration_ms, release_date, local, position, artist, name in rows:
+        details[recording] = (song, title, isrc, duration_ms, release_date, local)
+        credited = artists_by_position.setdefault(recording, {})
+        if artist is not None:
+            credited[position] = domain.Artist(id=artist, name=name)
+    return [
+        domain.Recording(
+            id=recording,
+            song=song,
+            title=title,
+            artists=tuple(artist for _, artist in sorted(artists_by_position[recording].items())),
+            isrc=isrc,
+            duration_ms=duration_ms,
+            release_date=release_date,
+            local=local,
+        )
+        for recording, (song, title, isrc, duration_ms, release_date, local) in sorted(details.items())
+    ]
+
+
+def as_recording(row: RecordingRow) -> domain.Recording:
+    return domain.Recording(
+        id=row.id,
+        song=row.song_id,
+        title=row.title,
+        artists=tuple(domain.Artist(id=credit.artist.id, name=credit.artist.name) for credit in row.credits),
+        isrc=row.isrc,
+        duration_ms=row.duration_ms,
+        release_date=row.release_date,
+        local=row.local,
+    )
