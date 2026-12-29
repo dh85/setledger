@@ -1,4 +1,4 @@
-"""Only one import or ungrouping runs on an archive at a time, whichever process starts it."""
+"""Only one import, ungrouping or restore runs on an archive at a time, whichever process starts it."""
 
 import contextlib
 import re
@@ -12,7 +12,7 @@ import pytest
 from support import DJ, FakeMusicLibrary, import_running_in_another_process, made_up_track, set_playlist
 
 from setledger.music_library import Item, SourceError
-from setledger.operations import import_from_history, recordings_of_its_song, sets, ungroup
+from setledger.operations import backups, import_from_history, recordings_of_its_song, restore, sets, ungroup
 from setledger.storage import Archive, ArchiveInUse, StorageError, open_archive
 
 TODAY = date(2026, 12, 28)
@@ -69,6 +69,44 @@ def test_an_ungrouping_is_refused_while_an_import_runs_and_changes_nothing(archi
 
     assert recordings_of_its_song(archive, grouped.recording.id)[1] != []
     assert len(_backups(archive)) == backups
+
+
+def test_a_restore_is_refused_while_an_import_runs_and_changes_nothing(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY)
+    [empty] = backups(archive)
+
+    with archive.hold(), pytest.raises(ArchiveInUse):
+        restore(archive, empty)
+
+    assert len(sets(archive, TODAY)) == 2
+    assert backups(archive) == [empty]
+
+
+def test_an_import_and_an_ungrouping_are_refused_while_a_restore_runs(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [grouped] = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY).grouped
+    [empty] = backups(archive)
+    refused: list[str] = []
+    back_up = Archive.backup
+
+    def changed_meanwhile(self: Archive) -> Path:
+        """Both start while the restore backs up the archive as it is."""
+        with open_archive(archive.path) as same:
+            with pytest.raises(ArchiveInUse):
+                import_from_history(same, _anthem_and_its_radio_edit(), DJ(), TODAY)
+            refused.append("import")
+            with pytest.raises(ArchiveInUse):
+                ungroup(same, grouped.recording.id)
+            refused.append("ungrouping")
+        return back_up(self)
+
+    monkeypatch.setattr(Archive, "backup", changed_meanwhile)
+
+    restore(archive, empty)
+
+    assert refused == ["import", "ungrouping"]
+    assert sets(archive, TODAY) == []
 
 
 def test_a_second_import_is_refused_at_once_not_left_waiting(archive: Archive) -> None:

@@ -35,7 +35,7 @@ source_modules = setledger
 as_packages = False
 forbidden_modules = setledger.**
 
-# Asking about the archive must never import, sync or regroup anything. Syncing goes above queries when it's built.
+# Asking about the archive must never import, sync, regroup or restore anything. Syncing goes above queries when it's built.
 [importlinter:contract:operations]
 name = Queries can't reach the operations that change things
 type = layers
@@ -43,7 +43,7 @@ containers = setledger.operations
 exhaustive = True
 layers =
     importing
-    grouping | queries
+    grouping | queries | restoring
     names
 
 # The music library is how playlists are read, and will be how they're changed. The archive imports it for its types,

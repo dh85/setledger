@@ -13,9 +13,10 @@ from setledger import domain, music_library
 from setledger.domain import NotASet, SetName
 from setledger.storage import backups, catalogue, sets
 from setledger.storage import names as known_names
+from setledger.storage.backups import Backup
 from setledger.storage.database import StorageError, default_path
 from setledger.storage.hold import hold
-from setledger.storage.migrate import migrate
+from setledger.storage.migrate import check_restorable, migrate
 from setledger.storage.reader import ArchiveReader
 from setledger.storage.sets import StoredSet
 
@@ -72,6 +73,17 @@ class Archive(ArchiveReader):
         or is stopped part way leaves nothing that looks like a backup.
         """
         return backups.back_up(self.path)
+
+    def restore(self, backup: Backup) -> None:
+        """Put a backup back as the archive, with SQLite's backup function, after backing up the archive as it is.
+        One that couldn't be opened afterwards is refused before anything changes.
+
+        It happens whole or not at all, and other processes may have the archive open. A backup from an older version is
+        put back as it is, and migrated when the archive is next opened.
+        """
+        check_restorable(backup.path)
+        self.backup()
+        backups.put_back(self.path, backup.path)
 
     def add_venues(self, names: Iterable[str]) -> None:
         with self._session() as session, session.begin():

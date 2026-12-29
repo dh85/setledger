@@ -54,6 +54,7 @@ from setledger.operations.queries import (
     sets,
     show_set,
 )
+from setledger.operations.restoring import backups, restore
 
 __all__ = [
     "ANSWER_LIMIT",
@@ -90,6 +91,7 @@ __all__ = [
     "Unreadable",
     "VenueNotFound",
     "VenueSpelling",
+    "backups",
     "corrected_names",
     "find_songs",
     "import_from_history",
@@ -97,6 +99,7 @@ __all__ = [
     "play_counts",
     "recordings_of_its_song",
     "rediscoveries",
+    "restore",
     "sets",
     "show_set",
     "ungroup",

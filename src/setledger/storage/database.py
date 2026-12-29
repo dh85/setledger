@@ -17,7 +17,7 @@ class StorageError(Exception):
 
 
 class ArchiveInUse(StorageError):
-    """Another import or ungrouping is changing the archive, so this one is refused."""
+    """Another import, ungrouping or restore is changing the archive, so this one is refused."""
 
 
 class RecordingNotFound(LookupError):

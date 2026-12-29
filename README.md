@@ -70,9 +70,17 @@ The archive is a SQLite database in your user data folder:
 - macOS: `~/Library/Application Support/setledger/archive.db`
 - Windows: `%LOCALAPPDATA%\setledger\setledger\archive.db`
 
-Before each import, and before the archive's schema is updated to a new version, a copy goes into the `backups` folder beside it, named for when it was made, in UTC. Old backups aren't deleted yet.
+Before each import, `ungroup` or `restore`, and before the archive's schema is updated to a new version, a copy goes into the `backups` folder beside it, named for when it was made, in UTC. Old backups aren't deleted yet.
 
-Only one import or `ungroup` changes the archive at a time. A second one, even in another terminal, is refused and changes nothing, so run it again when the first has finished. You can still ask Claude about your sets while one runs. SetLedger uses the empty file `archive.db.lock`, beside the archive, for this. It stays there when nothing is running, and never needs deleting. While one runs, `archive.db.lock-journal` appears too. If the run is killed, that file is left behind until the next one removes it.
+To undo an import, such as one where you gave a wrong answer, put back a backup made before it:
+
+```sh
+uv run setledger restore
+```
+
+It lists your backups, newest first, by when each was made on your computer's clock, and asks which one to restore and whether you're sure. **Everything since that backup is undone**: the sets imported, the answers you gave and any `ungroup`. The next import picks up any later sets again, and asks its questions again. The archive as it was goes into the `backups` folder first, so you can undo a restore by restoring that. A backup that can't be restored, such as a damaged one or one from a newer version of SetLedger, is refused with the reason, and the archive stays as it was. You don't need to quit Claude first. Claude can't restore a backup itself.
+
+Only one import, `ungroup` or `restore` changes the archive at a time. A second one, even in another terminal, is refused and changes nothing, so run it again when the first has finished. You can still ask Claude about your sets while one runs. SetLedger uses the empty file `archive.db.lock`, beside the archive, for this. It stays there when nothing is running, and never needs deleting. While one runs, `archive.db.lock-journal` appears too. If the run is killed, that file is left behind until the next one removes it.
 
 ### Asking Claude about your sets
 
