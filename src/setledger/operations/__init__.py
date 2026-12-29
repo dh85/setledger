@@ -9,7 +9,6 @@ from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
-from difflib import SequenceMatcher
 from typing import Literal, Protocol
 
 from setledger import domain
@@ -22,8 +21,65 @@ from setledger.music_library import (
     UnreadableListing,
     UnreadablePlaylist,
 )
+from setledger.operations.names import (
+    CorrectedName,
+    NameNotFound,
+    ThemeNotFound,
+    VenueNotFound,
+    corrected_names,
+    likeness,
+    standard_theme,
+    standard_venue,
+)
 from setledger.settings import Settings
 from setledger.storage import Archive
+
+__all__ = [
+    "ANSWER_LIMIT",
+    "NEAR_MISS_BATCH",
+    "ArtistNotFound",
+    "Asker",
+    "AskingNearMisses",
+    "ConfirmThemes",
+    "ConfirmVenueNames",
+    "CorrectedName",
+    "CountedBy",
+    "DateRangeReversed",
+    "DuplicateSet",
+    "FoundSong",
+    "FoundSongs",
+    "Grouped",
+    "ImportSummary",
+    "ImpossibleFilter",
+    "KeepEpisode",
+    "LeadArtistTwice",
+    "NameNotFound",
+    "NearMiss",
+    "NearMisses",
+    "OddName",
+    "PlayCount",
+    "PlayCounts",
+    "Reading",
+    "ReplaceUnavailable",
+    "SetNotFound",
+    "SongTwice",
+    "ThemeNotFound",
+    "ThemeSpelling",
+    "Ungrouped",
+    "Unreadable",
+    "VenueNotFound",
+    "VenueSpelling",
+    "corrected_names",
+    "find_songs",
+    "import_from_history",
+    "link_local_file",
+    "play_counts",
+    "recordings_of_its_song",
+    "rediscoveries",
+    "sets",
+    "show_set",
+    "ungroup",
+]
 
 
 @dataclass(frozen=True)
@@ -245,16 +301,6 @@ class Unreadable:
 
     name: str
     reason: str
-
-
-@dataclass(frozen=True)
-class CorrectedName:
-    """A set playlist whose name SetLedger has corrected, waiting to be renamed in the provider once SetLedger can."""
-
-    name: str
-    """The playlist's name in the provider."""
-    corrected: str
-    """The name it's to be given."""
 
 
 @dataclass(frozen=True)
@@ -792,7 +838,7 @@ def _resolve_spellings(
         return []
     resolved: list[tuple[str, str]] = []
     for spelling in unconfirmed:
-        likely = tuple(sorted(sorted(known), key=lambda name: _likeness(spelling, name), reverse=True))
+        likely = tuple(sorted(sorted(known), key=lambda name: likeness(spelling, name), reverse=True))
         answer = resolve(spelling, likely)
         if answer is None:
             continue
@@ -816,11 +862,6 @@ def _respelled_themes(found: list[_NamedSet], spellings: dict[str, str]) -> list
         (dataclasses.replace(name, theme=spellings[name.theme]) if name.theme in spellings else name, playlist)
         for name, playlist in found
     ]
-
-
-def _likeness(spelling: str, name: str) -> float:
-    """How alike a spelling and a known name are, from 0 to 1, whatever their case."""
-    return SequenceMatcher(None, spelling.casefold(), name.casefold()).ratio()
 
 
 def _names(playlists: list[Playlist]) -> tuple[str, ...]:
@@ -866,33 +907,6 @@ def link_local_file(archive: Archive, recording: int, song: int) -> None:
     archive.link_local_file(recording, song)
 
 
-def corrected_names(archive: Archive) -> list[CorrectedName]:
-    """Every set playlist whose name SetLedger has corrected, by name, waiting to be renamed in its provider.
-
-    Nothing renames them yet: SetLedger only reads from providers until two-way sync arrives.
-    """
-    return [CorrectedName(name, corrected) for name, corrected in archive.corrected_names()]
-
-
-class NameNotFound(LookupError):
-    """The archive knows no venue or theme by the name given, or knows several told apart only by case."""
-
-    def __init__(self, kind: str, name: str, known: tuple[str, ...]) -> None:
-        listed = f"it knows {', '.join(known)}" if known else f"it has no {kind}s yet"
-        super().__init__(f"the archive knows no {kind} {name!r}: {listed}")
-        self.name = name
-        self.known = known
-        """Every name it could have been, in alphabetical order."""
-
-
-class VenueNotFound(NameNotFound):
-    """The archive knows no venue by that name."""
-
-
-class ThemeNotFound(NameNotFound):
-    """The archive knows no theme by that name."""
-
-
 class SetNotFound(LookupError):
     """The archive holds no set at that venue on that set date."""
 
@@ -914,33 +928,6 @@ class DateRangeReversed(ValueError):
 
 class ImpossibleFilter(ValueError):
     """A range of plays that ends before it starts, or a limit below 1: nothing could meet it, whatever the archive holds."""
-
-
-def _known_as(name: str, names: set[str], spellings: dict[str, str]) -> str | None:
-    """The standard name a name the DJ gives stands for: that name or another spelling of it, exactly as given if
-    there's one, or else whatever its case. None when nothing matches, or names that aren't one do.
-    """
-    known = spellings | {standard: standard for standard in names}
-    if name in known:
-        return known[name]
-    alike = {standard for spelling, standard in known.items() if spelling.casefold() == name.casefold()}
-    return alike.pop() if len(alike) == 1 else None
-
-
-def _standard_venue(archive: Archive, name: str) -> str:
-    names = archive.venue_names()
-    found = _known_as(name, names, archive.venue_spellings())
-    if found is None:
-        raise VenueNotFound("venue", name, tuple(sorted(names)))
-    return found
-
-
-def _standard_theme(archive: Archive, name: str) -> str:
-    names = archive.theme_names()
-    found = _known_as(name, names, archive.theme_spellings())
-    if found is None:
-        raise ThemeNotFound("theme", name, tuple(sorted(names)))
-    return found
 
 
 def _check_range(since: date | None, until: date | None) -> None:
@@ -972,10 +959,10 @@ def sets(
     _check_range(since, until)
     return archive.sets(
         today,
-        venue=None if venue is None else _standard_venue(archive, venue),
+        venue=None if venue is None else standard_venue(archive, venue),
         since=since,
         until=until,
-        theme=None if theme is None else _standard_theme(archive, theme),
+        theme=None if theme is None else standard_theme(archive, theme),
     )
 
 
@@ -985,7 +972,7 @@ def show_set(archive: Archive, venue: str, set_date: date, today: date) -> domai
     The venue can be given as for sets, and is refused as there when the archive doesn't know it. A set the archive
     doesn't hold is refused with SetNotFound.
     """
-    standard = _standard_venue(archive, venue)
+    standard = standard_venue(archive, venue)
     found = archive.sets(today, venue=standard, since=set_date, until=set_date)
     if not found:
         raise SetNotFound(f"the archive holds no set at {standard} on {domain.written_set_date(set_date)}")
@@ -1083,7 +1070,7 @@ def _artists_named(songs: list[_SongInSets], name: str) -> set[domain.Artist]:
     named = {artist: artist.name for one in songs for artist in one.song.artists if artist.name}
     found = {artist for artist, known in named.items() if _comparable(known) == _comparable(name)}
     if not found:
-        likely = sorted(sorted(set(named.values())), key=lambda known: _likeness(name, known), reverse=True)
+        likely = sorted(sorted(set(named.values())), key=lambda known: likeness(name, known), reverse=True)
         raise ArtistNotFound(name, tuple(likely[:_CLOSEST_ARTISTS]))
     return found
 
@@ -1127,7 +1114,7 @@ def find_songs(
     _check_limit(limit)
     if min_plays is not None and max_plays is not None and min_plays > max_plays:
         raise ImpossibleFilter(f"no song has at least {min_plays} plays and at most {max_plays}")
-    standard = None if venue is None else _standard_venue(archive, venue)
+    standard = None if venue is None else standard_venue(archive, venue)
     songs = _songs_in_sets(archive, today)
     artists = None if artist is None else _artists_named(songs, artist)
     new_since = domain.months_before(today, settings.new_release_months)
@@ -1203,7 +1190,7 @@ def play_counts(
     """
     _check_range(since, until)
     _check_limit(limit)
-    standard = None if venue is None else _standard_venue(archive, venue)
+    standard = None if venue is None else standard_venue(archive, venue)
     plays: Counter[tuple[str, domain.Song | domain.Artist | str]] = Counter()
     """By name and what has that name, as two songs or artists can share one."""
     for one in _songs_in_sets(archive, today):
