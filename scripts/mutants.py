@@ -115,6 +115,30 @@ def source_digests() -> dict[str, str]:
     return digests
 
 
+def save(path: Path, value: object) -> None:
+    """Write a file whole or not at all, so that a run stopped part way leaves the one there was."""
+    new = path.with_name(path.name + ".new")
+    new.write_text(json.dumps(value, indent=1), encoding="utf-8")
+    new.replace(path)
+
+
+def discard_damaged(mutants: Path) -> None:
+    """Delete what a run stopped part way left cut short, as mutmut doesn't write its files whole.
+
+    Without its results, a source file is mutated and tested afresh. Without any other of these files, what's to be
+    tested can't be told, so everything goes, and every mutant is tested.
+    """
+    for path in [*mutants.glob("*.json"), *mutants.rglob("*.meta")]:
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            if path.suffix != ".meta":
+                print(f"{path.relative_to(ROOT)} was damaged, probably by a run that was stopped: testing every mutant")
+                shutil.rmtree(mutants)
+                return
+            path.unlink()
+
+
 def keep_only_results(mutants: Path) -> None:
     """Leave the last run's results and kills in the mutants folder, and the mutated copies of source files that
     haven't changed since, so mutmut copies and mutates everything else afresh.
@@ -204,7 +228,7 @@ def leave_for_later(stats: Path) -> None:
     # Noted now, as a test that's gone by the next --pull-request run can't say then which functions it covered.
     covered = {function for function, covering in tests_by_function.items() if any(map(forgotten, covering))}
     note["functions"] = sorted({*note["functions"], *covered})
-    UNTESTED.write_text(json.dumps(note, indent=1), encoding="utf-8")
+    save(UNTESTED, note)
 
     recorded["tests_by_mangled_function_name"] = {
         function: [test for test in covering if not forgotten(test)] for function, covering in tests_by_function.items()
@@ -216,7 +240,7 @@ def leave_for_later(stats: Path) -> None:
     # With no hashes recorded, mutmut has nothing to compare with, so it retests nothing for them.
     if watched:
         recorded["watched_file_hashes"] = {name: hash_of(ROOT / name) for name in watched_files(watched)}
-    stats.write_text(json.dumps(recorded), encoding="utf-8")
+    save(stats, recorded)
 
 
 def take_up_what_was_left(stats: Path) -> None:
@@ -225,7 +249,7 @@ def take_up_what_was_left(stats: Path) -> None:
     recorded = json.loads(stats.read_text(encoding="utf-8"))
     recorded["watched_file_hashes"] = note["watched"]
     recorded["test_file_hashes"] = recorded.get("test_file_hashes", {}) | note["conftests"]
-    stats.write_text(json.dumps(recorded), encoding="utf-8")
+    save(stats, recorded)
     functions = set(note["functions"])
     forget_results(lambda mutant, _: function_of(mutant) in functions)
 
@@ -248,7 +272,7 @@ def forget_results(should_forget: Callable[[str, int], bool]) -> None:
         meta["exit_code_by_key"] = {
             mutant: None if code is not None and should_forget(mutant, code) else code for mutant, code in codes.items()
         }
-        path.write_text(json.dumps(meta), encoding="utf-8")
+        save(path, meta)
 
 
 def forget_uncaught() -> None:
@@ -292,7 +316,7 @@ def forget_what_tests_cover(stats: Path) -> None:
     recorded = json.loads(stats.read_text(encoding="utf-8"))
     recorded["tests_by_mangled_function_name"] = {}
     recorded["duration_by_test"] = {}
-    stats.write_text(json.dumps(recorded), encoding="utf-8")
+    save(stats, recorded)
 
 
 def timed_out() -> dict[str, float | None]:
@@ -343,7 +367,9 @@ def run() -> int:
     stats = ROOT / "mutants" / "mutmut-stats.json"
     if not (options.changed or options.pull_request):
         shutil.rmtree(ROOT / "mutants", ignore_errors=True)
-    elif (ROOT / "mutants").exists():
+    else:
+        discard_damaged(ROOT / "mutants")
+    if (ROOT / "mutants").exists():
         keep_only_results(ROOT / "mutants")
         if options.changed and stats.exists():
             leave_for_later(stats)
@@ -371,20 +397,20 @@ def run() -> int:
         finds_coverage = True
     if finds_coverage:
         coverage_known = {function_of(mutant) for mutant in exit_codes()}
-    COVERAGE_KNOWN.write_text(json.dumps(sorted(coverage_known)), encoding="utf-8")
+    save(COVERAGE_KNOWN, sorted(coverage_known))
     suspects = unconfirmed_timeouts()
     if not options.changed:
         if suspects:
             print(f"{len(suspects)} took too long: testing them again, {SUSPECTS_AT_ONCE} at a time")
             mutmut("run", "--max-children", str(SUSPECTS_AT_ONCE), *suspects)
-        CONFIRMED_TIMEOUTS.write_text(json.dumps(timed_out()), encoding="utf-8")
+        save(CONFIRMED_TIMEOUTS, timed_out())
     # Only now: a run stopped part way must test the changes again. A --changed run that retested every mutant, because
     # another file mutmut can't track changed, has tested these changes too.
     if options.pull_request or retested_all:
         UNTESTED.unlink(missing_ok=True)
     # A mutant's run stopped for taking too long leaves its temporary folder behind (see tests/mutation_runs.py).
     shutil.rmtree(ROOT / "mutants" / "tmp", ignore_errors=True)
-    SOURCES.write_text(json.dumps(sources, indent=1), encoding="utf-8")
+    save(SOURCES, sources)
     # When results are kept, kills.tsv keeps the earlier runs' kills too, so it grows until the next full run. That only
     # weights the order tests run in towards tests that have killed more.
     if KILLS.exists():
@@ -402,7 +428,7 @@ def run() -> int:
     changes = changes_made_by(missed)
     harmless = harmless_changes()
     # By name, though names are numbered afresh when a function changes: mutmut tests all of that one's mutants again.
-    HARMLESS_LAST_TIME.write_text(json.dumps([name for name in missed if changes[name] in harmless]), encoding="utf-8")
+    save(HARMLESS_LAST_TIME, [name for name in missed if changes[name] in harmless])
 
     failed = False
     for mutant, (before, after) in changes.items():

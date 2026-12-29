@@ -88,7 +88,7 @@ def main() -> int:
         else:
             # Shown in the transcript: why a stop took minutes, when every mutant was retested, and what it left.
             for line in output.splitlines():
-                if any(note in line for note in ("rerunning all mutants", "took too long", "are left")):
+                if any(note in line for note in ("rerunning all mutants", "was damaged", "took too long", "are left")):
                     print(line)
     if not failures:
         return 0
