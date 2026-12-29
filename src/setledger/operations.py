@@ -1041,16 +1041,35 @@ def _songs_in_sets(archive: Archive, today: date) -> list[_SongInSets]:
     for song, places in placed_of.items():
         played = [place for place in places if status_on(place.set_date, today) is Status.PERFORMED]
         shown = (played or places)[0].recording
-        artists = dict.fromkeys(artist for recording in (shown, *recordings_of[song]) for artist in recording.artists)
         found.append(
             _SongInSets(
-                song=domain.Song(song, shown.title, tuple(artists)),
+                song=domain.Song(song, shown.title, _credited_on([shown, *recordings_of[song]])),
                 recordings=tuple(recordings_of[song]),
                 placed=tuple(places),
                 played=tuple(played),
             )
         )
     return found
+
+
+def _credited_on(recordings: list[domain.Recording]) -> tuple[domain.Artist, ...]:
+    """Every artist credited on a song's recordings, in the order given, each once.
+
+    A local file doesn't say which artist of a name it credits, so each of its artists is new to the archive. Within a
+    song, one with the name of another credited on it is taken to be that artist.
+    """
+    named: dict[str, domain.Artist] = {}
+    for recording in sorted(recordings, key=lambda recording: recording.local):
+        for artist in recording.artists:
+            if artist.name:
+                named.setdefault(artist.name.casefold(), artist)
+    return tuple(
+        dict.fromkeys(
+            named[artist.name.casefold()] if recording.local and artist.name else artist
+            for recording in recordings
+            for artist in recording.artists
+        )
+    )
 
 
 def _artists_named(songs: list[_SongInSets], name: str) -> set[domain.Artist]:

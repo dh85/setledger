@@ -17,7 +17,7 @@ from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 
 from setledger import domain, operations
 from setledger.domain import Status
-from setledger.settings import SettingsError, load_settings
+from setledger.settings import Settings, SettingsError, load_settings
 from setledger.storage import Archive, StorageError, open_archive
 
 
@@ -241,7 +241,8 @@ def make_server(today: Callable[[], date] = date.today) -> MCPServer:
                     unplayed=unplayed,
                     new_release=new_release,
                     limit=limit,
-                    settings=load_settings(),
+                    # Read only when needed, so settings that can't be read don't stop every search.
+                    settings=load_settings() if new_release else Settings(),
                 )
             )
 

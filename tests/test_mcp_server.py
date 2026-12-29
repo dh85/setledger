@@ -338,7 +338,13 @@ def test_the_settings_are_in_the_djs_config_folder() -> None:
 def test_settings_that_cannot_be_read_are_a_refusal_not_a_crash() -> None:
     settings_path().mkdir(parents=True)
 
-    assert str(settings_path()) in _refusal(_call("find_songs"))
+    assert str(settings_path()) in _refusal(_call("find_songs", new_release=True))
+
+
+def test_settings_that_cannot_be_read_only_stop_finding_new_releases() -> None:
+    settings_path().mkdir(parents=True)
+
+    assert _answer("find_songs")["total"] == 0
 
 
 def test_offers_the_tools_with_their_inputs() -> None:

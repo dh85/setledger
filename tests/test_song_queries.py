@@ -9,6 +9,7 @@ from typing import Literal
 import pytest
 from support import DJ, FakeMusicLibrary, made_up_track, set_playlist
 
+from setledger.domain import Recording
 from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem
 from setledger.operations import (
     ArtistNotFound,
@@ -19,8 +20,10 @@ from setledger.operations import (
     VenueNotFound,
     find_songs,
     import_from_history,
+    link_local_file,
     play_counts,
     rediscoveries,
+    sets,
 )
 from setledger.settings import Settings
 from setledger.storage import Archive, open_archive
@@ -176,6 +179,66 @@ def test_an_artist_credited_on_any_recording_of_a_song_is_one_of_the_songs_artis
 
     assert (found.song.title, found.plays) == ("Anthem", 2)
     assert [artist.name for artist in found.song.artists] == ["Artist A", "Artist R"]
+
+
+def _local_file(title: str, *artists: str) -> Track:
+    return dataclasses.replace(
+        made_up_track(title), id=None, artists=tuple(Artist(name, None) for name in artists), local=True
+    )
+
+
+def _link(archive: Archive, title: str, song: str) -> None:
+    songs = {found.song.title: found.song.id for found in find_songs(archive, TODAY).songs}
+    tracks = [track for each in sets(archive, TODAY) for track in each.tracks if isinstance(track, Recording)]
+    [local] = [track for track in tracks if track.title == title]
+    link_local_file(archive, local.id, songs[song])
+
+
+@pytest.mark.parametrize(
+    ("streamed", "local"),
+    [("DD Rock 2025.01.07", "DD Rock 2025.01.14"), ("DD Rock 2025.01.14", "DD Rock 2025.01.07")],
+    ids=["shown as the local file", "shown as the streamed recording"],
+)
+def test_an_artist_of_a_song_and_of_a_local_file_linked_to_it_is_one_artist(
+    empty: Archive, streamed: str, local: str
+) -> None:
+    _import(empty, {streamed: [DUET], local: [_local_file("My Edit", "artist a", "Guest")]})
+    _link(empty, "My Edit", "Duet")
+
+    [found] = find_songs(empty, TODAY).songs
+
+    assert {artist.name for artist in found.song.artists} == {"Artist A", "Artist B", "Guest"}
+    assert len(found.song.artists) == 3
+    assert _counted(play_counts(empty, TODAY, by="artist")) == [("Artist A", 2), ("Artist B", 2), ("Guest", 2)]
+    assert _plays(find_songs(empty, TODAY, artist="Artist A")) == [(found.song.title, 2)]
+
+
+def test_an_artist_of_two_local_files_of_one_song_is_one_artist(empty: Archive) -> None:
+    _import(
+        empty,
+        {
+            "DD Rock 2025.01.07": [_local_file("My Edit", "Artist A")],
+            "DD Rock 2025.01.14": [_local_file("B", "Artist A")],
+        },
+    )
+    _link(empty, "B", "My Edit")
+
+    assert _counted(play_counts(empty, TODAY, by="artist")) == [("Artist A", 2)]
+
+
+def test_an_artist_of_a_local_file_that_is_its_own_song_is_counted_apart(empty: Archive) -> None:
+    _import(empty, {"DD Rock 2025.01.07": [ANTHEM], "DD Rock 2025.01.14": [_local_file("Demo Take 3", "Artist A")]})
+
+    assert _counted(play_counts(empty, TODAY, by="artist")) == [("Artist A", 1), ("Artist A", 1)]
+
+
+def test_two_artists_with_one_name_credited_on_one_song_are_counted_apart(empty: Archive) -> None:
+    namesakes = dataclasses.replace(
+        made_up_track("Duet"), artists=(Artist("Artist A", "artist-1"), Artist("Artist A", "artist-2"))
+    )
+    _import(empty, {"DD Rock 2025.01.07": [namesakes]})
+
+    assert _counted(play_counts(empty, TODAY, by="artist")) == [("Artist A", 1), ("Artist A", 1)]
 
 
 def test_an_artist_the_archive_does_not_know_is_refused_with_those_most_like_the_name(empty: Archive) -> None:
