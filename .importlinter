@@ -2,7 +2,8 @@
 # If one fails, fix the import or ask the maintainer. Don't loosen a rule only to pass.
 # Import Linter reads imports without running the code, so it can't see one made with importlib. Nor does it follow a
 # bare `import setledger` to the modules then used through it: import the module itself.
-# It can't see a folder with no __init__.py either, so ruff's INP001 refuses one in src.
+# It can't see a folder with no __init__.py either. In src, ruff's INP001 refuses one that holds Python files, but one
+# that holds only packages gets past both.
 
 [importlinter]
 root_package = setledger
