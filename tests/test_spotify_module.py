@@ -258,8 +258,6 @@ UNKNOWN_DETAILS = {
     "no release date": (_track_item(album={"name": "Discovery"}), "release_date"),
     "no duration": (_track_item(duration_ms=MISSING), "duration_ms"),
     "null duration": (_track_item(duration_ms=None), "duration_ms"),
-    "no is_local": (_track_item(is_local=MISSING), "local"),
-    "null is_local": (_track_item(is_local=None), "local"),
 }
 
 
@@ -313,14 +311,47 @@ def test_a_local_file_has_no_id() -> None:
     assert found.id is None
 
 
+@pytest.mark.parametrize(
+    "item",
+    [_local_item(id="local1"), _local_item(external_ids={"isrc": "QZES82600001"})],
+    ids=["ID", "ISRC"],
+)
 @responses.activate
-def test_a_local_file_keeps_an_id_spotify_gives_it() -> None:
-    serve(_local_item(id="local1"))
+def test_drops_an_id_or_an_isrc_spotify_gives_a_local_file(item: dict[str, object]) -> None:
+    serve(item)
 
     [found] = source().items(PLAYLIST_ID)
 
     assert isinstance(found, Track)
-    assert found.id == "local1"
+    assert (found.local, found.id, found.isrc) == (True, None, None)
+
+
+@responses.activate
+def test_a_track_with_no_id_that_spotify_says_is_not_local_is_not_a_local_file() -> None:
+    serve(_track_item(id=None))
+
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert (found.local, found.id, found.isrc) == (False, None, "QZES82600001")
+
+
+@pytest.mark.parametrize("unsaid", [MISSING, None], ids=["no is_local", "null is_local"])
+@pytest.mark.parametrize(
+    ("identifier", "local"),
+    [("recording1", False), (None, True), (MISSING, True)],
+    ids=["ID", "null ID", "no ID"],
+)
+@responses.activate
+def test_a_track_is_a_local_file_if_it_has_no_id_when_spotify_does_not_say(
+    unsaid: object, identifier: object, local: bool
+) -> None:
+    serve(_track_item(is_local=unsaid, id=identifier))
+
+    [found] = source().items(PLAYLIST_ID)
+
+    assert isinstance(found, Track)
+    assert found.local is local
 
 
 @responses.activate

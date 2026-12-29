@@ -172,6 +172,12 @@ def _track(item: dict[str, object]) -> Track:
     released = _detail(_details(item, "album", "album"), "release_date", "album.release_date")
     if released is not None and not _RELEASE_DATE.fullmatch(released):
         raise _Malformed("album.release_date")
+    if local is None:
+        # Spotify documents that a local file has no ID, so having none is the best sign of one.
+        local = identifier is None
+    if local:
+        # A local file has neither, whatever Spotify sends.
+        identifier = isrc = None
     return Track(
         title=title,
         artists=artists,

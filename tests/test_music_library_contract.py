@@ -1,5 +1,6 @@
 """The music library interface, checked against every adapter: what the rest of SetLedger may rely on."""
 
+import dataclasses
 from collections.abc import Iterator
 from typing import Protocol
 
@@ -135,6 +136,14 @@ def test_reads_every_detail_of_a_track(library: Library) -> None:
     library.add(playlist(1), [get_lucky, demo])
 
     assert library.library.items("playlist1") == [get_lucky, demo]
+
+
+@pytest.mark.parametrize(("identifier", "isrc"), [("recording1", None), (None, "USQX91300108")], ids=["ID", "ISRC"])
+def test_a_local_file_cannot_have_an_id_or_an_isrc(identifier: str | None, isrc: str | None) -> None:
+    streamed = dataclasses.replace(made_up_track("Demo Take 3", "My Band"), id=identifier, isrc=isrc)
+
+    with pytest.raises(ValueError, match="local file"):
+        dataclasses.replace(streamed, local=True)
 
 
 def test_keeps_an_unavailable_item_and_an_episode_at_their_positions(library: Library) -> None:
