@@ -9,10 +9,6 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from alembic import command
-from alembic.config import Config
-from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
 from sqlalchemy import (
     ColumnElement,
     Engine,
@@ -32,8 +28,8 @@ from setledger.storage.database import (
     StorageError,
     archive_engine,
     default_path,
-    engine_without_foreign_keys,
 )
+from setledger.storage.migrate import migrate
 from setledger.storage.models import (
     ArtistIdRow,
     ArtistRow,
@@ -51,8 +47,6 @@ from setledger.storage.models import (
     VenueRow,
     VenueSpellingRow,
 )
-
-_MIGRATIONS = Path(__file__).parents[1] / "migrations"
 
 
 @dataclass(frozen=True)
@@ -79,7 +73,7 @@ def open_archive(path: Path | None = None) -> Archive:
     existed = path.exists()
     archive = Archive(path)
     try:
-        _migrate(archive, existed=existed)
+        migrate(path, existed=existed)
     except DatabaseError as error:
         archive.close()
         raise StorageError(f"could not open the archive {path}: {error.orig}") from error
@@ -87,34 +81,6 @@ def open_archive(path: Path | None = None) -> Archive:
         archive.close()
         raise
     return archive
-
-
-def _migrate(archive: Archive, *, existed: bool) -> None:
-    """Bring the archive to the latest schema, backing it up first if it existed."""
-    config = Config()
-    config.set_main_option("script_location", str(_MIGRATIONS))
-    script = ScriptDirectory.from_config(config)
-    known = {revision.revision for revision in script.walk_revisions()}
-    # A migration may rebuild a table that others refer to, which drops it. As SQLite advises, foreign keys are off
-    # while it runs, on an engine of its own that never turns them on, and checked by hand before it's committed.
-    engine = engine_without_foreign_keys(archive.path)
-    try:
-        with engine.begin() as connection:
-            current = MigrationContext.configure(connection).get_current_revision()
-            if current == script.get_current_head():
-                return
-            if current is not None and current not in known:
-                raise StorageError(f"the archive {archive.path} is from a newer version of SetLedger: update SetLedger")
-            if existed:
-                archive.backup()
-            config.attributes["connection"] = connection
-            command.upgrade(config, "head")
-            if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
-                raise StorageError(
-                    f"could not migrate the archive {archive.path}: it refers to something it doesn't hold"
-                )
-    finally:
-        engine.dispose()
 
 
 class Archive:
