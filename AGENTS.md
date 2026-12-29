@@ -37,8 +37,8 @@ uv audit --locked --preview-features audit-command
 
 There are three mutation runs:
 
-- **While working**, `scripts/mutants.py --changed` gives quick feedback. It retests only the mutants of what changed since the last run, and leaves a change to `pyproject.toml` or `uv.lock` for the next one.
-- **Before opening a PR, and after every later commit**, `--pull-request` is the run a PR's CI does. It too retests only what changed, but a change to `pyproject.toml` or `uv.lock` retests every mutant.
+- **While working**, `scripts/mutants.py --changed` gives quick feedback. It retests only the mutants of functions whose own code changed since the last run, and those not caught then, apart from the harmless ones. It leaves changes to tests, test helpers, `pyproject.toml` and `uv.lock` for the next one, so it doesn't notice a test that no longer catches what it did.
+- **Before opening a PR, and after every later commit**, `--pull-request` is the run a PR's CI does. It also retests every mutant a changed test file covers, and every mutant when `pyproject.toml`, `uv.lock` or a test helper changed.
 - **Every night**, CI runs every mutant on `main`. It also does so after a merge that changes a file that makes the next PR retest every mutant, such as `uv.lock` or `tests/support.py`.
 
 A PR that changes only Markdown and YAML skips the mutation run on CI, unless it changes `mutants.yml`.
