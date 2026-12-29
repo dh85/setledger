@@ -2,10 +2,9 @@
 
 import contextlib
 import itertools
-import sqlite3
 from collections.abc import Generator, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -26,6 +25,7 @@ from sqlalchemy.orm import Session, aliased
 
 from setledger import domain, music_library
 from setledger.domain import NotASet, SetName
+from setledger.storage import backups
 from setledger.storage.database import (
     RecordingNotFound,
     SongNotFound,
@@ -139,25 +139,7 @@ class Archive:
         The copy is written under a temporary name and given its own only when it's complete, so a backup that fails
         or is stopped part way leaves nothing that looks like a backup.
         """
-        folder = self.path.parent / "backups"
-        copy = folder / f"{self.path.stem}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.db"
-        partial = copy.with_name(f"{copy.name}.partial")
-        try:
-            folder.mkdir(exist_ok=True)
-            try:
-                with (
-                    contextlib.closing(sqlite3.connect(self.path)) as source,
-                    contextlib.closing(sqlite3.connect(partial)) as target,
-                ):
-                    source.backup(target)
-                partial.rename(copy)
-            except BaseException:
-                # Ctrl-C too: the partial copy goes whatever stopped it.
-                partial.unlink(missing_ok=True)
-                raise
-        except (OSError, sqlite3.Error) as error:
-            raise StorageError(f"could not back up the archive {self.path}: {error}") from error
-        return copy
+        return backups.back_up(self.path)
 
     @contextlib.contextmanager
     def _session(self) -> Generator[Session]:
