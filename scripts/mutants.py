@@ -97,6 +97,10 @@ HARMLESS_LAST_TIME = ROOT / "mutants" / "harmless-last-time.json"
 # from another. Those not here are still to be tested again.
 CONFIRMED_TIMEOUTS = ROOT / "mutants" / "confirmed-timeouts.json"
 
+# The functions there were when mutmut last found which functions every test covers. Of a newer one it may know only
+# some of the tests.
+COVERAGE_KNOWN = ROOT / "mutants" / "coverage-known.json"
+
 # What decides how mutmut mutates a file, besides the file: its settings and its version.
 MUTATION_SETTINGS = ("pyproject.toml", "uv.lock")
 
@@ -136,6 +140,7 @@ def keep_only_results(mutants: Path) -> None:
         UNTESTED,
         HARMLESS_LAST_TIME,
         CONFIRMED_TIMEOUTS,
+        COVERAGE_KNOWN,
         *mutants.rglob("*.meta"),
         # A mutated copy, and the line spans mutmut keeps beside it, are worth keeping only alongside its results.
         *(copy for copy in unchanged if copy.with_name(copy.name + ".meta").exists()),
@@ -245,9 +250,32 @@ def forget_results(should_forget: Callable[[str, int], bool]) -> None:
         path.write_text(json.dumps(meta), encoding="utf-8")
 
 
-def has_mutants_without_tests() -> bool:
+def exit_codes() -> dict[str, int | None]:
+    """Each mutant's exit code, or None for one that's still to be tested."""
     metas = [json.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "mutants").rglob("*.meta")]
-    return any(code in NO_TESTS_CODES for meta in metas for code in meta["exit_code_by_key"].values())
+    return {mutant: code for meta in metas for mutant, code in meta["exit_code_by_key"].items()}
+
+
+def changes_made_by(mutants: list[str]) -> dict[str, Change]:
+    with ThreadPoolExecutor(4) as pool:
+        return dict(zip(mutants, pool.map(change_made_by, mutants), strict=True))
+
+
+def may_be_caught_after_all(coverage_known: set[str], *, only_new_functions: bool) -> bool:
+    """Whether a mutant not caught, and not known to be harmless, may be caught by a test mutmut doesn't know covers it.
+
+    mutmut finds which functions a test covers only when the test is new or changed. So it doesn't know which of the
+    other tests cover a new function, such as one split from another, or one that a change to its callers has them run.
+    """
+    codes = exit_codes()
+    if any(code in NO_TESTS_CODES for code in codes.values()):
+        return True
+    uncaught = [
+        mutant
+        for mutant, code in codes.items()
+        if code in UNCAUGHT_CODES and not (only_new_functions and function_of(mutant) in coverage_known)
+    ]
+    return not harmless_changes().issuperset(changes_made_by(uncaught).values())
 
 
 def forget_what_tests_cover(stats: Path) -> None:
@@ -300,7 +328,8 @@ def run() -> int:
     keeping.add_argument(
         "--pull-request",
         action="store_true",
-        help="after each commit to an open pull request, and on its CI: retest what changed, or everything if a dependency did",
+        help="after each commit to an open pull request, and on its CI: retest what changed, or everything if a "
+        "dependency did",
     )
     options = parser.parse_args()
     stats = ROOT / "mutants" / "mutmut-stats.json"
@@ -318,18 +347,28 @@ def run() -> int:
             forget_results(lambda mutant, code: code in UNCAUGHT_CODES and mutant not in known)
         elif UNTESTED.exists() and stats.exists():
             take_up_what_was_left(stats)
+    # With no results kept, mutmut finds which functions every test covers.
+    finds_coverage = not stats.exists()
+    if COVERAGE_KNOWN.exists():
+        coverage_known = set(json.loads(COVERAGE_KNOWN.read_text(encoding="utf-8")))
+    else:
+        coverage_known = {function_of(mutant) for mutant in exit_codes()}
     # Taken before the run, so a file edited while it runs counts as changed next time.
     sources = source_digests()
     # Say why every mutant was retested, when a file mutmut can't track changed, since that run takes minutes.
     retested_all = [line.strip() for line in mutmut("run").splitlines() if "rerunning all mutants" in line]
     for line in retested_all:
         print(line)
-    # mutmut finds which functions a test covers only when the test is new or changed, so it knows of no tests for a new
-    # function that tests it already knew run, such as one split from another.
-    if has_mutants_without_tests():
-        print("No test is known to run some functions: finding again which functions each test covers")
+    finds_coverage = finds_coverage or bool(retested_all)
+    # --changed looks only at new functions, as finding coverage takes a while and a mutant is often not caught yet.
+    if not finds_coverage and may_be_caught_after_all(coverage_known, only_new_functions=options.changed):
+        print("Some mutants not caught may have tests mutmut doesn't know of: finding again what each test covers")
         forget_what_tests_cover(stats)
         mutmut("run")
+        finds_coverage = True
+    if finds_coverage:
+        coverage_known = {function_of(mutant) for mutant in exit_codes()}
+    COVERAGE_KNOWN.write_text(json.dumps(sorted(coverage_known)), encoding="utf-8")
     suspects = unconfirmed_timeouts()
     if not options.changed:
         if suspects:
@@ -356,8 +395,7 @@ def run() -> int:
         return 1
 
     missed = [mutant for mutant, status in results.items() if status not in CAUGHT]
-    with ThreadPoolExecutor(4) as pool:
-        changes = dict(zip(missed, pool.map(change_made_by, missed), strict=True))
+    changes = changes_made_by(missed)
     harmless = harmless_changes()
     # By name, though names are numbered afresh when a function changes: mutmut tests all of that one's mutants again.
     HARMLESS_LAST_TIME.write_text(json.dumps([name for name in missed if changes[name] in harmless]), encoding="utf-8")

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 # Under the hook's own timeout in .claude/settings.json, leaving time for the other checks. Retesting every mutant,
-# when a file mutmut can't track changed, can take minutes.
+# when mutmut's settings or a new conftest.py have it do so, can take minutes.
 MUTANTS_TIMEOUT = 480
 
 # scripts/mutants.py's exit status when another run is going. That run tests the changes, or the next stop does.
@@ -77,8 +77,8 @@ def main() -> int:
         status, output = changed_mutants(root)
         if status is None:
             failures.append(
-                f"$ uv run python scripts/mutants.py --changed\nStopped after {MUTANTS_TIMEOUT} s. It retests every "
-                "mutant when a file mutmut can't track changes, which can take longer: run it yourself.\n"
+                f"$ uv run python scripts/mutants.py --changed\nStopped after {MUTANTS_TIMEOUT} s. Changes to many "
+                "functions at once, or to mutmut's settings, can take longer: run it yourself.\n"
                 f"{output[-4000:]}"
             )
         elif status == MUTANTS_BUSY:
@@ -86,9 +86,9 @@ def main() -> int:
         elif status:
             failures.append(f"$ uv run python scripts/mutants.py --changed\n{output[-4000:]}")
         else:
-            # Shown in the transcript: why a stop took minutes, when every mutant was retested.
+            # Shown in the transcript: why a stop took minutes, when every mutant was retested, and what it left.
             for line in output.splitlines():
-                if "rerunning all mutants" in line:
+                if any(note in line for note in ("rerunning all mutants", "took too long", "are left")):
                     print(line)
     if not failures:
         return 0
