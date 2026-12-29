@@ -3,12 +3,14 @@ import dataclasses
 import io
 import sqlite3
 import sys
+from datetime import date
 from pathlib import Path
 
 import platformdirs
 import pytest
 import responses
 from support import (
+    DJ,
     ERROR_SCENARIOS,
     PLAYLIST_ID,
     ErrorScenario,
@@ -22,6 +24,8 @@ from support import (
 
 from setledger import main, spotify_playlist
 from setledger.music_library import Artist, Episode, SourceError, UnavailableItem, UnreadableListing, UnreadablePlaylist
+from setledger.operations import SetNotFound, ThemeNotFound, VenueNotFound, import_from_history, sets, show_set
+from setledger.storage import open_archive
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
@@ -158,7 +162,7 @@ def test_error_message_for_no_command(capsys: pytest.CaptureFixture[str]) -> Non
         main([], library=FakeMusicLibrary({}))
 
     assert capsys.readouterr().err == (
-        "usage: setledger [-h] {now-playing,import,ungroup} ...\n"
+        "usage: setledger [-h] {now-playing,import,ungroup,mcp} ...\n"
         "setledger: error: the following arguments are required: command\n"
     )
 
@@ -179,14 +183,16 @@ def test_help_lists_the_commands(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         main(["--help"], library=FakeMusicLibrary({}))
 
     assert capsys.readouterr().out == (
-        "usage: setledger [-h] {now-playing,import,ungroup} ...\n"
+        "usage: setledger [-h] {now-playing,import,ungroup,mcp} ...\n"
         "\n"
         "positional arguments:\n"
-        "  {now-playing,import,ungroup}\n"
+        "  {now-playing,import,ungroup,mcp}\n"
         "    now-playing         print a Spotify playlist as a track list of now-\n"
         "                        playing lines\n"
         "    import              import your set playlists into the archive\n"
         "    ungroup             undo a grouping, making a recording its own song\n"
+        "    mcp                 run the MCP server, for Claude Desktop or Claude Code\n"
+        "                        to start\n"
         "\n"
         "options:\n"
         "  -h, --help            show this help message and exit\n"
@@ -1123,3 +1129,27 @@ def test_error_message_for_ungroup_stopped_with_ctrl_c(
 
     assert exit_info.value.code == 130
     assert capsys.readouterr().err == "setledger ungroup: error: stopped, so nothing changed\n"
+
+
+def test_refusals_claude_reads_for_a_venue_theme_or_set_the_archive_does_not_know(new_archive: Path) -> None:
+    today = date(2026, 12, 28)
+    with open_archive(new_archive) as archive:
+        with pytest.raises(VenueNotFound) as nothing_imported:
+            sets(archive, today, venue="Pepsi")
+        library = FakeMusicLibrary()
+        for name in ("DD Rock 2025.10.31 (Halloween)", "Pepsi Blues 2024.12.17 (Xmas)"):
+            library.add(set_playlist(name), [made_up_track("Anthem")])
+        import_from_history(archive, library, DJ(), today)
+        with pytest.raises(VenueNotFound) as unknown_venue:
+            sets(archive, today, venue="Pepsi")
+        with pytest.raises(ThemeNotFound) as unknown_theme:
+            sets(archive, today, theme="Easter")
+        with pytest.raises(SetNotFound) as no_set:
+            show_set(archive, "dd rock", date(2025, 11, 1), today)
+
+    assert [str(refused.value) for refused in (nothing_imported, unknown_venue, unknown_theme, no_set)] == [
+        "the archive knows no venue 'Pepsi': it has no venues yet",
+        "the archive knows no venue 'Pepsi': it knows DD Rock, Pepsi Blues",
+        "the archive knows no theme 'Easter': it knows Halloween, Xmas",
+        "the archive holds no set at DD Rock on 2025.11.01",
+    ]

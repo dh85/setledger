@@ -1,4 +1,4 @@
-"""The operations: what SetLedger does, driven alike by the command line and, later, the MCP server.
+"""The operations: what SetLedger does, driven alike by the command line and the MCP server.
 
 Where only the DJ can decide, an operation asks a structured question and acts on the answer.
 """
@@ -762,6 +762,89 @@ def corrected_names(archive: Archive) -> list[CorrectedName]:
     return [CorrectedName(name, corrected) for name, corrected in archive.corrected_names()]
 
 
-def sets(archive: Archive, today: date) -> list[domain.Set]:
-    """Every set in the archive, by set date and then venue, with its status on the given day."""
-    return archive.sets(today)
+class NameNotFound(LookupError):
+    """The archive knows no venue or theme by the name given, or knows several told apart only by case."""
+
+    def __init__(self, kind: str, name: str, known: tuple[str, ...]) -> None:
+        listed = f"it knows {', '.join(known)}" if known else f"it has no {kind}s yet"
+        super().__init__(f"the archive knows no {kind} {name!r}: {listed}")
+        self.name = name
+        self.known = known
+        """Every name it could have been, in alphabetical order."""
+
+
+class VenueNotFound(NameNotFound):
+    """The archive knows no venue by that name."""
+
+
+class ThemeNotFound(NameNotFound):
+    """The archive knows no theme by that name."""
+
+
+class SetNotFound(LookupError):
+    """The archive holds no set at that venue on that set date."""
+
+
+def _known_as(name: str, names: set[str], spellings: dict[str, str]) -> str | None:
+    """The standard name a name the DJ gives stands for: that name or another spelling of it, exactly as given if
+    there's one, or else whatever its case. None when nothing matches, or names that aren't one do.
+    """
+    known = spellings | {standard: standard for standard in names}
+    if name in known:
+        return known[name]
+    alike = {standard for spelling, standard in known.items() if spelling.casefold() == name.casefold()}
+    return alike.pop() if len(alike) == 1 else None
+
+
+def _standard_venue(archive: Archive, name: str) -> str:
+    names = archive.venue_names()
+    found = _known_as(name, names, archive.venue_spellings())
+    if found is None:
+        raise VenueNotFound("venue", name, tuple(sorted(names)))
+    return found
+
+
+def _standard_theme(archive: Archive, name: str) -> str:
+    names = archive.theme_names()
+    found = _known_as(name, names, archive.theme_spellings())
+    if found is None:
+        raise ThemeNotFound("theme", name, tuple(sorted(names)))
+    return found
+
+
+def sets(
+    archive: Archive,
+    today: date,
+    *,
+    venue: str | None = None,
+    since: date | None = None,
+    until: date | None = None,
+    theme: str | None = None,
+) -> list[domain.Set]:
+    """Every set in the archive meeting all the filters given, by set date and then venue, with its status on the given
+    day. The days since and until are both included.
+
+    The venue and theme can be given in any case or by another spelling the DJ has resolved. One the archive doesn't
+    know is refused with VenueNotFound or ThemeNotFound.
+    """
+    return archive.sets(
+        today,
+        venue=None if venue is None else _standard_venue(archive, venue),
+        since=since,
+        until=until,
+        theme=None if theme is None else _standard_theme(archive, theme),
+    )
+
+
+def show_set(archive: Archive, venue: str, set_date: date, today: date) -> domain.Set:
+    """The set at a venue on a set date, with its status on the given day.
+
+    The venue can be given as for sets, and is refused as there when the archive doesn't know it. A set the archive
+    doesn't hold is refused with SetNotFound.
+    """
+    standard = _standard_venue(archive, venue)
+    found = archive.sets(today, venue=standard, since=set_date, until=set_date)
+    if not found:
+        raise SetNotFound(f"the archive holds no set at {standard} on {domain.written_set_date(set_date)}")
+    # A venue has at most one set per set date.
+    return found[0]

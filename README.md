@@ -1,6 +1,6 @@
 # SetLedger
 
-A DJ's archive of sets, and a planner for new ones. For now it's a command-line app that imports your set playlists from Spotify into an archive, and prints a Spotify playlist as a track list of now-playing lines, in TextMeshPro rich text.
+A DJ's archive of sets, and a planner for new ones. For now it's a command-line app that imports your set playlists from Spotify into an archive, lets you ask Claude about them, and prints a Spotify playlist as a track list of now-playing lines, in TextMeshPro rich text.
 
 ## Setup
 
@@ -72,6 +72,45 @@ The archive is a SQLite database in your user data folder:
 
 Before each import, and before the archive's schema is updated to a new version, a copy goes into the `backups` folder beside it, named for when it was made, in UTC. Old backups aren't deleted yet.
 
+### Asking Claude about your sets
+
+SetLedger runs as a local MCP server, so you can ask about your archive in Claude Desktop or Claude Code, on the plan you already have. Import your sets first. Claude starts the server itself: you only tell it how, once. The server only reads the archive, and doesn't need your Spotify app's details. What Claude looks up, such as song titles, artists and set dates, goes to Anthropic as part of your conversation.
+
+You need two full paths:
+
+- this project's folder: run `pwd` in it, or `(Get-Location).Path` in PowerShell;
+- uv: run `which uv`, or `(Get-Command uv).Source` in PowerShell. If mise installed uv, run `mise which uv` instead.
+
+**Claude Desktop.** Open its settings from the Claude menu in the menu bar, not the ones inside the window, then choose **Developer** and **Edit Config**. That shows the file `claude_desktop_config.json`. Add SetLedger to it, with your two paths:
+
+```json
+{
+  "mcpServers": {
+    "setledger": {
+      "command": "<full path to uv>",
+      "args": ["--directory", "<full path to this folder>", "run", "setledger", "mcp"]
+    }
+  }
+}
+```
+
+If the file already has other settings, keep them and add only what's missing. On Windows, write each `\` in a path as `\\`. Then quit Claude Desktop completely and open it again.
+
+**Claude Code.** Run this once, with your two paths. `--scope user` makes it available in every folder:
+
+```sh
+claude mcp add --scope user setledger -- "<full path to uv>" --directory "<full path to this folder>" run setledger mcp
+```
+
+`claude mcp list` then shows `setledger` as connected.
+
+Now ask, for example, "What did I play at DD Rock on 2025.10.31?" or "List my Xmas sets at Pepsi Blues since 2023". Claude has two tools for now:
+
+- `list_sets` lists your sets, optionally only those at a venue, in a date range or with a theme;
+- `show_set` shows one set's tracks in order.
+
+You can name a venue or theme in any case, or by another spelling you resolved during an import.
+
 ### The track list
 
 ```sh
@@ -101,6 +140,8 @@ The old command, `spotify-playlist <playlist>`, still works for now. It prints t
 - `http://127.0.0.1:8888/callback` is in the redirect URIs exactly: `http`, `127.0.0.1` rather than `localhost`, and no trailing `/`;
 - you clicked **Save** at the bottom of the settings after adding it;
 - the app's Client ID is the one in `SPOTIPY_CLIENT_ID`.
+
+**Claude Desktop doesn't connect to SetLedger.** Run the server yourself, with the same two paths: `<full path to uv> --directory <full path to this folder> run setledger mcp`. If it's working, it waits without an error; stop it with Ctrl-C and then Enter. Otherwise it says what's wrong. Claude Desktop keeps the server's own messages in `mcp-server-setledger.log`, in `~/Library/Logs/Claude` on macOS, `%APPDATA%\Claude\logs` on Windows and `~/.config/Claude/logs` on Linux.
 
 ## Development
 

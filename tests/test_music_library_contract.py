@@ -7,7 +7,7 @@ import pytest
 import responses
 import spotipy
 from spotify_json import FakeSpotify, item_json
-from support import DJ, FakeMusicLibrary, made_up_track
+from support import DJ_ID, FakeMusicLibrary, made_up_track
 
 from setledger.music_library import (
     Artist,
@@ -25,12 +25,12 @@ from setledger.spotify import SpotifyMusicLibrary
 MANY = 60
 
 
-def playlist(number: int, owner: str = DJ) -> Playlist:
+def playlist(number: int, owner: str = DJ_ID) -> Playlist:
     return Playlist(
         id=f"playlist{number}",
         name=f"DD Rock 2026.01.{number % 28 + 1:02}",
         owner=owner,
-        owned=owner == DJ,
+        owned=owner == DJ_ID,
         change_marker=f"marker{number}",
     )
 
@@ -56,7 +56,7 @@ class SpotifyUnderTest:
     """Spotify over HTTP, with the fake Spotify Web API."""
 
     def __init__(self) -> None:
-        self.spotify = FakeSpotify(user=DJ)
+        self.spotify = FakeSpotify(user=DJ_ID)
         self.library = SpotifyMusicLibrary(spotipy.Spotify(auth="test-token", retries=0))
 
     def add(self, playlist: Playlist, items: list[Item]) -> None:

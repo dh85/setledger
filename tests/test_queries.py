@@ -1,0 +1,163 @@
+"""Asking about the archive, through the operations, with a real archive."""
+
+from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
+
+import pytest
+from support import DJ, FakeMusicLibrary, made_up_track, set_playlist
+
+from setledger import domain
+from setledger.domain import Recording, Status, UnknownTrack
+from setledger.music_library import Episode, Item, UnavailableItem
+from setledger.operations import SetNotFound, ThemeNotFound, VenueNotFound, import_from_history, sets, show_set
+from setledger.storage import Archive, open_archive
+
+TODAY = date(2026, 12, 28)
+
+
+@pytest.fixture
+def archive(new_archive: Path) -> Iterator[Archive]:
+    with open_archive(new_archive) as opened:
+        yield opened
+
+
+def _import(archive: Archive, *names: str, dj: DJ | None = None) -> None:
+    """Import a set playlist of one track for each name."""
+    library = FakeMusicLibrary()
+    for name in names:
+        library.add(set_playlist(name), [made_up_track("Anthem", "Artist A")])
+    import_from_history(archive, library, dj or DJ(), TODAY)
+
+
+def _names(found: list[domain.Set]) -> list[str]:
+    return [domain.SetName(one.venue, one.set_date, one.theme).playlist_name() for one in found]
+
+
+def test_lists_only_the_sets_at_a_venue(archive: Archive) -> None:
+    _import(archive, "DD Rock 2025.10.31", "Pepsi Blues 2025.11.04", "DD Rock 2025.11.07")
+
+    assert _names(sets(archive, TODAY, venue="DD Rock")) == ["DD Rock 2025.10.31", "DD Rock 2025.11.07"]
+
+
+@pytest.mark.parametrize(
+    ("since", "until", "listed"),
+    [
+        (date(2025, 10, 31), None, ["DD Rock 2025.10.31", "DD Rock 2025.11.07"]),
+        (None, date(2025, 10, 31), ["DD Rock 2025.10.24", "DD Rock 2025.10.31"]),
+        (date(2025, 10, 25), date(2025, 11, 6), ["DD Rock 2025.10.31"]),
+        (date(2025, 11, 8), None, []),
+    ],
+    ids=["since a day", "until a day", "between two days", "after every set"],
+)
+def test_lists_only_the_sets_in_a_date_range_its_first_and_last_days_included(
+    archive: Archive, since: date | None, until: date | None, listed: list[str]
+) -> None:
+    _import(archive, "DD Rock 2025.10.24", "DD Rock 2025.10.31", "DD Rock 2025.11.07")
+
+    assert _names(sets(archive, TODAY, since=since, until=until)) == listed
+
+
+def test_lists_only_the_sets_with_a_theme(archive: Archive) -> None:
+    _import(archive, "DD Rock 2024.12.17 (Xmas)", "DD Rock 2025.10.31 (Halloween)", "DD Rock 2025.11.07")
+
+    assert _names(sets(archive, TODAY, theme="Xmas")) == ["DD Rock 2024.12.17 (Xmas)"]
+
+
+def test_lists_only_the_sets_meeting_every_filter(archive: Archive) -> None:
+    _import(
+        archive,
+        "DD Rock 2023.12.19 (Xmas)",
+        "DD Rock 2024.12.17 (Xmas)",
+        "DD Rock 2024.12.24",
+        "Pepsi Blues 2024.12.20 (Xmas)",
+    )
+
+    found = sets(archive, TODAY, venue="DD Rock", since=date(2024, 1, 1), theme="Xmas")
+
+    assert _names(found) == ["DD Rock 2024.12.17 (Xmas)"]
+
+
+@pytest.mark.parametrize("written", ["dd rock", "Double D Rock", "double d rock"])
+def test_finds_a_venue_whatever_its_case_or_by_another_spelling_of_it(archive: Archive, written: str) -> None:
+    dj = DJ(rejects=frozenset({"Double D Rock"}), spellings={"Double D Rock": "DD Rock"})
+    _import(archive, "Double D Rock 2019.01.15", "DD Rock 2025.10.31", "Pepsi Blues 2025.11.04", dj=dj)
+
+    assert _names(sets(archive, TODAY, venue=written)) == ["DD Rock 2019.01.15", "DD Rock 2025.10.31"]
+
+
+@pytest.mark.parametrize("written", ["xmas", "Xmass", "XMASS"])
+def test_finds_a_theme_whatever_its_case_or_by_another_spelling_of_it(archive: Archive, written: str) -> None:
+    dj = DJ(rejects=frozenset({"Xmass"}), spellings={"Xmass": "Xmas"})
+    _import(archive, "DD Rock 2023.12.19 (Xmass)", "DD Rock 2024.12.17 (Xmas)", "DD Rock 2025.10.31", dj=dj)
+
+    assert _names(sets(archive, TODAY, theme=written)) == ["DD Rock 2023.12.19 (Xmas)", "DD Rock 2024.12.17 (Xmas)"]
+
+
+def test_a_venue_the_archive_does_not_know_is_refused_with_those_it_does(archive: Archive) -> None:
+    _import(archive, "Pepsi Blues 2025.11.04", "DD Rock 2025.10.31")
+
+    with pytest.raises(VenueNotFound) as refused:
+        sets(archive, TODAY, venue="Made Up Venue")
+
+    assert refused.value.name == "Made Up Venue"
+    assert refused.value.known == ("DD Rock", "Pepsi Blues")
+
+
+def test_a_theme_the_archive_does_not_know_is_refused_with_those_it_does(archive: Archive) -> None:
+    _import(archive, "DD Rock 2024.12.17 (Xmas)", "DD Rock 2025.10.31 (Halloween)")
+
+    with pytest.raises(ThemeNotFound) as refused:
+        sets(archive, TODAY, theme="Easter")
+
+    assert refused.value.name == "Easter"
+    assert refused.value.known == ("Halloween", "Xmas")
+
+
+def test_two_venues_told_apart_only_by_case_are_never_guessed_between(archive: Archive) -> None:
+    _import(archive, "DD Rock 2025.10.31", "DD ROCK 2025.11.07")
+
+    assert _names(sets(archive, TODAY, venue="DD ROCK")) == ["DD ROCK 2025.11.07"]
+    with pytest.raises(VenueNotFound):
+        sets(archive, TODAY, venue="dd rock")
+
+
+def test_shows_a_set_with_what_was_at_each_position(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    items: list[Item] = [
+        made_up_track("Zombie", "Artist B"),
+        Episode("Talk"),
+        UnavailableItem(),
+        made_up_track("Anthem"),
+    ]
+    library.add(set_playlist("DD Rock 2025.10.31 (Halloween)"), items)
+    library.add(set_playlist("DD Rock 2025.11.07"), [made_up_track("Other")])
+    library.add(set_playlist("Pepsi Blues 2025.10.31"), [made_up_track("Another")])
+    import_from_history(archive, library, DJ(), TODAY)
+
+    found = show_set(archive, "DD Rock", date(2025, 10, 31), TODAY)
+
+    assert _names([found]) == ["DD Rock 2025.10.31 (Halloween)"]
+    assert found.status == Status.PERFORMED
+    assert [track.title if isinstance(track, Recording) else track for track in found.tracks] == [
+        "Zombie",
+        domain.Episode("Talk"),
+        UnknownTrack(),
+        "Anthem",
+    ]
+
+
+def test_shows_a_set_under_its_venues_standard_name_when_asked_by_another_spelling(archive: Archive) -> None:
+    dj = DJ(rejects=frozenset({"Double D Rock"}), spellings={"Double D Rock": "DD Rock"})
+    _import(archive, "DD Rock 2025.10.31", "Double D Rock 2019.01.15", dj=dj)
+
+    assert show_set(archive, "double d rock", date(2025, 10, 31), TODAY).venue == "DD Rock"
+
+
+def test_a_set_the_archive_does_not_hold_is_refused(archive: Archive) -> None:
+    _import(archive, "DD Rock 2025.10.31", "Pepsi Blues 2025.11.04")
+
+    with pytest.raises(SetNotFound):
+        show_set(archive, "DD Rock", date(2025, 11, 4), TODAY)
+    with pytest.raises(VenueNotFound):
+        show_set(archive, "Made Up Venue", date(2025, 10, 31), TODAY)

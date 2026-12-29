@@ -10,6 +10,7 @@ import time
 import webbrowser
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import platformdirs
@@ -21,6 +22,7 @@ from spotify_json import API, page, serve_pages, track
 from sqlalchemy import URL, create_engine
 
 import setledger
+from setledger.domain import NotASet, SetName
 from setledger.music_library import (
     Artist,
     InvalidPlaylist,
@@ -30,6 +32,18 @@ from setledger.music_library import (
     Track,
     UnreadableListing,
     UnreadablePlaylist,
+)
+from setledger.operations import (
+    ConfirmThemes,
+    ConfirmVenueNames,
+    DuplicateSet,
+    KeepEpisode,
+    NearMisses,
+    OddName,
+    ReplaceUnavailable,
+    SongTwice,
+    ThemeSpelling,
+    VenueSpelling,
 )
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
@@ -43,7 +57,7 @@ TOKEN_ENDPOINT = "https://accounts.spotify.com/api/token"
 
 
 # The signed-in DJ's user ID, in a music library made up for a test.
-DJ = "dj"
+DJ_ID = "dj"
 
 
 def made_up_track(title: str, *artists: str) -> Track:
@@ -59,9 +73,9 @@ def made_up_track(title: str, *artists: str) -> Track:
     )
 
 
-def set_playlist(name: str, owner: str = DJ) -> Playlist:
+def set_playlist(name: str, owner: str = DJ_ID) -> Playlist:
     """A playlist in the DJ's library with a made-up ID and change marker, found by its name."""
-    return Playlist(id=f"playlist-{name}", name=name, owner=owner, owned=owner == DJ, change_marker=f"marker-{name}")
+    return Playlist(id=f"playlist-{name}", name=name, owner=owner, owned=owner == DJ_ID, change_marker=f"marker-{name}")
 
 
 class FakeMusicLibrary:
@@ -101,6 +115,96 @@ class FakeMusicLibrary:
         if playlist not in self.playlist_items:
             raise UnreadablePlaylist(f"no playlist {playlist}")
         return list(self.playlist_items[playlist])
+
+
+class DJ:
+    """Answers the import's questions as a test says, and records each question asked."""
+
+    def __init__(
+        self,
+        rejects: frozenset[str] = frozenset(),
+        replaces: frozenset[str] = frozenset(),
+        resolves: Mapping[str, SetName | NotASet | None] | None = None,
+        chooses: Mapping[tuple[str, date], int] | None = None,
+        spellings: Mapping[str, str] | None = None,
+        mistakes: frozenset[tuple[str, int]] = frozenset(),
+        songs_twice: Mapping[str, frozenset[int] | None] | None = None,
+        near_misses: Mapping[frozenset[str], bool | None] | None = None,
+    ) -> None:
+        self.rejects = rejects
+        """The venue names and themes the DJ doesn't confirm."""
+        self.replaces = replaces
+        """The set playlists whose unavailable items the DJ can replace."""
+        self.asked: list[ConfirmVenueNames] = []
+        self.asked_to_replace: list[ReplaceUnavailable] = []
+        self.odd_names: list[OddName] = []
+        self.asked_themes: list[ConfirmThemes] = []
+        self.resolves = resolves or {}
+        """How the DJ answers each odd name, by the playlist's name. Any other is not a set."""
+        self.chooses = chooses or {}
+        """Where the playlist the DJ chooses for each duplicate set comes, by its venue and set date. Any other waits."""
+        self.duplicate_sets: list[DuplicateSet] = []
+        self.spellings = spellings or {}
+        """The venue or theme the DJ gives for each spelling of one they don't confirm. Any other waits for later."""
+        self.asked_spellings: list[VenueSpelling] = []
+        self.asked_theme_spellings: list[ThemeSpelling] = []
+        self.mistakes = mistakes
+        """The episodes the DJ calls mistakes, by set playlist name and position. They keep any other."""
+        self.asked_episodes: list[KeepEpisode] = []
+        self.songs_twice = songs_twice or {}
+        """The positions the DJ leaves out for a song twice, by set playlist name, or None for later. They keep any other."""
+        self.asked_songs_twice: list[SongTwice] = []
+        self.near_misses = near_misses or {}
+        """Whether the DJ says each near-miss is one song, by the two recordings' titles. Any other waits for later."""
+        self.asked_near_misses: list[NearMisses] = []
+
+    def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
+        self.asked.append(question)
+        return frozenset(question.names) - self.rejects
+
+    def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
+        self.asked_to_replace.append(question)
+        return question.name in self.replaces
+
+    def confirm_themes(self, question: ConfirmThemes) -> frozenset[str]:
+        self.asked_themes.append(question)
+        return frozenset(question.themes) - self.rejects
+
+    def resolve_odd_name(self, question: OddName) -> SetName | NotASet | None:
+        self.odd_names.append(question)
+        return self.resolves.get(question.name, NotASet())
+
+    def resolve_venue_spelling(self, question: VenueSpelling) -> str | None:
+        self.asked_spellings.append(question)
+        return self.spellings.get(question.name)
+
+    def resolve_theme_spelling(self, question: ThemeSpelling) -> str | None:
+        self.asked_theme_spellings.append(question)
+        return self.spellings.get(question.theme)
+
+    def keep_episode(self, question: KeepEpisode) -> bool:
+        self.asked_episodes.append(question)
+        return (question.name, question.position) not in self.mistakes
+
+    def resolve_song_twice(self, question: SongTwice) -> frozenset[int] | None:
+        self.asked_songs_twice.append(question)
+        return self.songs_twice.get(question.name, frozenset())
+
+    def resolve_duplicate_set(self, question: DuplicateSet) -> int | None:
+        self.duplicate_sets.append(question)
+        return self.chooses.get((question.venue, question.set_date))
+
+    def resolve_near_misses(self, question: NearMisses) -> tuple[bool | None, ...]:
+        self.asked_near_misses.append(question)
+        return tuple(self.near_misses.get(frozenset({pair.first.title, pair.second.title})) for pair in question.pairs)
+
+    def asked_pairs(self) -> list[frozenset[str]]:
+        """Every near-miss asked about, by the two recordings' titles, in the order asked."""
+        return [
+            frozenset({pair.first.title, pair.second.title})
+            for question in self.asked_near_misses
+            for pair in question.pairs
+        ]
 
 
 class Interrupted(io.StringIO):
