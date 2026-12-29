@@ -1,0 +1,134 @@
+"""The `setledger` command, and the deprecated `spotify-playlist`."""
+
+import argparse
+import sys
+from collections.abc import Sequence
+from datetime import date
+from typing import NoReturn
+
+from setledger.cli.questions import NoAnswer, TerminalAsker, choice
+from setledger.cli.reporting import reading_line, stopped_at, summary_lines
+from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
+from setledger.now_playing import now_playing_line
+from setledger.operations import AskingNearMisses, Reading, import_from_history, recordings_of_its_song, ungroup
+from setledger.spotify import connect
+from setledger.storage import RecordingNotFound, StorageError, open_archive
+from setledger.text import recording_text
+
+
+def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:
+    """The `setledger` command."""
+    parser = argparse.ArgumentParser(prog="setledger")
+    commands = parser.add_subparsers(dest="command", required=True)
+    now_playing = commands.add_parser(
+        "now-playing", help="print a Spotify playlist as a track list of now-playing lines"
+    )
+    now_playing.add_argument("playlist")
+    commands.add_parser("import", help="import your set playlists into the archive")
+    ungrouping = commands.add_parser("ungroup", help="undo a grouping, making a recording its own song")
+    ungrouping.add_argument("recording", type=int, help="the recording's number, as the import's summary gives it")
+    commands.add_parser("mcp", help="run the MCP server, for Claude Desktop or Claude Code to start")
+    arguments = parser.parse_args(argv)
+    if arguments.command == "import":
+        _import(commands.choices["import"], library)
+        return
+    if arguments.command == "ungroup":
+        _ungroup(ungrouping, arguments.recording)
+        return
+    if arguments.command == "mcp":
+        # Imported only here: the MCP SDK takes as long to import as all the rest, which every other command would wait for.
+        from setledger.mcp_server import make_server
+
+        try:
+            make_server().run()
+        except KeyboardInterrupt:
+            commands.choices["mcp"].exit(130)
+        return
+    try:
+        items = (library or connect()).items(arguments.playlist)
+    except InvalidPlaylist as error:
+        now_playing.error(str(error))
+    except SourceError as error:
+        now_playing.exit(1, f"{now_playing.prog}: error: {error}\n")
+    # The track list leaves out episodes and unavailable items.
+    for item in items:
+        if isinstance(item, Track):
+            print(now_playing_line(item))
+
+
+def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:
+    """`setledger ungroup <recording>`: only a backup undoes it, so the DJ sees what it changes and confirms it first."""
+    try:
+        with open_archive() as archive:
+            found, others = recordings_of_its_song(archive, recording)
+            if not others:
+                print(f'"{recording_text(found)}" is its own song already.')
+                return
+            print(f'"{recording_text(found)}" is grouped with:')
+            for other in others:
+                print(f'  "{recording_text(other)}"')
+            prompt = (
+                "Make it its own song? It won't be grouped with that song again. The archive is backed up first. [y/n] "
+            )
+            if not choice(prompt, {"y": True, "n": False}):
+                print(f'"{recording_text(found)}" is still grouped.')
+                return
+            ungroup(archive, recording)
+    except (StorageError, RecordingNotFound) as error:
+        command.exit(1, f"{command.prog}: error: {error.args[0]}\n")
+    except NoAnswer:
+        command.exit(1, f"{command.prog}: error: no answer, so nothing changed\n")
+    except KeyboardInterrupt:
+        command.exit(130, f"{command.prog}: error: stopped, so nothing changed\n")
+    print(f'"{recording_text(found)}" is its own song now, and won\'t be grouped with that song again.')
+
+
+def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> None:
+    """`setledger import`: the archive is opened, and so migrated, before anything is read from the provider."""
+    reading: list[Reading | AskingNearMisses] = []
+
+    def report(now: Reading | AskingNearMisses) -> None:
+        reading[:] = [now]
+        if isinstance(now, Reading):
+            print(reading_line(now), file=sys.stderr)
+
+    try:
+        with open_archive() as archive:
+            summary = import_from_history(archive, library or connect(), TerminalAsker(), date.today(), report)
+    except (SourceError, StorageError) as error:
+        _stop(command, 1, str(error), reading)
+    except NoAnswer:
+        _stop(command, 1, "no answer", reading, before_reading="no answer, so nothing was imported")
+    except KeyboardInterrupt:
+        # 130, as for any command a shell sees stopped by Ctrl-C (128 plus SIGINT's 2).
+        _stop(
+            command,
+            130,
+            "stopped before the import finished",
+            reading,
+            before_reading="stopped before the import finished: any sets already imported are kept",
+        )
+    for line in summary_lines(summary):
+        print(line)
+
+
+def _stop(
+    command: argparse.ArgumentParser,
+    status: int,
+    reason: str,
+    reading: list[Reading | AskingNearMisses],
+    before_reading: str | None = None,
+) -> NoReturn:
+    """Exit with the reason the import stopped. Once it's reading set playlists, say what it did and where it stopped."""
+    if not reading:
+        command.exit(status, f"{command.prog}: error: {before_reading or reason}\n")
+    [at] = reading
+    for line in summary_lines(at.so_far):
+        print(line)
+    command.exit(status, f"{command.prog}: error: {reason}\n{stopped_at(at)}\n")
+
+
+def spotify_playlist(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:
+    """The deprecated `spotify-playlist` command: `setledger now-playing` under its old name."""
+    print("spotify-playlist is deprecated: use setledger now-playing instead", file=sys.stderr)
+    main(["now-playing", *(sys.argv[1:] if argv is None else argv)], library=library)

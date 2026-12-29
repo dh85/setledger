@@ -19,7 +19,7 @@ from mcp import Client
 from mcp.types import CallToolResult, TextContent, Tool
 from support import DJ, FakeMusicLibrary, made_up_track, set_playlist
 
-from setledger import main
+from setledger.cli.main import main
 from setledger.mcp_server import make_server
 from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem
 from setledger.operations import import_from_history
