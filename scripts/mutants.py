@@ -4,14 +4,14 @@ mutmut keeps a mutant's result until its own function changes, but a change to o
 another survive, so this deletes the results first, as main's nightly run on CI does. Two options keep them, and
 retest only the mutants of what changed since:
 
---pull-request is what a pull request's CI runs, and what to run before opening one. A change to a file mutmut can't
-track, such as uv.lock or pyproject.toml, retests every mutant (see pyproject.toml).
+--pull-request is what a pull request's CI runs, and what to run after each commit to one that's open. A change to
+a file mutmut can't track, such as uv.lock or pyproject.toml, retests every mutant (see pyproject.toml).
 
 --changed is for quick feedback while working. It retests only the mutants of functions whose own code changed and
 those not caught last time, unless they're known to be harmless. It leaves a change to a test, a test helper, uv.lock or
 pyproject.toml for the next --pull-request run, so it doesn't notice that a test no longer catches a mutant it used to.
 
-Both miss a mutant that another function's change let survive. The nightly run finds that.
+Both miss a mutant that another function's change let survive. So run it with neither before opening a pull request.
 
 A mutant that takes too long counts as caught, but on a busy machine one that no test catches can take too long as well.
 So those are tested again, few at a time. That's slow, as most are stuck in a loop, so --changed only says how many there
@@ -300,7 +300,7 @@ def run() -> int:
     keeping.add_argument(
         "--pull-request",
         action="store_true",
-        help="before opening a pull request, and on its CI: retest what changed, or everything if a dependency did",
+        help="after each commit to an open pull request, and on its CI: retest what changed, or everything if a dependency did",
     )
     options = parser.parse_args()
     stats = ROOT / "mutants" / "mutmut-stats.json"
@@ -373,11 +373,11 @@ def run() -> int:
     if not failed:
         print(f"Every mutant was caught, apart from {len(missed)} known to be harmless.")
     if options.changed or options.pull_request:
-        print("Only what changed was retested. main's nightly full run finds the rest.")
+        print("Only what changed was retested. A run with no option finds the rest.")
     if options.changed and suspects:
         print(f"{len(suspects)} took too long, so they may not be caught: --pull-request tests them again.")
     if options.changed and anything_left():
-        print("Changes to tests or dependencies are left: run it with --pull-request before opening a pull request.")
+        print("Changes to tests or dependencies are left: a run with --pull-request, or with no option, tests them.")
     return int(failed)
 
 

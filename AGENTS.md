@@ -24,26 +24,27 @@ GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging 
 
 ## Checks
 
-CI runs all of these, and `main` requires them; the mutation run takes the form below. On a pull request CI tests only Linux and Windows, so run them on a Mac before opening one and after every later commit: those runs are the PR's macOS check.
+CI runs all of these, and `main` requires them, though on a pull request its mutation run is the `--pull-request` one below. On a pull request CI tests only Linux and Windows, so run them on a Mac before opening one and after every later commit: those runs are the PR's macOS check.
 
 ```sh
 uv run ruff check && uv run ruff format --check
 uv run ty check
 uv run deptry src && uv run deptry tests --exclude '^$' --ignore DEP002,DEP004
 uv run pytest --cov                          # 100% lines and branches
-uv run python scripts/mutants.py --pull-request   # every mutant caught or listed in tests/harmless_mutants.toml
+uv run python scripts/mutants.py             # every mutant caught or listed in tests/harmless_mutants.toml
 uv audit --locked --preview-features audit-command
 ```
 
-There are three mutation runs:
+There are four mutation runs:
 
-- **While working**, `scripts/mutants.py --changed` gives quick feedback. It retests only the mutants of functions whose own code changed since the last run, and those not caught then, apart from the harmless ones. It leaves changes to tests, test helpers, `pyproject.toml` and `uv.lock` for the next one, so it doesn't notice a test that no longer catches what it did. It also leaves that one to test again any mutant that took too long, which may not be caught.
-- **Before opening a PR, and after every later commit**, `--pull-request` is the run a PR's CI does. It also retests every mutant a changed test file covers, and every mutant when `pyproject.toml`, `uv.lock` or a test helper changed.
+- **While working**, `scripts/mutants.py --changed` gives quick feedback. It retests only the mutants of functions whose own code changed since the last run, and those not caught then, apart from the harmless ones. It leaves changes to tests, test helpers, `pyproject.toml` and `uv.lock` for the next of the runs below, so it doesn't notice a test that no longer catches what it did. It leaves them any mutant that took too long too, as it may not be caught.
+- **Before opening a PR**, `scripts/mutants.py` with no option tests every mutant from a clean start, in a few minutes. Only this finds another function's mutant that the change let survive, which the PR's CI would miss. Do it again after a later commit that changes a lot of code. A PR that changes only Markdown and YAML doesn't need it.
+- **After every later commit**, `--pull-request` is the run a PR's CI does. It keeps the last run's results, and retests what `--changed` does and what that left. It also retests every mutant a changed test file covers, and every mutant when `pyproject.toml`, `uv.lock` or a test helper changed.
 - **Every night**, CI runs every mutant on `main`. It also does so after a merge that changes a file that makes the next PR retest every mutant, such as `uv.lock` or `tests/support.py`.
 
 A PR that changes only Markdown and YAML skips the mutation run on CI, unless it changes `mutants.yml`.
 
-A change to one function can let another function's mutant survive, which only a full run on `main` finds. When it fails, fix `main` first. The first run on a machine has nothing to start from, so it runs every mutant.
+The nightly run finds what the others missed, such as a mutant that survives only once two PRs are merged. When it fails, fix `main` first. The first run on a machine has nothing to start from, so it runs every mutant.
 
 ## Agent skills
 
