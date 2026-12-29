@@ -72,7 +72,7 @@ The archive is a SQLite database in your user data folder:
 
 Before each import, and before the archive's schema is updated to a new version, a copy goes into the `backups` folder beside it, named for when it was made, in UTC. Old backups aren't deleted yet.
 
-Only one import or `ungroup` changes the archive at a time. A second one, even in another terminal, is refused and changes nothing, so run it again when the first has finished. You can still ask Claude about your sets while one runs. SetLedger uses the empty file `archive.db.lock`, beside the archive, for this. It stays there when nothing is running, and never needs deleting.
+Only one import or `ungroup` changes the archive at a time. A second one, even in another terminal, is refused and changes nothing, so run it again when the first has finished. You can still ask Claude about your sets while one runs. SetLedger uses the empty file `archive.db.lock`, beside the archive, for this. It stays there when nothing is running, and never needs deleting. While one runs, `archive.db.lock-journal` appears too. If the run is killed, that file is left behind until the next one removes it.
 
 ### Asking Claude about your sets
 
