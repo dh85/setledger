@@ -26,8 +26,8 @@ changes = [
         "by_lead_artist.setdefault(None, []).append(recording)",
     ],
     [
-        "others = _plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)",
-        "others = _plain_recordings(session, RecordingRow.id != recording.id)",
+        "others = plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)",
+        "others = plain_recordings(session, RecordingRow.id != recording.id)",
     ],
 ]
 
