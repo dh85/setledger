@@ -1402,6 +1402,60 @@ def test_a_recording_keeps_its_details(archive: Archive) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("first", "then", "kept"),
+    [
+        ("2026-05-01", "1991", "1991"),
+        ("1991", "2026-05-01", "1991"),
+        ("1991-09", "1991-08-12", "1991-08-12"),
+        (None, "1991", "1991"),
+        ("1991", None, "1991"),
+        ("1991-01-01", "1991", "1991-01-01"),
+        ("2026", "0000", "2026"),
+        ("0000", "2026", "2026"),
+    ],
+    ids=[
+        "then on an earlier release",
+        "then on a later one",
+        "months apart",
+        "no date at first",
+        "no date later",
+        "no earlier, only less exact",
+        "then an impossible date",
+        "an impossible date at first",
+    ],
+)
+def test_a_recording_met_again_on_another_release_keeps_its_earliest_release_date(
+    archive: Archive, first: str | None, then: str | None, kept: str
+) -> None:
+    anthem = dataclasses.replace(made_up_track("Anthem", "Artist A"), isrc="GBAAA2500001")
+    library = _library(
+        ("DD Rock 2025.01.07", [dataclasses.replace(anthem, id="compilation", release_date=first)]),
+        ("DD Rock 2025.01.14", [dataclasses.replace(anthem, id="album", release_date=then)]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    released = [_recordings(found)[0].release_date for found in sets(archive, TODAY)]
+    assert released == [kept, kept]
+
+
+def test_two_recordings_found_to_be_one_keep_the_earliest_release_date(archive: Archive) -> None:
+    without = dataclasses.replace(made_up_track("Anthem", "Artist A"), id="album", release_date="1991")
+    single = dataclasses.replace(without, id="single", isrc="GBAAA2500001", release_date="2026")
+    library = _library(
+        ("DD Rock 2025.01.07", [without]),
+        ("DD Rock 2025.01.14", [single]),
+        ("DD Rock 2025.01.21", [dataclasses.replace(without, isrc="GBAAA2500001", release_date=None)]),
+    )
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    recordings = [_recordings(found)[0] for found in sets(archive, TODAY)]
+    assert len({recording.id for recording in recordings}) == 1
+    assert recordings[0].release_date == "1991"
+
+
 def test_the_same_id_from_another_provider_is_another_recording_and_artist(archive: Archive) -> None:
     anthem = made_up_track("Anthem", "Artist A")
     import_from_history(archive, _library(("DD Rock 2025.01.07", [anthem])), DJ(), TODAY)

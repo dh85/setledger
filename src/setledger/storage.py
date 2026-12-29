@@ -677,6 +677,26 @@ class Archive:
                 for row in rows
             ]
 
+    def placed_recordings(self) -> tuple[list[domain.Recording], list[domain.PlacedRecording]]:
+        """Every recording, by identity, and every position in every set that holds one, the latest first: by set
+        date, then venue, then position, each from the last.
+        """
+        with self._session() as session:
+            recordings = {recording.id: recording for recording in _plain_recordings(session)}
+            rows = session.execute(
+                select(VenueRow.name, SetRow.set_date, RecordingRow.id)
+                .select_from(TrackRow)
+                # Joined by their foreign keys.
+                .join(SetRow)
+                .join(VenueRow)
+                .join(RecordingRow)
+                .order_by(SetRow.set_date.desc(), VenueRow.name.desc(), TrackRow.position.desc())
+            )
+            placed = [
+                domain.PlacedRecording(venue, set_date, recordings[recording]) for venue, set_date, recording in rows
+            ]
+            return list(recordings.values()), placed
+
 
 def _set_row(
     session: Session,
@@ -828,6 +848,9 @@ def _recording(
             found.song = same.song
             session.delete(alone)
             grouped.append((found, same))
+    else:
+        # Met again on another release, such as a compilation, it's still as old as its earliest.
+        found.release_date = domain.earliest_release([found.release_date, item.release_date])
     if item.id is not None and known_id is None:
         session.add(RecordingIdRow(recording=found, provider=provider, provider_id=item.id))
     return found
@@ -916,6 +939,7 @@ def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> 
         track.recording = into
     for link in session.scalars(select(RecordingIdRow).where(RecordingIdRow.recording_id == recording.id)):
         link.recording = into
+    into.release_date = domain.earliest_release([into.release_date, recording.release_date])
     # What it was kept apart from, the recording it joins is kept apart from, except itself.
     pairs = session.scalars(
         select(KeptApartRow).where(

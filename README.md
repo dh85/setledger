@@ -104,12 +104,33 @@ claude mcp add --scope user setledger -- "<full path to uv>" --directory "<full 
 
 `claude mcp list` then shows `setledger` as connected.
 
-Now ask, for example, "What did I play at DD Rock on 2025.10.31?" or "List my Xmas sets at Pepsi Blues since 2023". Claude has two tools for now:
+Now ask, for example, "What did I play at DD Rock on 2025.10.31?" "Who are my most-played artists at Pepsi Blues this year?" or "Which songs haven't I played for longest?". Claude has these tools, and combines them:
 
 - `list_sets` lists your sets, optionally only those at a venue, in a date range or with a theme;
-- `show_set` shows one set's tracks in order.
+- `show_set` shows one set's tracks in order;
+- `find_songs` finds songs by venue, date range, artist, play count or when they were last played, and those that are unplayed or new releases;
+- `play_counts` counts plays by song, artist or venue, optionally only at a venue or in a date range;
+- `rediscoveries` lists the songs you've played before, those you haven't played for longest first.
+
+They count songs, not recordings, so plays of a radio edit and an album version add up. Only performed sets count as plays. The last three list 50 at most unless you ask for more, and always say how many there are.
 
 You can name a venue or theme in any case, or by another spelling you resolved during an import.
+
+### Settings
+
+You don't need a settings file. To change a setting, make a file called `settings.toml` with a line for it:
+
+```toml
+new_release_months = 12  # how recently a song was first released to be a new release
+```
+
+It goes in SetLedger's config folder:
+
+- Linux: `~/.config/setledger/settings.toml`
+- macOS: `~/Library/Application Support/setledger/settings.toml`
+- Windows: `%LOCALAPPDATA%\setledger\setledger\settings.toml`
+
+A change counts from your next question.
 
 ### The track list
 

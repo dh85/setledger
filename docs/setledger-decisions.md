@@ -146,7 +146,7 @@ Agreed on 2026-12-29 while grilling #111. These change items 7, 12, 15, 36, 41 a
 61. **`setledger restore` puts a backup back,** after backing up the current archive. It lists the backups to choose from, and undoes everything since the one chosen. It's in the terminal only, so Claude can't replace the archive.
 62. **`ungroup` becomes a tool in two steps:** one shows what the recording is grouped with, and one, with the DJ's approval, changes it. Linking a local file to a song waits until Claude can find songs (#71).
 63. **Each sync ticket (#75 to #78) adds its part to the sync tool,** under items 51 to 60. Renaming a venue and deleting a set through Claude also show what will change and need the DJ's approval.
-64. **This comes next in the order of work (item 44):** #52 and #58, then importing through Claude, then the rest of the query tools (#71) and the rules.
+64. **This comes next in the order of work (item 44):** #52 and #58, then importing through Claude, then the rest of the query tools (#71) and the rules. The query tools were then built first, as nothing in them waits for the others.
 
 ## Still open
 

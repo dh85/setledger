@@ -5,7 +5,7 @@ form Claude reads. The rules and queries are the operations'.
 """
 
 import contextlib
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
@@ -17,6 +17,7 @@ from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 
 from setledger import domain, operations
 from setledger.domain import Status
+from setledger.settings import SettingsError, load_settings
 from setledger.storage import Archive, StorageError, open_archive
 
 
@@ -58,9 +59,63 @@ class ShownSet:
     tracks: list[ShownTrack]
 
 
+@dataclass(frozen=True)
+class ShownSong:
+    song: int
+    """SetLedger's number for the song."""
+    title: str
+    artists: list[str]
+    plays: int
+    last_played: date | None
+    """The set date it was last played on, at any venue. None when it has never been played."""
+
+
+@dataclass(frozen=True)
+class ShownSongs:
+    songs: list[ShownSong]
+    total: int
+    """How many there are, which can be more than are listed."""
+
+
+@dataclass(frozen=True)
+class ShownPlayCount:
+    name: str
+    """The song's title, the artist's name or the venue's."""
+    plays: int
+    song: int | None
+    """SetLedger's number for the song, when counting by song."""
+    artists: list[str]
+    """The song's artists, when counting by song."""
+
+
+@dataclass(frozen=True)
+class ShownPlayCounts:
+    counts: list[ShownPlayCount]
+    total: int
+    """How many there are, which can be more than are listed."""
+
+
+def _names(artists: Iterable[domain.Artist]) -> list[str]:
+    return [artist.name for artist in artists if artist.name]
+
+
+def _shown_songs(found: operations.FoundSongs) -> ShownSongs:
+    songs = [
+        ShownSong(one.song.id, one.song.title, _names(one.song.artists), one.plays, one.last_played)
+        for one in found.songs
+    ]
+    return ShownSongs(songs, found.total)
+
+
+def _shown_count(count: operations.PlayCount) -> ShownPlayCount:
+    if isinstance(count.of, domain.Song):
+        return ShownPlayCount(count.name, count.plays, count.of.id, _names(count.of.artists))
+    return ShownPlayCount(count.name, count.plays, None, [])
+
+
 def _shown(position: int, track: domain.Recording | domain.Episode | domain.UnknownTrack) -> ShownTrack:
     if isinstance(track, domain.Recording):
-        return ShownTrack(position, "track", track.title, [artist.name for artist in track.artists if artist.name])
+        return ShownTrack(position, "track", track.title, _names(track.artists))
     if isinstance(track, domain.Episode):
         return ShownTrack(position, "episode", track.title, [])
     return ShownTrack(position, "unknown track", None, [])
@@ -77,7 +132,10 @@ def _asking() -> Generator[Archive]:
             yield archive
     except (
         StorageError,
+        SettingsError,
         operations.NameNotFound,
+        operations.ArtistNotFound,
+        operations.ImpossibleFilter,
         operations.DateRangeReversed,
         operations.SetNotFound,
     ) as error:
@@ -136,5 +194,88 @@ def make_server(today: Callable[[], date] = date.today) -> MCPServer:
             found = operations.show_set(archive, venue, set_date, today())
         tracks = [_shown(position, track) for position, track in enumerate(found.tracks, start=1)]
         return ShownSet(found.venue, found.set_date, found.theme, found.status, tracks)
+
+    @server.tool(annotations=reads)
+    async def find_songs(
+        venue: str | None = None,
+        since: date | None = None,
+        until: date | None = None,
+        artist: str | None = None,
+        min_plays: int | None = None,
+        max_plays: int | None = None,
+        last_played_since: date | None = None,
+        last_played_until: date | None = None,
+        unplayed: bool = False,
+        new_release: bool = False,
+        limit: int = operations.ANSWER_LIMIT,
+    ) -> ShownSongs:
+        """Find songs in the DJ's sets meeting every filter given, the most played first.
+
+        Songs are counted, not recordings: a radio edit and an album version are one song. Dates are YYYY-MM-DD, and
+        the first and last days of a range are both included.
+
+        venue, since and until choose the sets a song is in, by venue and set date, and plays counts only its plays in
+        those sets. Songs in planned sets are found too, with 0 plays if they haven't been played there: give min_plays=1
+        for only songs played. last_played is always at any venue, and last_played_since and last_played_until leave out
+        songs never played. For songs not played since a day, give the day before it as last_played_until.
+
+        artist is an artist's full name, in any case, credited anywhere on the song. unplayed finds only songs in planned
+        sets that the DJ has never played at any venue. new_release finds only songs first released recently: in the last
+        12 months, unless the DJ has changed that in their settings.
+
+        At most limit songs are listed. total says how many were found, so if it's more, say so or ask for more.
+        """
+        with _asking() as archive:
+            return _shown_songs(
+                operations.find_songs(
+                    archive,
+                    today(),
+                    venue=venue,
+                    since=since,
+                    until=until,
+                    artist=artist,
+                    min_plays=min_plays,
+                    max_plays=max_plays,
+                    last_played_since=last_played_since,
+                    last_played_until=last_played_until,
+                    unplayed=unplayed,
+                    new_release=new_release,
+                    limit=limit,
+                    settings=load_settings(),
+                )
+            )
+
+    @server.tool(annotations=reads)
+    async def play_counts(
+        by: operations.CountedBy,
+        venue: str | None = None,
+        since: date | None = None,
+        until: date | None = None,
+        limit: int = operations.ANSWER_LIMIT,
+    ) -> ShownPlayCounts:
+        """Count what the DJ has played by song, artist or venue, the most played first, optionally only at a venue or in
+        a range of set dates.
+
+        Only performed sets count. Dates are YYYY-MM-DD, and since and until are both included. Songs are counted, not
+        recordings, so plays of a radio edit and an album version add up. A play counts for every artist credited on the
+        song, so counts by artist add up to more than the songs played. Two artists with one name are listed separately.
+
+        At most limit counts are listed. total says how many there are, so if it's more, say so or ask for more.
+        """
+        with _asking() as archive:
+            found = operations.play_counts(archive, today(), by=by, venue=venue, since=since, until=until, limit=limit)
+        return ShownPlayCounts([_shown_count(count) for count in found.counts], found.total)
+
+    @server.tool(annotations=reads)
+    async def rediscoveries(limit: int = operations.ANSWER_LIMIT) -> ShownSongs:
+        """List songs the DJ has played before and could bring back, those not played at any venue for longest first.
+
+        Every song ever played is in the list, so recently played ones come at its end. plays counts plays at every
+        venue. For songs played at one venue or by one artist, use find_songs with last_played_until.
+
+        At most limit songs are listed. total says how many there are, so if it's more, say so or ask for more.
+        """
+        with _asking() as archive:
+            return _shown_songs(operations.rediscoveries(archive, today(), limit=limit))
 
     return server
