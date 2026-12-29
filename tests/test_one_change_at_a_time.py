@@ -1,6 +1,8 @@
 """Only one import or ungrouping runs on an archive at a time, whichever process starts it."""
 
+import contextlib
 import re
+import sqlite3
 import time
 from collections.abc import Iterator
 from datetime import date
@@ -82,6 +84,17 @@ def test_a_second_import_is_refused_at_once_not_left_waiting(archive: Archive) -
     assert min(waits) < 0.5
 
 
+def test_an_import_is_not_refused_because_another_is_only_trying_to_start(archive: Archive) -> None:
+    # A start reads the lock file before it locks it, so two at the same instant would otherwise refuse each other.
+    with contextlib.closing(sqlite3.connect(_lock_file(archive))) as starting:
+        starting.execute("BEGIN")
+        starting.execute("SELECT * FROM sqlite_master").fetchall()
+
+        summary = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY)
+
+    assert summary.performed == 2
+
+
 def test_the_archive_can_be_changed_again_once_an_import_has_failed(archive: Archive) -> None:
     failing = FakeMusicLibrary(error=SourceError("no connection"))
     with pytest.raises(SourceError):
@@ -140,7 +153,9 @@ def test_an_import_in_another_process_keeps_out_an_import_and_an_ungrouping_unti
         assert len(_backups(archive)) == backups
 
         running.kill()
-        running.wait()
+        # Until its output closes, not only until it ends: on Windows, a virtual environment's Python is a launcher, and
+        # the process it started, which runs the import, can end just after it.
+        running.communicate()
 
         assert import_from_history(archive, later, DJ(), TODAY).performed == 1
         assert ungroup(archive, grouped.recording.id).was_grouped

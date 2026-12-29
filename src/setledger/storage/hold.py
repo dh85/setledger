@@ -27,7 +27,8 @@ def _locked(lock: Path) -> sqlite3.Connection:
         # With no timeout, an archive in use is refused at once.
         connection = sqlite3.connect(lock, timeout=0)
         try:
-            connection.execute("BEGIN EXCLUSIVE")
+            # Not EXCLUSIVE, which another process only starting to lock the file would stop, so both would be refused.
+            connection.execute("BEGIN IMMEDIATE")
             # On a file it can't write to, SQLite only takes a lock that others can share, and doesn't say so.
             if not os.access(lock, os.W_OK):
                 raise StorageError(f"could not lock the archive: {lock} can't be written to")
