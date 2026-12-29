@@ -9,15 +9,8 @@ work, grouped by subject. There's no repository for each table, because storing 
 recordings across most of them, and that must all happen in one transaction or not at all.
 """
 
-from setledger.storage.archive import (
-    Archive,
-    RecordingNotFound,
-    SongNotFound,
-    StorageError,
-    StoredSet,
-    default_path,
-    open_archive,
-)
+from setledger.storage.archive import Archive, StoredSet, open_archive
+from setledger.storage.database import RecordingNotFound, SongNotFound, StorageError, default_path
 
 __all__ = [
     "Archive",

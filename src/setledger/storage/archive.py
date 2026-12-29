@@ -10,18 +10,13 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-import platformdirs
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import (
-    URL,
     ColumnElement,
-    Connection,
     Engine,
-    create_engine,
-    event,
     exists,
     select,
 )
@@ -31,6 +26,14 @@ from sqlalchemy.orm import Session, aliased
 
 from setledger import domain, music_library
 from setledger.domain import NotASet, SetName
+from setledger.storage.database import (
+    RecordingNotFound,
+    SongNotFound,
+    StorageError,
+    archive_engine,
+    default_path,
+    engine_without_foreign_keys,
+)
 from setledger.storage.models import (
     ArtistIdRow,
     ArtistRow,
@@ -61,23 +64,6 @@ class StoredSet:
     given in the provider. None when there's no correction."""
     grouped: tuple[tuple[domain.Recording, domain.Recording], ...]
     """Each new recording grouped automatically into another's song, with the recording it was grouped with."""
-
-
-def default_path() -> Path:
-    """The archive in the user's data folder."""
-    return platformdirs.user_data_path("setledger", ensure_exists=True) / "archive.db"
-
-
-class StorageError(Exception):
-    """The archive can't be opened, for example because the file isn't an archive."""
-
-
-class RecordingNotFound(LookupError):
-    """The archive holds no recording with that identity."""
-
-
-class SongNotFound(LookupError):
-    """The archive holds no song with that identity."""
 
 
 def open_archive(path: Path | None = None) -> Archive:
@@ -111,8 +97,7 @@ def _migrate(archive: Archive, *, existed: bool) -> None:
     known = {revision.revision for revision in script.walk_revisions()}
     # A migration may rebuild a table that others refer to, which drops it. As SQLite advises, foreign keys are off
     # while it runs, on an engine of its own that never turns them on, and checked by hand before it's committed.
-    engine = create_engine(URL.create("sqlite", database=str(archive.path)))
-    event.listen(engine, "begin", _begin)
+    engine = engine_without_foreign_keys(archive.path)
     try:
         with engine.begin() as connection:
             current = MigrationContext.configure(connection).get_current_revision()
@@ -132,29 +117,12 @@ def _migrate(archive: Archive, *, existed: bool) -> None:
         engine.dispose()
 
 
-def _enforce_foreign_keys(connection: sqlite3.Connection, _: object) -> None:
-    # Run as each connection opens, before any transaction: SQLite ignores this pragma inside one.
-    connection.execute("PRAGMA foreign_keys = ON")
-
-
-def _begin(connection: Connection) -> None:
-    """Begin each transaction explicitly.
-
-    Python's sqlite3 only begins a transaction before inserts, updates and deletes, not before a schema change. Without
-    this, a migration stopped part way would leave the tables it had made, and the archive couldn't be opened again.
-    """
-    connection.exec_driver_sql("BEGIN")
-
-
 class Archive:
     """The archive's SQLite database. Close it, or use it as a context manager, when done."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        # Built as a URL object, not as text, so a "?", "#" or "%" in the path stays part of the path.
-        self.engine: Engine = create_engine(URL.create("sqlite", database=str(path)))
-        event.listen(self.engine, "connect", _enforce_foreign_keys)
-        event.listen(self.engine, "begin", _begin)
+        self.engine: Engine = archive_engine(path)
 
     def __enter__(self) -> Self:
         return self
