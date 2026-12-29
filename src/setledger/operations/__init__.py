@@ -3,8 +3,7 @@
 Where only the DJ can decide, an operation asks a structured question and acts on the answer.
 
 This package is the whole interface: nothing outside it imports its modules. Each module owns one capability, and a new
-one gets its own module when work on it starts. importing and queries may import grouping and names, which never import
-them back, and don't import each other.
+one gets its own module when work on it starts. Which may import which is in .importlinter.
 """
 
 from setledger.operations.grouping import (

@@ -20,7 +20,7 @@ Coverage, mutation testing, lint and types are enforced by the checks. These are
 
 ## Spotify (ADR 0005)
 
-- Only `src/setledger/spotify.py` imports `spotipy`. Other code and its tests use `FakeMusicLibrary` (`tests/support.py`).
+- Only `src/setledger/spotify.py` imports `spotipy`, which `uv run lint-imports` checks. Other code and its tests use `FakeMusicLibrary` (`tests/support.py`).
 - A rule the rest of SetLedger relies on goes in `tests/test_music_library_contract.py`, which runs against both adapters. A rule only Spotify has goes in `tests/test_spotify_module.py`.
 - Test the Spotify adapter over HTTP with `responses` and `tests/spotify_json.py`. Never mock `spotipy` objects.
 - No test touches the network, opens a browser, needs credentials or reads the real token cache.

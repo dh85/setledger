@@ -47,7 +47,14 @@ select = [
     "BLE",
     "A",
     "ERA",
+    "INP",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# Scripts and test files, not packages. A folder in src without an __init__.py would escape the rules in .importlinter.
+".claude/hooks/*" = ["INP001"]
+"scripts/*" = ["INP001"]
+"tests/*" = ["INP001"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -64,6 +71,8 @@ filterwarnings = ["error"]
 [tool.coverage.run]
 branch = true
 source = ["setledger"]
+# Alembic loads migrations by path, so coverage would report them as never run. tests/test_storage.py checks them.
+omit = ["src/setledger/migrations/*"]
 
 [tool.coverage.report]
 fail_under = 100
@@ -101,6 +110,7 @@ use_git_change_detection = false
 dev = [
     "deptry==0.25.1",
     "hypothesis>=6.177.4",
+    "import-linter==2.18",
     "mutmut>=3.10.0",
     "pytest>=9.1.1",
     "pytest-cov==7.1.0",

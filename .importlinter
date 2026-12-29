@@ -1,0 +1,104 @@
+# Which code may import which, checked by `uv run lint-imports`. The rules enforce ADR 0005.
+# If one fails, fix the import or ask the maintainer. Don't loosen a rule only to pass.
+# Import Linter reads imports without running the code, so it can't see one made with importlib. Nor does it follow a
+# bare `import setledger` to the modules then used through it: import the module itself.
+# It can't see a folder with no __init__.py either. In src, ruff's INP001 refuses one that holds Python files, but one
+# that holds only packages gets past both.
+
+[importlinter]
+root_package = setledger
+include_external_packages = True
+
+# Each layer imports only from those below it, and modules with | between them don't import each other.
+# The domain depends on nothing. The operations are given a music library, so they never import an adapter such as
+# spotify, and a new adapter goes beside it. cli is above mcp_server because it starts the server.
+# Exhaustive, so a new module fails until it's given a layer here.
+[importlinter:contract:layers]
+name = Each layer imports only from those below it
+type = layers
+containers = setledger
+exhaustive = True
+layers =
+    cli
+    mcp_server
+    now_playing
+    operations | spotify
+    migrations
+    storage | settings | text
+    domain | music_library
+
+# The layers leave out the package's own __init__.py, so code put there would escape them.
+[importlinter:contract:root]
+name = The package's __init__.py imports no SetLedger code
+type = forbidden
+source_modules = setledger
+as_packages = False
+forbidden_modules = setledger.**
+
+# Asking about the archive must never import, sync or regroup anything. Syncing goes above queries when it's built.
+[importlinter:contract:operations]
+name = Queries can't reach the operations that change things
+type = layers
+containers = setledger.operations
+exhaustive = True
+layers =
+    importing
+    grouping | queries
+    names
+
+# The music library is how playlists are read, and will be how they're changed. The archive imports it for its types,
+# so only a direct import counts.
+[importlinter:contract:queries]
+name = Queries don't use the music library
+type = forbidden
+source_modules = setledger.operations.queries
+forbidden_modules = setledger.music_library
+allow_indirect_imports = True
+
+# A migration must go on doing what it did when it was written, whatever the code has become since.
+[importlinter:contract:revisions]
+name = Migrations import no SetLedger code
+type = forbidden
+source_modules = setledger.migrations.versions
+forbidden_modules = setledger.*
+
+# Only an adapter imports its client library. requests is there for the errors spotipy lets through.
+[importlinter:contract:spotify-libraries]
+name = Only the Spotify adapter imports its libraries
+type = protected
+protected_modules =
+    spotipy
+    requests
+allowed_importers = setledger.spotify
+
+# How the archive is stored is storage's business.
+[importlinter:contract:database-libraries]
+name = Only storage and migrations import the database's libraries
+type = protected
+protected_modules =
+    sqlalchemy
+    alembic
+    sqlite3
+allowed_importers =
+    setledger.storage
+    setledger.migrations
+
+# The rest of SetLedger serves the terminal too, so it knows nothing of MCP.
+[importlinter:contract:mcp-library]
+name = Only the MCP server imports the MCP SDK
+type = protected
+protected_modules = mcp
+allowed_importers = setledger.mcp_server
+
+# The rules above keep the domain from the other libraries. platformdirs has no one owner, so it needs its own.
+[importlinter:contract:domain-libraries]
+name = The domain doesn't look for the user's folders
+type = forbidden
+source_modules = setledger.domain
+forbidden_modules = platformdirs
+
+# The layers rule out cycles between layers. This finds those within a package too.
+[importlinter:contract:cycles]
+name = No import cycles
+type = acyclic_siblings
+ancestors = setledger
