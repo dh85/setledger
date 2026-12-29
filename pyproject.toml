@@ -87,6 +87,7 @@ timeout_multiplier = 5.0
 # retests every mutant: the test helpers and the migrations, which are Python files mutmut doesn't mutate, mise.toml,
 # which picks the Python version, and the files it watches itself, such as pyproject.toml, uv.lock and conftest.py.
 # With --changed, a change to pyproject.toml or uv.lock waits for the next --pull-request run.
+# .github/workflows/mutants.yml lists all of these too, to refresh main's results when one changes: keep them the same.
 on_dependency_change = "rerun"
 cache_invalidation_files = ["tests/support.py", "tests/spotify_json.py", "src/setledger/migrations/*", "mise.toml"]
 # By content, not by git: git compares with the last full run's commit, so an uncommitted edit to one of these would

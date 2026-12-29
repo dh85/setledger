@@ -39,9 +39,11 @@ There are three mutation runs:
 
 - **While working**, `scripts/mutants.py --changed` gives quick feedback. It retests only the mutants of what changed since the last run, and leaves a change to `pyproject.toml` or `uv.lock` for the next one.
 - **Before opening a PR, and after every later commit**, `--pull-request` is the run a PR's CI does. It too retests only what changed, but a change to `pyproject.toml` or `uv.lock` retests every mutant.
-- **Every night**, CI runs every mutant on `main`.
+- **Every night**, CI runs every mutant on `main`. It also does so after a merge that changes a file that makes the next PR retest every mutant, such as `uv.lock` or `tests/support.py`.
 
-A change to one function can let another function's mutant survive, which only the nightly run finds. When it fails, fix `main` first. The first run on a machine has nothing to start from, so it runs every mutant.
+A PR that changes only Markdown and YAML skips the mutation run on CI, unless it changes `mutants.yml`.
+
+A change to one function can let another function's mutant survive, which only a full run on `main` finds. When it fails, fix `main` first. The first run on a machine has nothing to start from, so it runs every mutant.
 
 ## Agent skills
 
