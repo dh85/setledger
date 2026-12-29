@@ -2,6 +2,10 @@ name: Mutation tests
 
 on:
   pull_request:
+  # On main too, so each pull request starts from main's record of which tests killed which mutants: a pull request
+  # can read its base branch's caches, but not another pull request's.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -19,4 +23,16 @@ jobs:
           version: "0.14.0"
           python-version: "3.15"
       - run: uv sync --locked
+      # Which tests killed each function's mutants last time, so they're tried first (tests/mutation_runs.py).
+      # It changes only the order tests run in, so an old or wrong one can make a run slower but never change a result.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mutant-killers.tsv
+          key: mutant-killers-${{ github.run_id }}
+          restore-keys: mutant-killers-
       - run: uv run python scripts/mutants.py
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && hashFiles('.mutant-killers.tsv') != ''
+        with:
+          path: .mutant-killers.tsv
+          key: mutant-killers-${{ github.run_id }}-${{ github.run_attempt }}

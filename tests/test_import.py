@@ -136,8 +136,8 @@ class DJ:
 
 
 @pytest.fixture
-def archive(tmp_path: Path) -> Iterator[Archive]:
-    with open_archive(tmp_path / "archive.db") as opened:
+def archive(new_archive: Path) -> Iterator[Archive]:
+    with open_archive(new_archive) as opened:
         yield opened
 
 

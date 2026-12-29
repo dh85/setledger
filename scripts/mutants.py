@@ -1,8 +1,16 @@
 """Run every mutation test from a clean start, and fail on any mutant that isn't caught or known to be harmless.
 
-mutmut can reuse out-of-date results, for example after a change to tests/support.py, so this always deletes them.
+mutmut keeps a mutant's result until its own function changes, but a change to one function can let a mutant of
+another survive, so this deletes the results first. With --changed it keeps them, and mutmut retests only the mutants
+of functions that changed since, or every mutant when a file it can't track changed (see pyproject.toml). That's
+quick feedback while working, not the check: only a full run finds a mutant another function's change let survive.
+
+Either way it keeps .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
+(see tests/mutation_runs.py). That changes only the order tests run in, never a mutant's result.
 """
 
+import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -13,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HARMLESS = ROOT / "tests" / "harmless_mutants.toml"
+KILLERS = ROOT / ".mutant-killers.tsv"
+KILLS = ROOT / "mutants" / "kills.tsv"
 CAUGHT = {"killed", "timeout"}
 
 # The lines a mutant removes and the lines it puts in their place.
@@ -21,7 +31,11 @@ type Change = tuple[str, str]
 
 def mutmut(*arguments: str) -> str:
     command = [sys.executable, "-m", "mutmut", *arguments]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
+    # The variables are inherited by mutmut's test processes, where tests/mutation_runs.py reads them.
+    environment = os.environ | {"SETLEDGER_MUTANT_KILLS": str(KILLS)}
+    if KILLERS.exists():
+        environment["SETLEDGER_MUTANT_KILLERS"] = str(KILLERS)
+    result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, check=False)
     if result.returncode:
         raise SystemExit(f"mutmut {arguments[0]} failed:\n{(result.stdout + result.stderr)[-4000:]}")
     return result.stdout
@@ -40,8 +54,22 @@ def harmless_changes() -> set[Change]:
 
 
 def main() -> int:
-    shutil.rmtree(ROOT / "mutants", ignore_errors=True)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--changed",
+        action="store_true",
+        help="keep the last run's results and retest only what changed since: quicker, but not the check",
+    )
+    changed = parser.parse_args().changed
+    if not changed:
+        shutil.rmtree(ROOT / "mutants", ignore_errors=True)
     mutmut("run")
+    # A mutant's run stopped for taking too long leaves its temporary folder behind (see tests/mutation_runs.py).
+    shutil.rmtree(ROOT / "mutants" / "tmp", ignore_errors=True)
+    # Under --changed, kills.tsv keeps the earlier runs' kills too, so it grows until the next full run. That only
+    # weights the order tests run in towards tests that have killed more.
+    if KILLS.exists():
+        shutil.copyfile(KILLS, KILLERS)
 
     lines = [line.strip() for line in mutmut("results", "--all", "true").splitlines() if ": " in line]
     results = dict(line.rsplit(": ", 1) for line in lines)
@@ -65,6 +93,8 @@ def main() -> int:
         print(f"\nNo longer needed in {HARMLESS.relative_to(ROOT)}:\n- {before}\n+ {after}")
     if not failed:
         print(f"Every mutant was caught, apart from {len(missed)} known to be harmless.")
+    if changed:
+        print("Only what changed was retested. Run this without --changed before opening a pull request.")
     return int(failed)
 
 

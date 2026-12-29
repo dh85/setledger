@@ -106,6 +106,8 @@ The old command, `spotify-playlist <playlist>`, still works for now. It prints t
 
 Changes follow the workflow in [AGENTS.md](AGENTS.md): an issue, a branch, tests first, a review, and every check passing before the PR is merged. AGENTS.md lists the checks.
 
+The mutation run, `uv run python scripts/mutants.py`, is one of the checks. While working, `uv run python scripts/mutants.py --changed` is quicker: it keeps the last run's results and retests only the mutants of functions that changed since. A change to one function can let another function's mutant survive, which only the full run finds, so run it without `--changed` before opening a PR.
+
 With [Claude Code](https://claude.com/claude-code), install the skills the workflow uses once per machine:
 
 ```sh
