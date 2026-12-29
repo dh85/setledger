@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session
 
 from setledger import domain
 from setledger.domain import NotASet, SetName
-from setledger.storage import catalogue, sets
+from setledger.storage import backups, catalogue, sets
 from setledger.storage import names as known_names
+from setledger.storage.backups import Backup
 from setledger.storage.database import StorageError, archive_engine
 
 
@@ -34,6 +35,10 @@ class ArchiveReader:
                 yield session
         except DatabaseError as error:
             raise StorageError(f"could not use the archive {self.path}: {error.orig}") from error
+
+    def backups(self) -> list[Backup]:
+        """The archive's backups, newest first."""
+        return backups.backups(self.path)
 
     def venue_names(self) -> set[str]:
         """Every standard venue name."""

@@ -14,6 +14,7 @@ one that changes the archive.
 """
 
 from setledger.storage.archive import Archive, open_archive
+from setledger.storage.backups import Backup
 from setledger.storage.database import ArchiveInUse, RecordingNotFound, SongNotFound, StorageError, default_path
 from setledger.storage.reader import ArchiveReader
 from setledger.storage.sets import StoredSet
@@ -22,6 +23,7 @@ __all__ = [
     "Archive",
     "ArchiveInUse",
     "ArchiveReader",
+    "Backup",
     "RecordingNotFound",
     "SongNotFound",
     "StorageError",

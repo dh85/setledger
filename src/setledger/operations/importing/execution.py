@@ -33,7 +33,7 @@ def import_from_history(
 
     The DJ confirms new venue names before any set is stored. A set or playlist the archive already holds is left as it
     is. Progress is told of each set playlist just before it's read, and of near-misses just before the first is asked.
-    While another import or ungrouping runs on the archive, it's refused with ArchiveInUse.
+    While another import, an ungrouping or a restore runs on the archive, it's refused with ArchiveInUse.
     """
     with archive.hold():
         archive.backup()

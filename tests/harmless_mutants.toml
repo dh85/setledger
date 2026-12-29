@@ -63,3 +63,23 @@ changes = [
         "return await super().call_tool(name, arguments, )",
     ],
 ]
+
+[[harmless]]
+reason = """Only check_restorable leaves back_up_first out, for its copy of a backup in a temporary folder. Backing \
+that up first would put another copy in the same folder, which is deleted as soon as the check is done."""
+changes = [
+    [
+        "def _migrate(path: Path, called: str, *, back_up_first: bool = False) -> None:",
+        "def _migrate(path: Path, called: str, *, back_up_first: bool = True) -> None:",
+    ],
+]
+
+[[harmless]]
+reason = """A restore gives up waiting for the archive once some seconds have passed. The two differ only when a try \
+ends at exactly that instant of the clock, and then only by whether there's one more try, a quarter of a second later."""
+changes = [
+    [
+        "if time.monotonic() > give_up:",
+        "if time.monotonic() >= give_up:",
+    ],
+]

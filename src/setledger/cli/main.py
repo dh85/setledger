@@ -3,14 +3,22 @@
 import argparse
 import sys
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 from typing import NoReturn
 
 from setledger.cli.questions import NoAnswer, TerminalAsker, choice
 from setledger.cli.reporting import reading_line, stopped_at, summary_lines
 from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
 from setledger.now_playing import now_playing_line
-from setledger.operations import AskingNearMisses, Reading, import_from_history, recordings_of_its_song, ungroup
+from setledger.operations import (
+    AskingNearMisses,
+    Reading,
+    backups,
+    import_from_history,
+    recordings_of_its_song,
+    restore,
+    ungroup,
+)
 from setledger.spotify import connect
 from setledger.storage import RecordingNotFound, StorageError, open_archive
 from setledger.text import recording_text
@@ -27,6 +35,7 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
     commands.add_parser("import", help="import your set playlists into the archive")
     ungrouping = commands.add_parser("ungroup", help="undo a grouping, making a recording its own song")
     ungrouping.add_argument("recording", type=int, help="the recording's number, as the import's summary gives it")
+    restoring = commands.add_parser("restore", help="put back a backup of the archive")
     commands.add_parser("mcp", help="run the MCP server, for Claude Desktop or Claude Code to start")
     arguments = parser.parse_args(argv)
     if arguments.command == "import":
@@ -34,6 +43,9 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
         return
     if arguments.command == "ungroup":
         _ungroup(ungrouping, arguments.recording)
+        return
+    if arguments.command == "restore":
+        _restore(restoring)
         return
     if arguments.command == "mcp":
         # Imported only here: the MCP SDK takes as long to import as all the rest, which every other command would wait for.
@@ -81,6 +93,48 @@ def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:
     except KeyboardInterrupt:
         command.exit(130, f"{command.prog}: error: stopped, so nothing changed\n")
     print(f'"{recording_text(found)}" is its own song now, and won\'t be grouped with that song again.')
+
+
+def _restore(command: argparse.ArgumentParser) -> None:
+    """`setledger restore`: it undoes everything since the backup chosen, so the DJ confirms it first."""
+    try:
+        with open_archive() as archive:
+            found = backups(archive)
+            if not found:
+                print("The archive has no backups to restore.")
+                return
+            print("Backups of the archive, by when each was made:")
+            for number, backup in enumerate(found, start=1):
+                # With its file's name, which says when in UTC, not on the DJ's own clock.
+                print(f"  {number}. {_written_time(backup.made)} ({backup.path.name})")
+            chosen = choice(
+                "Which one do you want to restore? Its number: ",
+                {str(number): backup for number, backup in enumerate(found, start=1)},
+            )
+            made = _written_time(chosen.made)
+            prompt = (
+                f"Restore the backup made at {made}? Everything since then is undone. "
+                "The archive is backed up first. [y/n] "
+            )
+            if not choice(prompt, {"y": True, "n": False}):
+                print("Nothing was restored, so the archive is unchanged.")
+                return
+            restore(archive, chosen)
+    except StorageError as error:
+        command.exit(1, f"{command.prog}: error: {error}\n")
+    except NoAnswer:
+        command.exit(1, f"{command.prog}: error: no answer, so nothing changed\n")
+    except KeyboardInterrupt:
+        command.exit(130, f"{command.prog}: error: stopped, so nothing changed\n")
+    print(
+        f"Restored the backup made at {made}. The archive as it was before is now the newest backup. "
+        "The next import picks up any later sets again."
+    )
+
+
+def _written_time(made: datetime) -> str:
+    """A time on the DJ's own clock."""
+    return f"{made.astimezone():%Y.%m.%d %H:%M:%S}"
 
 
 def _import(command: argparse.ArgumentParser, library: MusicLibrary | None) -> None:
