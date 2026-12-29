@@ -83,9 +83,9 @@ pytest_add_cli_args = ["-n", "0", "-p", "no:randomly", "-W", "default"]
 # still allows a mutant's tests several times what they take when nothing is wrong.
 timeout_multiplier = 5.0
 # For `scripts/mutants.py --pull-request` and `--changed`, which keep the last run's results and retest only the
-# mutants of functions that changed. mutmut can't see what other files do to a result, so any of these changing retests every mutant:
-# the test helpers and the migrations, which are Python files mutmut doesn't mutate, mise.toml, which picks the
-# Python version, and the files it watches itself, such as pyproject.toml, uv.lock and conftest.py.
+# mutants of functions that changed. mutmut can't see what other files do to a result, so any of these changing
+# retests every mutant: the test helpers and the migrations, which are Python files mutmut doesn't mutate, mise.toml,
+# which picks the Python version, and the files it watches itself, such as pyproject.toml, uv.lock and conftest.py.
 # With --changed, a change to pyproject.toml or uv.lock waits for the next --pull-request run.
 on_dependency_change = "rerun"
 cache_invalidation_files = ["tests/support.py", "tests/spotify_json.py", "src/setledger/migrations/*", "mise.toml"]

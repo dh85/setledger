@@ -37,8 +37,8 @@ jobs:
           key: mutant-killers-${{ github.run_id }}
           restore-keys: mutant-killers-
       # The results of main's last full run that passed. A pull request can read its base branch's caches. With none,
-      # for example once GitHub has evicted them, --pull-request runs every mutant. They're kept by uv.lock, so a change of
-      # mutmut, which might read another version's results wrongly, starts afresh.
+      # for example once GitHub has evicted them, --pull-request runs every mutant. They're kept by uv.lock, so a
+      # change of mutmut, which might read another version's results wrongly, starts afresh.
       - if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

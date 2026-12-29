@@ -135,7 +135,7 @@ def leave_settings_for_later(stats: Path) -> None:
 
     mutmut notices by itself when its own settings in pyproject.toml change, and still retests what they affect.
     """
-    # Only the first time: after that, the hashes mutmut holds are those it was told to take.
+    # Only when there's no note yet: with one, the hashes mutmut holds are those it was told to take.
     if not UNTESTED.exists():
         before = tested_with(stats)
         UNTESTED.write_text(json.dumps({name: before.get(name, "") for name in MUTATION_SETTINGS}), encoding="utf-8")
@@ -171,11 +171,12 @@ def main() -> int:
     # Taken before the run, so a file edited while it runs counts as changed next time.
     sources = source_digests()
     # Say why every mutant was retested, when a file mutmut can't track changed, since that run takes minutes.
-    for line in mutmut("run").splitlines():
-        if "rerunning all mutants" in line:
-            print(line.strip())
-    # Only now: a --pull-request run stopped part way must test the changes again.
-    if options.pull_request:
+    retested_all = [line.strip() for line in mutmut("run").splitlines() if "rerunning all mutants" in line]
+    for line in retested_all:
+        print(line)
+    # Only now: a run stopped part way must test the changes again. A --changed run that retested every mutant, because
+    # another file mutmut can't track changed, has tested these changes too.
+    if options.pull_request or retested_all:
         UNTESTED.unlink(missing_ok=True)
     # A mutant's run stopped for taking too long leaves its temporary folder behind (see tests/mutation_runs.py).
     shutil.rmtree(ROOT / "mutants" / "tmp", ignore_errors=True)
