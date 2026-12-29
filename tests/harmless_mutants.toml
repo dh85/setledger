@@ -46,7 +46,9 @@ changes = [
 [[harmless]]
 reason = """Grouping only compares recordings that share artists, or a lead artist for near-misses, so it needn't \
 compare every two recordings in the archive. same_song_automatically and near_miss check the artists themselves, so \
-comparing every two finds the same songs and near-misses, only more slowly."""
+comparing every two groups the same songs and asks about the same pairs of songs, only more slowly. A near-miss \
+between two songs may then be shown by another pair of their recordings, but the DJ is asked the same question \
+about the same two songs, and their answer is kept the same way."""
 changes = [
     [
         "earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])",

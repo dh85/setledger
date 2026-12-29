@@ -626,9 +626,9 @@ def import_from_history(
         return batch
 
     batch = next_batch()
-    if batch:
-        progress(AskingNearMisses(summary()))
     while batch:
+        # Told before every batch, so a stop at any batch reports the near-misses overruled before it.
+        progress(AskingNearMisses(summary()))
         answers = tuple(ask.resolve_near_misses(NearMisses(tuple(batch))))
         if len(answers) != len(batch):
             raise ValueError(f"{len(answers)} answers for {len(batch)} near-misses")

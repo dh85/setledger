@@ -2141,18 +2141,20 @@ def test_a_near_miss_answered_for_a_recording_merged_into_another_is_not_asked_a
     assert again.asked_near_misses == []
 
 
-def test_tells_once_that_it_is_asking_about_near_misses_after_reading_every_set_playlist(archive: Archive) -> None:
+def test_tells_before_each_batch_of_near_misses_after_reading_every_set_playlist(archive: Archive) -> None:
     titles = ["Anthem", *(f"Anthem {number}" for number in range(1, 12))]
     library = FakeMusicLibrary()
     for number, title in enumerate(titles, 1):
         library.add(set_playlist(f"DD Rock 2025.02.{number:02}"), [made_up_track(title, "Artist A")])
     reported: list[Reading | AskingNearMisses] = []
+    dj = DJ()
 
-    import_from_history(archive, library, DJ(), TODAY, progress=reported.append)
+    import_from_history(archive, library, dj, TODAY, progress=reported.append)
 
     asking = [now for now in reported if isinstance(now, AskingNearMisses)]
-    assert reported[-1:] == asking
-    assert [now.so_far.performed for now in asking] == [12]
+    assert reported[-len(asking) :] == asking
+    assert len(asking) == len(dj.asked_near_misses) > 1
+    assert {now.so_far.performed for now in asking} == {12}
 
 
 def _local_file(title: str) -> Track:
@@ -2358,6 +2360,33 @@ def test_a_near_miss_said_to_be_one_song_that_other_answers_keep_apart_is_listed
     anthem, demo, instrumental = _song_recordings(archive)
     assert anthem.song == demo.song != instrumental.song
     assert [(pair.first.title, pair.second.title) for pair in summary.overruled] == [
+        ("Anthem", "Anthem (Instrumental)")
+    ]
+
+
+def test_a_near_miss_overruled_in_an_earlier_batch_is_in_what_is_told_before_the_next(archive: Archive) -> None:
+    # Ctrl-C at a later batch prints what was told last, so the DJ still hears about the near-miss overruled before it.
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem - Demo", "Artist A")]),
+        ("DD Rock 2025.01.21", [made_up_track("Anthem (Instrumental)", "Artist A")]),
+    )
+    for number in range(1, 13):
+        library.add(set_playlist(f"DD Rock 2025.02.{number:02}"), [made_up_track(f"Ballad {number}", "Artist B")])
+    dj = DJ(
+        near_misses={
+            frozenset({"Anthem", "Anthem - Demo"}): True,
+            frozenset({"Anthem - Demo", "Anthem (Instrumental)"}): False,
+            frozenset({"Anthem", "Anthem (Instrumental)"}): True,
+        }
+    )
+    reported: list[Reading | AskingNearMisses] = []
+
+    import_from_history(archive, library, dj, TODAY, progress=reported.append)
+
+    asking = [now for now in reported if isinstance(now, AskingNearMisses)]
+    assert len(asking) == len(dj.asked_near_misses) > 1
+    assert [(pair.first.title, pair.second.title) for pair in asking[-1].so_far.overruled] == [
         ("Anthem", "Anthem (Instrumental)")
     ]
 
