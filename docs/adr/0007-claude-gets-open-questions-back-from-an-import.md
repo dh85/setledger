@@ -4,7 +4,7 @@ An import or sync asks questions only the DJ can answer. Through Claude, no call
 
 ## Considered Options
 
-- **MCP elicitation**, where the server asks the DJ directly through a form, so Claude can't answer for them. [Claude Code supports it](https://code.claude.com/docs/en/mcp). For Claude Desktop, the DJ's main client, there were only user reports in December 2026, not Anthropic's documentation. They disagreed on support ([one says yes](https://github.com/anthropics/claude-code/issues/112451), [another no](https://www.elicitly.ai/docs/elicitation/support-matrix/)), and said it [ends a call after about four minutes](https://claudeissues.com/issue/44032-bug-claude-desktop-mcp-tool-calls-silently-timeout-after-4min-on-windows-affects), which waiting for the DJ could use up. Rejected for now.
+- **MCP elicitation**, where the server asks the DJ directly through a form, so Claude can't answer for them. [Claude Code supports it](https://code.claude.com/docs/en/mcp). For Claude Desktop, the DJ's main client, there were only user reports in December 2026, not Anthropic's documentation. They disagreed on support ([one says the Chat tab has it but the Code tab doesn't](https://github.com/anthropics/claude-code/issues/112451), [another that Desktop doesn't](https://www.elicitly.ai/docs/elicitation/support-matrix/)), and said it [ends a call after about four minutes](https://github.com/anthropics/claude-code/issues/44032), which waiting for the DJ could use up. Rejected for now.
 - **A paused import held in the server's memory**, which carries on from where it stopped. It would ask in the terminal's order and read each playlist once, but it's lost whenever Claude restarts the server. Rejected.
 
 ## Consequences
@@ -13,5 +13,5 @@ An import or sync asks questions only the DJ can answer. Through Claude, no call
 - An answer counts only for the question exactly as it was asked. If the playlist has changed since, the answer is refused and the new question asked.
 - Every question needs a "later" answer. It leaves the set out, or, for a near-miss, leaves the two songs separate.
 - Questions can come in two or three rounds, and a set with an open question is read from the provider again.
-- Questions and summaries send playlist names to Anthropic through the conversation, as well as song titles and artists. The maintainer accepted this (ADR 0003).
+- Questions and summaries send playlist names to Anthropic through the conversation, as well as song and episode titles and artists. The maintainer accepted this (ADR 0003).
 - The terminal still asks each question as it comes up and waits for the answer.

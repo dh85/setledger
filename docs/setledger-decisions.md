@@ -69,7 +69,7 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
 31. **The DJ challenges and refines the suggestion with the AI** until it's settled. Every revision is checked against the rules again.
 32. **SetLedger creates the settled set as a playlist in Spotify,** where the DJ reviews it and fixes anything wrong. SetLedger picks up those fixes and saves them.
 
-Song titles, artists, playlist names and the DJ's play history reach Anthropic through the DJ's Claude conversation, whether planning, importing or syncing. The maintainer accepted this (ADR 0003).
+Song and episode titles, artists, playlist names and the DJ's play history reach Anthropic through the DJ's Claude conversation, whether planning, importing or syncing. The maintainer accepted this (ADR 0003).
 
 ## Mainstream and deep cuts
 
