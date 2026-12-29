@@ -33,23 +33,25 @@ def import_from_history(
 
     The DJ confirms new venue names before any set is stored. A set or playlist the archive already holds is left as it
     is. Progress is told of each set playlist just before it's read, and of near-misses just before the first is asked.
+    While another import or ungrouping runs on the archive, it's refused with ArchiveInUse.
     """
-    archive.backup()
-    plan = plan_import(archive, library, ask)
-    # Recordings archived before songs, or before a change to how they're grouped, are grouped as a new one would be.
-    grouped = [Grouped(recording, with_recording) for recording, with_recording in archive.group_songs()]
-    run = _ImportRun(archive, library, ask, today, plan, grouped)
-    for number, (name, playlist) in enumerate(plan.sets, start=1):
-        progress(Reading(number, len(plan.sets), playlist.name, run.summary()))
-        run.read_set(name, playlist)
-    # Asked once every set is read, so every recording is known.
-    near_misses = NearMissQueue(archive)
-    while batch := near_misses.next_batch():
-        # Told before every batch, so a stop at any batch reports the near-misses overruled before it.
-        progress(AskingNearMisses(run.summary()))
-        run.overruled.extend(near_misses.answer(batch, ask.resolve_near_misses(NearMisses(tuple(batch)))))
-        run.near_misses_for_later = len(near_misses.later_songs)
-    return run.summary()
+    with archive.hold():
+        archive.backup()
+        plan = plan_import(archive, library, ask)
+        # Recordings archived before songs, or before a change to how they're grouped, are grouped as a new one would be.
+        grouped = [Grouped(recording, with_recording) for recording, with_recording in archive.group_songs()]
+        run = _ImportRun(archive, library, ask, today, plan, grouped)
+        for number, (name, playlist) in enumerate(plan.sets, start=1):
+            progress(Reading(number, len(plan.sets), playlist.name, run.summary()))
+            run.read_set(name, playlist)
+        # Asked once every set is read, so every recording is known.
+        near_misses = NearMissQueue(archive)
+        while batch := near_misses.next_batch():
+            # Told before every batch, so a stop at any batch reports the near-misses overruled before it.
+            progress(AskingNearMisses(run.summary()))
+            run.overruled.extend(near_misses.answer(batch, ask.resolve_near_misses(NearMisses(tuple(batch)))))
+            run.near_misses_for_later = len(near_misses.later_songs)
+        return run.summary()
 
 
 class _ImportRun:

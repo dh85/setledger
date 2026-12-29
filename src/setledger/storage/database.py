@@ -16,6 +16,10 @@ class StorageError(Exception):
     """The archive can't be opened, for example because the file isn't an archive."""
 
 
+class ArchiveInUse(StorageError):
+    """Another import or ungrouping is changing the archive, so this one is refused."""
+
+
 class RecordingNotFound(LookupError):
     """The archive holds no recording with that identity."""
 

@@ -1,6 +1,7 @@
 """The archive: its public interface, and opening it."""
 
 from collections.abc import Iterable, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -13,6 +14,7 @@ from setledger.domain import NotASet, SetName
 from setledger.storage import backups, catalogue, sets
 from setledger.storage import names as known_names
 from setledger.storage.database import StorageError, default_path
+from setledger.storage.hold import hold
 from setledger.storage.migrate import migrate
 from setledger.storage.reader import ArchiveReader
 from setledger.storage.sets import StoredSet
@@ -56,6 +58,12 @@ class Archive(ArchiveReader):
 
     def close(self) -> None:
         self.engine.dispose()
+
+    def hold(self) -> AbstractContextManager[None]:
+        """Hold the archive while an operation changes it: until then, a second hold on it, in this process or another,
+        is refused at once with ArchiveInUse. Reading the archive needs no hold.
+        """
+        return hold(self.path)
 
     def backup(self) -> Path:
         """Copy the archive, with SQLite's backup function, into the backups folder beside it.

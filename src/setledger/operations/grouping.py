@@ -115,11 +115,13 @@ def ungroup(archive: Archive, recording: int) -> Ungrouped:
     """Undo a grouping: make the recording its own song, never to be grouped again with the song it was in.
 
     The archive is backed up first, since nothing else undoes it, unless the recording is its own song already. A
-    recording the archive doesn't hold is refused with RecordingNotFound.
+    recording the archive doesn't hold is refused with RecordingNotFound. While an import or another ungrouping runs on
+    the archive, it's refused with ArchiveInUse.
     """
-    if archive.recordings_of_its_song(recording)[1]:
-        archive.backup()
-    return Ungrouped(*archive.ungroup(recording))
+    with archive.hold():
+        if archive.recordings_of_its_song(recording)[1]:
+            archive.backup()
+        return Ungrouped(*archive.ungroup(recording))
 
 
 def link_local_file(archive: Archive, recording: int, song: int) -> None:

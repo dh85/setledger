@@ -4,11 +4,13 @@ import contextlib
 import errno
 import io
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 import time
 import webbrowser
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -44,7 +46,9 @@ from setledger.operations import (
     SongTwice,
     ThemeSpelling,
     VenueSpelling,
+    import_from_history,
 )
+from setledger.storage import open_archive
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
 needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
@@ -368,3 +372,44 @@ def archive_from_before_songs(database: Path) -> None:
             [(0, 1), (1, 2), (2, 3)],
         )
         connection.commit()
+
+
+@contextlib.contextmanager
+def import_running_in_another_process(database: Path) -> Generator[subprocess.Popen[str]]:
+    """An import into the archive, in a process of its own, that has stored a set and is reading the next playlist.
+
+    It goes no further, and is killed at the end if the test hasn't killed it already.
+    """
+    script = "import sys, support; support.import_that_never_finishes(sys.argv[1])"
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(database)],
+        # Kept open, so the import waits until it's killed.
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)},
+    ) as running:
+        try:
+            assert running.stdout is not None
+            assert running.stdout.readline() == "reading\n"
+            yield running
+        finally:
+            running.kill()
+
+
+def import_that_never_finishes(database: str) -> None:
+    """What import_running_in_another_process runs there. It says when it's reading the second playlist."""
+
+    class NeverRead(FakeMusicLibrary):
+        def items(self, playlist: str) -> list[Item]:
+            if playlist == second.id:
+                print("reading", flush=True)
+                sys.stdin.read()
+            return super().items(playlist)
+
+    second = set_playlist("Peaches & Cream 2025.02.02")
+    library = NeverRead()
+    library.add(set_playlist("Peaches & Cream 2025.02.01"), [made_up_track("Stored Song", "Artist D")])
+    library.add(second, [made_up_track("Unread Song", "Artist D")])
+    with open_archive(Path(database)) as archive:
+        import_from_history(archive, library, DJ(), date(2026, 12, 28))

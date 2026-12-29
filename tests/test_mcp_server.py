@@ -17,7 +17,7 @@ import platformdirs
 import pytest
 from mcp import Client
 from mcp.types import CallToolResult, TextContent, Tool
-from support import DJ, FakeMusicLibrary, made_up_track, set_playlist
+from support import DJ, FakeMusicLibrary, import_running_in_another_process, made_up_track, set_playlist
 
 from setledger.cli.main import main
 from setledger.mcp_server import make_server
@@ -514,3 +514,15 @@ def test_the_mcp_command_serves_the_tools_over_stdin_and_stdout(monkeypatch: pyt
         "play_counts",
         "rediscoveries",
     }
+
+
+@pytest.mark.usefixtures("archived")
+def test_sets_are_listed_and_shown_while_an_import_runs() -> None:
+    with import_running_in_another_process(default_path()):
+        listed = _call("list_sets", venue="Peaches & Cream").structured_content
+        shown = _call("show_set", venue="DD Rock", set_date="2025-11-07").structured_content
+
+    assert listed is not None
+    assert [found["set_date"] for found in listed["sets"]] == ["2025-02-01"]
+    assert shown is not None
+    assert [track["title"] for track in shown["tracks"]] == ["Other"]
