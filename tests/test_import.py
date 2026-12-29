@@ -2153,6 +2153,20 @@ def test_near_misses_settled_by_an_earlier_batch_are_not_asked(archive: Archive)
     assert last.first.song == _song_recordings(archive)[0].song
 
 
+def test_a_near_miss_between_songs_an_earlier_batch_kept_apart_is_not_asked(archive: Archive) -> None:
+    # The first batch asks about Anthem with each of Anthem 1 to 10: all one song but the last, which is so kept apart
+    # from the rest too.
+    titles = ["Anthem", *(f"Anthem {number}" for number in range(1, 11))]
+    library = FakeMusicLibrary()
+    for number, title in enumerate(titles, 1):
+        library.add(set_playlist(f"DD Rock 2025.02.{number:02}"), [made_up_track(title, "Artist A")])
+    dj = DJ(near_misses={frozenset(pair): "Anthem 10" not in pair for pair in itertools.combinations(titles, 2)})
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_pairs() == [frozenset({"Anthem", title}) for title in titles[1:]]
+
+
 def test_a_near_miss_shows_each_recording_with_its_details(archive: Archive) -> None:
     single = dataclasses.replace(made_up_track("Anthem", "Artist A"), isrc="GBAAA2500001", duration_ms=201000)
     demo = dataclasses.replace(made_up_track("Anthem - Demo", "Artist A"), release_date="1999-05")

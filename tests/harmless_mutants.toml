@@ -2,44 +2,11 @@
 # An entry is the code before and after the change. Check that the reason still holds before adding or keeping one.
 
 [[harmless]]
-reason = "SQLite reads keywords and pragma names whatever their case, so foreign keys are enforced either way."
-changes = [
-    ['connection.execute("PRAGMA foreign_keys = ON")', 'connection.execute("pragma foreign_keys = on")'],
-    ['connection.execute("PRAGMA foreign_keys = ON")', 'connection.execute("PRAGMA FOREIGN_KEYS = ON")'],
-]
-
-[[harmless]]
-reason = "Alembic keeps its options in a ConfigParser, which ignores the case of option names."
-changes = [
-    [
-        'config.set_main_option("script_location", str(_MIGRATIONS))',
-        'config.set_main_option("SCRIPT_LOCATION", str(_MIGRATIONS))',
-    ],
-]
-
-[[harmless]]
-reason = "SQLite reads keywords whatever their case, so a transaction begins either way."
-changes = [['connection.exec_driver_sql("BEGIN")', 'connection.exec_driver_sql("begin")']]
-
-[[harmless]]
 reason = "Archive.remember_odd_names writes an answer's venue and set date together, so both are None or neither is."
 changes = [
     [
         "if row.venue is None or row.set_date is None:",
         "if row.venue is None and row.set_date is None:",
-    ],
-]
-
-[[harmless]]
-reason = "SQLite reads pragma names whatever their case, so the migration's foreign keys are checked either way."
-changes = [
-    [
-        'if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:',
-        'if connection.exec_driver_sql("pragma foreign_key_check").first() is not None:',
-    ],
-    [
-        'if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:',
-        'if connection.exec_driver_sql("PRAGMA FOREIGN_KEY_CHECK").first() is not None:',
     ],
 ]
 

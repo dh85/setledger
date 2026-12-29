@@ -4,6 +4,7 @@ Where only the DJ can decide, an operation asks a structured question and acts o
 """
 
 import dataclasses
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -360,33 +361,151 @@ def import_from_history(
     is. Progress is told of each set playlist just before it's read, and of near-misses just before the first is asked.
     """
     archive.backup()
+    plan = _plan_import(archive, library, ask)
+    # Recordings archived before songs, or before a change to how they're grouped, are grouped as a new one would be.
+    grouped = [Grouped(recording, with_recording) for recording, with_recording in archive.group_songs()]
+    run = _ImportRun(archive, library, ask, today, plan, grouped)
+    for number, (name, playlist) in enumerate(plan.sets, start=1):
+        progress(Reading(number, len(plan.sets), playlist.name, run.summary()))
+        run.read_set(name, playlist)
+    # Asked once every set is read, so every recording is known.
+    near_misses = _NearMissQueue(archive)
+    while batch := near_misses.next_batch():
+        # Told before every batch, so a stop at any batch reports the near-misses overruled before it.
+        progress(AskingNearMisses(run.summary()))
+        run.overruled.extend(near_misses.answer(batch, ask.resolve_near_misses(NearMisses(tuple(batch)))))
+        run.near_misses_for_later = len(near_misses.later_songs)
+    return run.summary()
+
+
+type _NamedSet = tuple[SetName, Playlist]
+"""A set, with the playlist that holds it."""
+
+
+@dataclass(frozen=True)
+class _OddNames:
+    """What the DJ says about the playlists with odd names."""
+
+    sets: list[_NamedSet]
+    not_a_set: int
+    for_later: list[Playlist]
+    new_answers: list[tuple[Playlist, SetName | NotASet]]
+    """The answers given at this import, to be remembered."""
+
+
+@dataclass(frozen=True)
+class _ConfirmedNames:
+    """What the DJ says about the venue names, or themes, that sets use."""
+
+    known: set[str]
+    """Every name known now, those just confirmed included."""
+    confirmed: frozenset[str]
+    """Those just confirmed."""
+    spellings: list[tuple[str, str]]
+    """Each other spelling just resolved, with the known name it's of."""
+
+
+@dataclass(frozen=True)
+class _Duplicates:
+    """The playlists left out because another new one names the same set."""
+
+    for_later: list[Playlist]
+    not_chosen: dict[str, list[Playlist]]
+    """Those the DJ didn't choose, by the ID of the one they chose."""
+
+
+@dataclass(frozen=True)
+class _ImportPlan:
+    """The sets to import, and what's left out before any is read."""
+
+    sets: list[_NamedSet]
+    archived: dict[str, str]
+    """The change marker of each playlist the archive held already, by ID."""
+    owned: list[Playlist]
+    not_owned: int
+    unreadable_listings: tuple[UnreadableListing, ...]
+    undated: int
+    odd_names: _OddNames
+    unconfirmed_venue: list[Playlist]
+    set_already_archived: list[Playlist]
+    duplicates: _Duplicates
+    unconfirmed_theme: list[Playlist]
+
+
+def _plan_import(archive: Archive, library: MusicLibrary, ask: Asker) -> _ImportPlan:
+    """Ask every question that comes before reading a set playlist, and then remember the answers."""
     # A playlist already archived stays as it was imported, even if it's been renamed since: syncing reports changes.
     # So it isn't asked about either.
     archived = archive.playlist_change_markers(library.provider)
     # Each playlist once, though paging can list one twice if another is added meanwhile.
     listed = library.playlists()
-    unreadable_listings = tuple(entry for entry in listed if isinstance(entry, UnreadableListing))
     playlists = list({entry.id: entry for entry in listed if isinstance(entry, Playlist)}.values())
     owned = [playlist for playlist in playlists if playlist.owned]
+    unarchived = [playlist for playlist in owned if playlist.id not in archived]
+
+    odd_names = _ask_about_odd_names(unarchived, archive.odd_name_answers(library.provider), ask)
     candidates = [
-        (name, playlist)
-        for playlist in owned
-        if playlist.id not in archived and (name := parse_set_name(playlist.name)) is not None
-    ]
-    undated = sum(playlist.id not in archived and not has_date(playlist.name) for playlist in owned)
-    odd = sorted(
-        (
-            playlist
-            for playlist in owned
-            if playlist.id not in archived and parse_set_name(playlist.name) is None and has_date(playlist.name)
-        ),
-        key=lambda playlist: playlist.name,
+        (name, playlist) for playlist in unarchived if (name := parse_set_name(playlist.name)) is not None
+    ] + odd_names.sets
+    # A spelling the DJ has said is a venue's is filed under that venue's standard name, without asking again.
+    candidates = _respelled_venues(candidates, archive.venue_spellings())
+    venues = _confirm_names(
+        {name.venue for name, _ in candidates},
+        archive.venue_names(),
+        lambda names: ask.confirm_venue_names(ConfirmVenueNames(names)),
+        lambda spelling, known: ask.resolve_venue_spelling(VenueSpelling(spelling, known)),
     )
-    remembered = archive.odd_name_answers(library.provider)
-    answered: list[tuple[Playlist, SetName | NotASet]] = []
-    for_later: list[Playlist] = []
+    candidates = _respelled_venues(candidates, dict(venues.spellings))
+    in_known_venue = [(name, playlist) for name, playlist in candidates if name.venue in venues.known]
+    # A new playlist for a set the archive already holds is left out.
+    set_already_archived = [playlist for name, playlist in in_known_venue if archive.has_set(name)]
+    new, duplicates = _choose_between_duplicates(
+        [(name, playlist) for name, playlist in in_known_venue if playlist not in set_already_archived], ask
+    )
+    # A theme is asked about only for a set that would otherwise be imported now.
+    # A spelling the DJ has said is a theme's is given that theme, without asking again.
+    new = _respelled_themes(new, archive.theme_spellings())
+    themes = _confirm_names(
+        {name.theme for name, _ in new if name.theme is not None},
+        archive.theme_names(),
+        lambda names: ask.confirm_themes(ConfirmThemes(names)),
+        lambda spelling, known: ask.resolve_theme_spelling(ThemeSpelling(spelling, known)),
+    )
+    new = _respelled_themes(new, dict(themes.spellings))
+    unconfirmed_theme = [
+        playlist for name, playlist in new if name.theme is not None and name.theme not in themes.known
+    ]
+    # Nothing is stored until every question before reading is answered.
+    archive.remember_odd_names(library.provider, odd_names.new_answers)
+    archive.add_venues(sorted(venues.confirmed))
+    archive.add_venue_spellings(venues.spellings)
+    archive.add_themes(sorted(themes.confirmed))
+    archive.add_theme_spellings(themes.spellings)
+    return _ImportPlan(
+        sets=[(name, playlist) for name, playlist in new if playlist not in unconfirmed_theme],
+        archived=archived,
+        owned=owned,
+        not_owned=len(playlists) - len(owned),
+        unreadable_listings=tuple(entry for entry in listed if isinstance(entry, UnreadableListing)),
+        undated=sum(not has_date(playlist.name) for playlist in unarchived),
+        odd_names=odd_names,
+        unconfirmed_venue=[playlist for name, playlist in candidates if name.venue not in venues.known],
+        set_already_archived=set_already_archived,
+        duplicates=duplicates,
+        unconfirmed_theme=unconfirmed_theme,
+    )
+
+
+def _ask_about_odd_names(
+    playlists: list[Playlist], remembered: dict[str, tuple[str, SetName | NotASet]], ask: Asker
+) -> _OddNames:
+    """Ask about each playlist whose name holds a date but doesn't name a set, by name, unless it's been answered."""
+    odd = [playlist for playlist in playlists if parse_set_name(playlist.name) is None and has_date(playlist.name)]
+    found: list[_NamedSet] = []
     not_a_set = 0
-    for playlist in odd:
+    for_later: list[Playlist] = []
+    new_answers: list[tuple[Playlist, SetName | NotASet]] = []
+    for playlist in sorted(odd, key=lambda playlist: playlist.name):
         # An answer holds only for the name it was given for: a renamed playlist is a new question.
         given_for, answer = remembered.get(playlist.id, (None, None))
         if given_for != playlist.name:
@@ -397,172 +516,110 @@ def import_from_history(
             # The set's playlist is to be renamed to name it, so it must be a name that names exactly that set.
             if isinstance(answer, SetName) and parse_set_name(answer.playlist_name()) != answer:
                 raise ValueError(f"no set playlist could be named for the answer about {playlist.name!r}: {answer}")
-            answered.append((playlist, answer))
+            new_answers.append((playlist, answer))
         if isinstance(answer, SetName):
-            candidates.append((answer, playlist))
+            found.append((answer, playlist))
         else:
             not_a_set += 1
-    # A spelling the DJ has said is a venue's is filed under that venue's standard name, without asking again.
-    spellings = archive.venue_spellings()
-    candidates = [
-        (dataclasses.replace(name, venue=spellings[name.venue]) if name.venue in spellings else name, playlist)
-        for name, playlist in candidates
-    ]
-    known = archive.venue_names()
-    proposed = tuple(sorted({name.venue for name, _ in candidates} - known))
-    confirmed: frozenset[str] = frozenset()
-    if proposed:
-        confirmed = ask.confirm_venue_names(ConfirmVenueNames(proposed)) & set(proposed)
-        known |= confirmed
-    # A name the DJ didn't confirm may be another spelling of a venue's. With no standard name, it can't be.
-    new_spellings = _resolve_spellings(
-        [name for name in proposed if name not in confirmed],
-        known,
-        lambda spelling, venues: ask.resolve_venue_spelling(VenueSpelling(spelling, venues)),
-    )
-    resolved = dict(new_spellings)
-    candidates = [
-        (dataclasses.replace(name, venue=resolved[name.venue]) if name.venue in resolved else name, playlist)
-        for name, playlist in candidates
-    ]
-    in_known_venue = [(name, playlist) for name, playlist in candidates if name.venue in known]
-    # Only the DJ can say which of two playlists for one set is right, so neither is imported until they have. A new
-    # playlist for a set the archive already holds is left out.
-    set_already_archived = [playlist for name, playlist in in_known_venue if archive.has_set(name)]
+    return _OddNames(found, not_a_set, for_later, new_answers)
+
+
+def _confirm_names(
+    used: set[str],
+    known: set[str],
+    confirm: Callable[[tuple[str, ...]], frozenset[str]],
+    resolve: Callable[[str, tuple[str, ...]], str | None],
+) -> _ConfirmedNames:
+    """Ask the DJ to confirm the names sets use that aren't known, then whether each they don't is another spelling."""
+    proposed = tuple(sorted(used - known))
+    confirmed = confirm(proposed) & set(proposed) if proposed else frozenset[str]()
+    known_now = known | confirmed
+    # With no known name, a name the DJ didn't confirm can't be another spelling of one.
+    spellings = _resolve_spellings([name for name in proposed if name not in confirmed], known_now, resolve)
+    return _ConfirmedNames(known_now, confirmed, spellings)
+
+
+def _choose_between_duplicates(sets: list[_NamedSet], ask: Asker) -> tuple[list[_NamedSet], _Duplicates]:
+    """The sets without those left out because another playlist names the same set, and the playlists left out.
+
+    Only the DJ can say which of two playlists for one set is right, so neither is imported until they have.
+    """
     playlists_per_set: dict[tuple[str, date], list[Playlist]] = {}
-    for name, playlist in in_known_venue:
-        if playlist not in set_already_archived:
-            playlists_per_set.setdefault((name.venue, name.set_date), []).append(playlist)
-    duplicates: list[Playlist] = []
-    # The playlists the DJ didn't choose for a duplicate set, by the ID of the one they chose.
+    for name, playlist in sets:
+        playlists_per_set.setdefault((name.venue, name.set_date), []).append(playlist)
+    for_later: list[Playlist] = []
     not_chosen: dict[str, list[Playlist]] = {}
-    for (venue, set_date), playlists_for_set in playlists_per_set.items():
-        if len(playlists_for_set) > 1:
+    for (venue, set_date), playlists in playlists_per_set.items():
+        if len(playlists) > 1:
             # By ID too, so two playlists with one name come in the same order at every import.
-            playlists_for_set.sort(key=lambda playlist: (playlist.name, playlist.id))
-            names = tuple(playlist.name for playlist in playlists_for_set)
-            ids = tuple(playlist.id for playlist in playlists_for_set)
+            playlists.sort(key=lambda playlist: (playlist.name, playlist.id))
+            names = tuple(playlist.name for playlist in playlists)
+            ids = tuple(playlist.id for playlist in playlists)
             chosen = ask.resolve_duplicate_set(DuplicateSet(venue, set_date, names, ids))
             if chosen is None:
-                duplicates.extend(playlists_for_set)
+                for_later.extend(playlists)
                 continue
             if chosen not in range(len(names)):
                 raise ValueError(f"no playlist {chosen} for the duplicate set: {', '.join(names)}")
-            not_chosen[ids[chosen]] = playlists_for_set[:chosen] + playlists_for_set[chosen + 1 :]
-    left_out = {
-        playlist.id
-        for playlist in [
-            *set_already_archived,
-            *duplicates,
-            *(other for others in not_chosen.values() for other in others),
-        ]
-    }
-    new = [(name, playlist) for name, playlist in in_known_venue if playlist.id not in left_out]
-    # A theme is asked about only for a set that would otherwise be imported now.
-    # A spelling the DJ has said is a theme's is given that theme, without asking again.
-    new = _respelled_themes(new, archive.theme_spellings())
-    known_themes = archive.theme_names()
-    new_themes = tuple(sorted({name.theme for name, _ in new if name.theme is not None} - known_themes))
-    confirmed_themes: frozenset[str] = frozenset()
-    if new_themes:
-        confirmed_themes = ask.confirm_themes(ConfirmThemes(new_themes)) & set(new_themes)
-        known_themes |= confirmed_themes
-    new_theme_spellings = _resolve_spellings(
-        [theme for theme in new_themes if theme not in confirmed_themes],
-        known_themes,
-        lambda spelling, themes: ask.resolve_theme_spelling(ThemeSpelling(spelling, themes)),
-    )
-    new = _respelled_themes(new, dict(new_theme_spellings))
-    unconfirmed_theme = [
-        playlist for name, playlist in new if name.theme is not None and name.theme not in known_themes
-    ]
-    new = [(name, playlist) for name, playlist in new if playlist not in unconfirmed_theme]
-    # Nothing is stored until every question before reading is answered.
-    archive.remember_odd_names(library.provider, answered)
-    archive.add_venues(sorted(confirmed))
-    archive.add_venue_spellings(new_spellings)
-    archive.add_themes(sorted(confirmed_themes))
-    archive.add_theme_spellings(new_theme_spellings)
-    # Recordings archived before songs, or before a change to how they're grouped, are grouped as a new one would be.
-    grouped = [Grouped(recording, with_recording) for recording, with_recording in archive.group_songs()]
-    # Each set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
-    # can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it stops
-    # the import rather than wait on every playlist left.
-    imported: list[SetName] = []
-    stored: set[str] = set()
-    """The IDs of the playlists imported."""
-    corrected: list[CorrectedName] = []
-    unreadable: list[Unreadable] = []
-    with_unknown_tracks: list[str] = []
-    to_replace: list[str] = []
-    left_out_as_mistakes: list[Playlist] = []
-    songs_twice_for_later: list[Playlist] = []
-    lead_artists_twice: list[LeadArtistTwice] = []
-    later_pairs: set[tuple[int, int]] = set()
-    """The recordings of each near-miss left for later, so it isn't asked about again in this import."""
-    later_songs: set[frozenset[int]] = set()
-    """The songs, as they are now, of the near-misses left for later that are still to be answered."""
-    overruled: list[NearMiss] = []
+            not_chosen[ids[chosen]] = playlists[:chosen] + playlists[chosen + 1 :]
+    left_out = [*for_later, *(other for others in not_chosen.values() for other in others)]
+    return [(name, playlist) for name, playlist in sets if playlist not in left_out], _Duplicates(for_later, not_chosen)
 
-    def summary() -> ImportSummary:
-        statuses = [status_on(name.set_date, today) for name in imported]
-        return ImportSummary(
-            performed=statuses.count(Status.PERFORMED),
-            planned=statuses.count(Status.PLANNED),
-            already_archived=sum(playlist.id in archived for playlist in owned),
-            changed_since_import=sum(
-                playlist.id in archived and archived[playlist.id] != playlist.change_marker for playlist in owned
-            ),
-            unconfirmed_venue=_names([playlist for name, playlist in candidates if name.venue not in known]),
-            unconfirmed_theme=_names(unconfirmed_theme),
-            unreadable_listings=unreadable_listings,
-            # Until the playlist chosen for a duplicate set is imported, the others wait with it for the next import.
-            duplicates=_names(
-                [
-                    *duplicates,
-                    *(other for chosen_id, others in not_chosen.items() if chosen_id not in stored for other in others),
-                ]
-            ),
-            not_chosen=_names(
-                [other for chosen_id, others in not_chosen.items() if chosen_id in stored for other in others]
-            ),
-            set_already_archived=_names(set_already_archived),
-            unreadable=tuple(unreadable),
-            with_unknown_tracks=tuple(with_unknown_tracks),
-            to_replace=tuple(to_replace),
-            left_out_as_mistakes=_names(left_out_as_mistakes),
-            songs_twice_for_later=_names(songs_twice_for_later),
-            lead_artists_twice=tuple(sorted(lead_artists_twice, key=lambda found: found.name)),
-            undated=undated,
-            not_owned=len(playlists) - len(owned),
-            not_a_set=not_a_set,
-            odd_names_for_later=_names(for_later),
-            corrected=tuple(sorted(corrected, key=lambda found: found.name)),
-            grouped=tuple(grouped),
-            near_misses_for_later=len(later_songs),
-            overruled=tuple(overruled),
-        )
 
-    for number, (name, playlist) in enumerate(new, start=1):
-        progress(Reading(number, len(new), playlist.name, summary()))
+class _ImportRun:
+    """The part of an import that reads the set playlists, and what it has done so far."""
+
+    def __init__(
+        self,
+        archive: Archive,
+        library: MusicLibrary,
+        ask: Asker,
+        today: date,
+        plan: _ImportPlan,
+        grouped: list[Grouped],
+    ) -> None:
+        self._archive = archive
+        self._library = library
+        self._ask = ask
+        self._today = today
+        self._plan = plan
+        self._grouped = grouped
+        self._imported: list[_NamedSet] = []
+        self._corrected: list[CorrectedName] = []
+        self._unreadable: list[Unreadable] = []
+        self._with_unknown_tracks: list[str] = []
+        self._to_replace: list[str] = []
+        self._left_out_as_mistakes: list[Playlist] = []
+        self._songs_twice_for_later: list[Playlist] = []
+        self._lead_artists_twice: list[LeadArtistTwice] = []
+        self.near_misses_for_later = 0
+        self.overruled: list[NearMiss] = []
+
+    def read_set(self, name: SetName, playlist: Playlist) -> None:
+        """Read a set playlist and store its set, unless it's to be left out.
+
+        A set is stored as soon as it's read, so a failure part way keeps the sets read before it. A playlist that
+        can't be read is left out, so it can't hold up the rest. Any other error is about the whole library, so it
+        stops the import rather than wait on every playlist left.
+        """
         try:
-            items = library.items(playlist.id)
+            items = self._library.items(playlist.id)
         except UnreadablePlaylist as error:
-            unreadable.append(Unreadable(playlist.name, str(error)))
-            continue
+            self._unreadable.append(Unreadable(playlist.name, str(error)))
+            return
         positions = tuple(position for position, item in enumerate(items, start=1) if isinstance(item, UnavailableItem))
         # An imported playlist isn't read again, so a set the DJ will mend waits until it's mended.
-        if positions and ask.can_replace_unavailable(ReplaceUnavailable(playlist.name, positions)):
-            to_replace.append(playlist.name)
-            continue
+        if positions and self._ask.can_replace_unavailable(ReplaceUnavailable(playlist.name, positions)):
+            self._to_replace.append(playlist.name)
+            return
         mistakes: frozenset[int] = frozenset()
         warnings: list[LeadArtistTwice] = []
-        if status_on(name.set_date, today) is Status.PERFORMED:
-            preview = archive.preview_set(library.provider, name, items)
-            found = _mistaken_repeats(preview, playlist, ask)
+        if status_on(name.set_date, self._today) is Status.PERFORMED:
+            preview = self._archive.preview_set(self._library.provider, name, items)
+            found = _mistaken_repeats(preview, playlist, self._ask)
             if found is None:
-                songs_twice_for_later.append(playlist)
-                continue
+                self._songs_twice_for_later.append(playlist)
+                return
             mistakes = found
             # What's left out as a mistake is only ever a song held again, so it can't change who leads twice.
             warnings = [LeadArtistTwice(playlist.name, artist.name) for artist in domain.repeated_lead_artists(preview)]
@@ -571,51 +628,93 @@ def import_from_history(
             item
             for at, item in enumerate(items, start=1)
             if at not in mistakes
-            and (not isinstance(item, Episode) or ask.keep_episode(KeepEpisode(playlist.name, at, item.title)))
+            and (not isinstance(item, Episode) or self._ask.keep_episode(KeepEpisode(playlist.name, at, item.title)))
         ]
-        stored_set = archive.add_set(library.provider, name, playlist, kept)
-        grouped.extend(Grouped(recording, with_recording) for recording, with_recording in stored_set.grouped)
+        stored = self._archive.add_set(self._library.provider, name, playlist, kept)
         # Only a set that's stored is reported, so one left for later isn't called imported.
+        self._imported.append((name, playlist))
+        self._grouped.extend(Grouped(recording, with_recording) for recording, with_recording in stored.grouped)
         if positions:
-            with_unknown_tracks.append(playlist.name)
+            self._with_unknown_tracks.append(playlist.name)
         if len(kept) < len(items):
-            left_out_as_mistakes.append(playlist)
-        lead_artists_twice.extend(warnings)
-        imported.append(name)
-        stored.add(playlist.id)
-        if stored_set.corrected is not None:
-            corrected.append(CorrectedName(playlist.name, stored_set.corrected))
+            self._left_out_as_mistakes.append(playlist)
+        self._lead_artists_twice.extend(warnings)
+        if stored.corrected is not None:
+            self._corrected.append(CorrectedName(playlist.name, stored.corrected))
 
-    # Asked once every set is read, so every recording is known. They're found once, and read in order, a few at a time:
-    # those an earlier answer settled are left out, as grouping two songs can make two near-misses one, or answer one.
-    # Each near-miss passed is settled for the rest of the import, since songs only grow and answers stay, so the next
-    # batch starts where the last stopped.
-    pending = archive.near_misses()
-    read = 0
-
-    def find_later_songs() -> None:
-        """A near-miss left for later is known by its recordings, since grouping can change the songs they're of."""
-        songs, apart = archive.songs(recording for pair in later_pairs for recording in pair)
-        later_songs.clear()
-        later_songs.update(
-            pair
-            for first, second in later_pairs
-            if len(pair := frozenset({songs[first], songs[second]})) == 2 and pair not in apart
+    def summary(self) -> ImportSummary:
+        """What the import has done so far."""
+        plan = self._plan
+        statuses = [status_on(name.set_date, self._today) for name, _ in self._imported]
+        stored = {playlist.id for _, playlist in self._imported}
+        not_chosen = plan.duplicates.not_chosen.items()
+        return ImportSummary(
+            performed=statuses.count(Status.PERFORMED),
+            planned=statuses.count(Status.PLANNED),
+            already_archived=sum(playlist.id in plan.archived for playlist in plan.owned),
+            changed_since_import=sum(
+                playlist.id in plan.archived and plan.archived[playlist.id] != playlist.change_marker
+                for playlist in plan.owned
+            ),
+            unconfirmed_venue=_names(plan.unconfirmed_venue),
+            unconfirmed_theme=_names(plan.unconfirmed_theme),
+            unreadable_listings=plan.unreadable_listings,
+            # Until the playlist chosen for a duplicate set is imported, the others wait with it for the next import.
+            duplicates=_names(
+                [
+                    *plan.duplicates.for_later,
+                    *(other for chosen_id, others in not_chosen if chosen_id not in stored for other in others),
+                ]
+            ),
+            not_chosen=_names([other for chosen_id, others in not_chosen if chosen_id in stored for other in others]),
+            set_already_archived=_names(plan.set_already_archived),
+            unreadable=tuple(self._unreadable),
+            with_unknown_tracks=tuple(self._with_unknown_tracks),
+            to_replace=tuple(self._to_replace),
+            left_out_as_mistakes=_names(self._left_out_as_mistakes),
+            songs_twice_for_later=_names(self._songs_twice_for_later),
+            lead_artists_twice=tuple(sorted(self._lead_artists_twice, key=lambda found: found.name)),
+            undated=plan.undated,
+            not_owned=plan.not_owned,
+            not_a_set=plan.odd_names.not_a_set,
+            odd_names_for_later=_names(plan.odd_names.for_later),
+            corrected=tuple(sorted(self._corrected, key=lambda found: found.name)),
+            grouped=tuple(self._grouped),
+            near_misses_for_later=self.near_misses_for_later,
+            overruled=tuple(self.overruled),
         )
 
-    def next_batch() -> list[NearMiss]:
-        nonlocal read
+
+class _NearMissQueue:
+    """The archive's near-misses, to be put to the DJ a few at a time.
+
+    They're found once and read in order. Those an earlier answer settled are left out, as grouping two songs can make
+    two near-misses one, or answer one. Each near-miss passed is settled for the rest of the import, since songs only
+    grow and answers stay, so the next batch starts where the last stopped.
+    """
+
+    def __init__(self, archive: Archive) -> None:
+        self._archive = archive
+        self._pending = deque(archive.near_misses())
+        self._later_pairs: set[tuple[int, int]] = set()
+        """The recordings of each near-miss left for later, so it isn't asked about again in this import."""
+        self.later_songs: set[frozenset[int]] = set()
+        """The songs, as they are now, of the near-misses left for later that are still to be answered."""
+
+    def next_batch(self) -> list[NearMiss]:
+        """The next near-misses still to be answered. None are left when it's empty."""
         batch: list[NearMiss] = []
         asked: set[frozenset[int]] = set()
-        while read < len(pending) and len(batch) < NEAR_MISS_BATCH:
-            chunk = pending[read : read + _NEAR_MISSES_READ]
-            songs, apart = archive.songs(recording.id for pair in chunk for recording in pair)
+        pending = tuple(self._pending)
+        for start in range(0, len(pending), _NEAR_MISSES_READ):
+            chunk = pending[start : start + _NEAR_MISSES_READ]
+            songs, apart = self._archive.songs(recording.id for pair in chunk for recording in pair)
             for first, second in chunk:
                 if len(batch) == NEAR_MISS_BATCH:
-                    break
-                read += 1
+                    return batch
+                self._pending.popleft()
                 pair = frozenset({songs[first.id], songs[second.id]})
-                if len(pair) == 2 and pair not in apart and pair not in later_songs and pair not in asked:
+                if len(pair) == 2 and pair not in apart and pair not in self.later_songs and pair not in asked:
                     asked.add(pair)
                     batch.append(
                         NearMiss(
@@ -625,30 +724,35 @@ def import_from_history(
                     )
         return batch
 
-    batch = next_batch()
-    while batch:
-        # Told before every batch, so a stop at any batch reports the near-misses overruled before it.
-        progress(AskingNearMisses(summary()))
-        answers = tuple(ask.resolve_near_misses(NearMisses(tuple(batch))))
+    def answer(self, batch: list[NearMiss], given: Sequence[bool | None]) -> list[NearMiss]:
+        """Keep the DJ's answers. Those they said were one song, left as two because other answers keep them apart."""
+        answers = tuple(given)
         if len(answers) != len(batch):
             raise ValueError(f"{len(answers)} answers for {len(batch)} near-misses")
         paired = [(pair, answers[at]) for at, pair in enumerate(batch)]
         refused = set(
-            archive.answer_near_misses(
+            self._archive.answer_near_misses(
                 (pair.first.id, pair.second.id, answer) for pair, answer in paired if answer is not None
             )
         )
-        overruled.extend(pair for pair, _ in paired if (pair.first.id, pair.second.id) in refused)
-        later_pairs.update((pair.first.id, pair.second.id) for pair, answer in paired if answer is None)
+        self._later_pairs.update((pair.first.id, pair.second.id) for pair, answer in paired if answer is None)
         # Only grouping changes songs. Without it, the songs of near-misses newly left for later are as they were asked.
-        if any(answer for _, answer in paired):
-            find_later_songs()
+        if any(answers):
+            self._find_later_songs()
         else:
-            later_songs.update(
+            self.later_songs.update(
                 frozenset({pair.first.song, pair.second.song}) for pair, answer in paired if answer is None
             )
-        batch = next_batch()
-    return summary()
+        return [pair for pair, _ in paired if (pair.first.id, pair.second.id) in refused]
+
+    def _find_later_songs(self) -> None:
+        """A near-miss left for later is known by its recordings, since grouping can change the songs they're of."""
+        songs, apart = self._archive.songs(recording for pair in self._later_pairs for recording in pair)
+        self.later_songs = {
+            pair
+            for first, second in self._later_pairs
+            if len(pair := frozenset({songs[first], songs[second]})) == 2 and pair not in apart
+        }
 
 
 def _mistaken_repeats(
@@ -696,9 +800,15 @@ def _resolve_spellings(
     return resolved
 
 
-def _respelled_themes(
-    found: list[tuple[SetName, Playlist]], spellings: dict[str, str]
-) -> list[tuple[SetName, Playlist]]:
+def _respelled_venues(found: list[_NamedSet], spellings: dict[str, str]) -> list[_NamedSet]:
+    """The sets with each venue spelled another way given the standard name that spelling is of."""
+    return [
+        (dataclasses.replace(name, venue=spellings[name.venue]) if name.venue in spellings else name, playlist)
+        for name, playlist in found
+    ]
+
+
+def _respelled_themes(found: list[_NamedSet], spellings: dict[str, str]) -> list[_NamedSet]:
     """The sets with each theme spelled another way given the theme that spelling is."""
     return [
         (dataclasses.replace(name, theme=spellings[name.theme]) if name.theme in spellings else name, playlist)

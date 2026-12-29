@@ -8,6 +8,7 @@ __pycache__/
 .hypothesis/
 mutants/
 .mutant-killers.tsv
+.mutants.lock*
 .ruff_cache/
 .coverage
 .coverage.*
