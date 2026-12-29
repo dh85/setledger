@@ -45,12 +45,12 @@ KILLS = ROOT / "mutants" / "kills.tsv"
 LOCK = ROOT / ".mutants.lock"
 # The exit status when another run is going: EX_TEMPFAIL, to try again later.
 BUSY = 75
-CAUGHT = {"killed", "timeout"}
-# mutmut's exit codes for a mutant whose function no test is known to run, for one no test caught, and for one stopped
-# for taking too long.
-NO_TESTS_CODES = {5, 33}
-UNCAUGHT_CODES = {0, *NO_TESTS_CODES}
+# mutmut's exit codes for a mutant stopped for taking too long, for one that was caught, for one whose function no test is
+# known to run, and for one that ran its tests without being caught. Any other is a run that went wrong.
 TIMEOUT_CODES = {-24, 24, 36, 152, 255}
+CAUGHT_CODES = {1, 3, *TIMEOUT_CODES}
+NO_TESTS_CODES = {5, 33}
+SURVIVED_CODE = 0
 # Few enough not to slow each other down.
 SUSPECTS_AT_ONCE = 2
 
@@ -141,7 +141,8 @@ def keep_only_results(mutants: Path) -> None:
         HARMLESS_LAST_TIME,
         CONFIRMED_TIMEOUTS,
         COVERAGE_KNOWN,
-        *mutants.rglob("*.meta"),
+        # Those of a source file that's gone would name mutants that are gone too.
+        *(meta for meta in mutants.rglob("*.meta") if (ROOT / meta.relative_to(mutants)).with_suffix("").is_file()),
         # A mutated copy, and the line spans mutmut keeps beside it, are worth keeping only alongside its results.
         *(copy for copy in unchanged if copy.with_name(copy.name + ".meta").exists()),
         *(copy.with_name(copy.name + ".spans") for copy in unchanged if copy.with_name(copy.name + ".meta").exists()),
@@ -250,6 +251,12 @@ def forget_results(should_forget: Callable[[str, int], bool]) -> None:
         path.write_text(json.dumps(meta), encoding="utf-8")
 
 
+def forget_uncaught() -> None:
+    """Have mutmut test again each mutant that wasn't caught, unless it survived and is known to be harmless."""
+    known = set(json.loads(HARMLESS_LAST_TIME.read_text(encoding="utf-8"))) if HARMLESS_LAST_TIME.exists() else set()
+    forget_results(lambda mutant, code: code not in CAUGHT_CODES and not (code == SURVIVED_CODE and mutant in known))
+
+
 def exit_codes() -> dict[str, int | None]:
     """Each mutant's exit code, or None for one that's still to be tested."""
     metas = [json.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "mutants").rglob("*.meta")]
@@ -273,7 +280,7 @@ def may_be_caught_after_all(coverage_known: set[str], *, only_new_functions: boo
     uncaught = [
         mutant
         for mutant, code in codes.items()
-        if code in UNCAUGHT_CODES and not (only_new_functions and function_of(mutant) in coverage_known)
+        if code == SURVIVED_CODE and not (only_new_functions and function_of(mutant) in coverage_known)
     ]
     return not harmless_changes().issuperset(changes_made_by(uncaught).values())
 
@@ -305,7 +312,8 @@ def unconfirmed_timeouts() -> list[str]:
 
 
 def main() -> int:
-    # SQLite's lock works alike on every platform, and goes with the process however it ends.
+    # SQLite's lock works alike on every platform, and goes with this process however it ends. If this process alone is
+    # killed, mutmut's go on without the lock, so wait for them. Ctrl-C and the Stop hook stop them all.
     with contextlib.closing(sqlite3.connect(LOCK, timeout=0)) as lock:
         try:
             lock.execute("BEGIN EXCLUSIVE")
@@ -339,14 +347,9 @@ def run() -> int:
         keep_only_results(ROOT / "mutants")
         if options.changed and stats.exists():
             leave_for_later(stats)
-            known = (
-                set(json.loads(HARMLESS_LAST_TIME.read_text(encoding="utf-8")))
-                if HARMLESS_LAST_TIME.exists()
-                else set()
-            )
-            forget_results(lambda mutant, code: code in UNCAUGHT_CODES and mutant not in known)
         elif UNTESTED.exists() and stats.exists():
             take_up_what_was_left(stats)
+        forget_uncaught()
     # With no results kept, mutmut finds which functions every test covers.
     finds_coverage = not stats.exists()
     if COVERAGE_KNOWN.exists():
@@ -394,7 +397,8 @@ def run() -> int:
         print("No mutant was caught, so the run itself must have gone wrong.")
         return 1
 
-    missed = [mutant for mutant, status in results.items() if status not in CAUGHT]
+    codes = exit_codes()
+    missed = [mutant for mutant in results if codes[mutant] not in CAUGHT_CODES]
     changes = changes_made_by(missed)
     harmless = harmless_changes()
     # By name, though names are numbered afresh when a function changes: mutmut tests all of that one's mutants again.
@@ -405,7 +409,11 @@ def run() -> int:
         if results[mutant] != "survived" or (before, after) not in harmless:
             failed = True
             print(f"\nNot caught ({results[mutant]}): {mutant}\n- {before}\n+ {after}")
-    for before, after in sorted(harmless - set(changes.values())):
+    unneeded = harmless - set(changes.values())
+    # A harmless mutant that took too long may still survive when --pull-request tests it again.
+    if options.changed and unneeded:
+        unneeded -= set(changes_made_by(suspects).values())
+    for before, after in sorted(unneeded):
         failed = True
         print(f"\nNo longer needed in {HARMLESS.relative_to(ROOT)}:\n- {before}\n+ {after}")
     if not failed:
