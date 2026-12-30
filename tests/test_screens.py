@@ -999,6 +999,38 @@ def test_import_summary_lists_several_near_misses_said_to_be_one_song_that_other
     )
 
 
+def test_import_summary_lists_recordings_taken_out_of_songs_the_answers_keep_them_apart_from(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    singles = [made_up_track("Anthem", "Artist A"), made_up_track("Ballad", "Artist B")]
+    edits = [made_up_track("Anthem - Radio Edit", "Artist A"), made_up_track("Ballad - Radio Edit", "Artist B")]
+    with_isrcs = [dataclasses.replace(single, isrc=f"GBAAA250000{at}") for at, single in enumerate(singles)]
+    albums = [dataclasses.replace(single, id=f"album-{single.title}") for single in with_isrcs]
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [*edits])
+    library.add(set_playlist("DD Rock 2020.01.14"), [*singles])
+    # Each single is ungrouped from its radio edit, which the album's recording is then grouped with.
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\ny\ny\n"))
+    main(["import"], library=library)
+    main(["ungroup", "3"])
+    main(["ungroup", "4"])
+    library.add(set_playlist("DD Rock 2020.01.21"), [*albums])
+    main(["import"], library=library)
+    library.add(set_playlist("DD Rock 2020.01.28"), [*with_isrcs])
+    capsys.readouterr()
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out == (
+        "Imported 1 performed set and 0 planned sets.\n"
+        "3 set playlists already in the archive.\n"
+        "Some recordings turned out to be the same as others. That left these as different songs, "
+        "as your answers keep them apart:\n"
+        '  "Artist A — Anthem" and "Artist A — Anthem - Radio Edit"\n'
+        '  "Artist B — Ballad" and "Artist B — Ballad - Radio Edit"\n'
+    )
+
+
 def test_ungroup_says_the_recording_is_its_own_song(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

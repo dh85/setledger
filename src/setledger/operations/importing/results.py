@@ -36,6 +36,16 @@ class Grouped:
 
 
 @dataclass(frozen=True)
+class Separated:
+    """A recording no longer in a song it was in, because another recording turned out to be the same one and the DJ's
+    answers keep it apart from that song."""
+
+    recording: domain.Recording
+    from_recording: domain.Recording
+    """A recording left in that song."""
+
+
+@dataclass(frozen=True)
 class ImportSummary:
     performed: int
     """Performed sets added to the archive."""
@@ -83,6 +93,8 @@ class ImportSummary:
     """Each lead artist of more than one song in a performed set imported, by the playlist's name."""
     grouped: tuple[Grouped, ...] = ()
     """Each recording grouped automatically into a song, in the order grouped, for the DJ to undo any of them."""
+    separated: tuple[Separated, ...] = ()
+    """Each recording no longer in a song it was in, because the DJ's answers keep it apart from that song."""
     near_misses_for_later: int = 0
     """Near-misses the DJ left for later, to be asked about again at the next import."""
     overruled: tuple[NearMiss, ...] = ()

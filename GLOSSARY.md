@@ -91,6 +91,9 @@ The end of a recording's title, after ` - ` or in brackets, naming another recor
 Two recordings by the same lead artist, marked live, acoustic or unplugged alike, with nearly the same title, that only the DJ can say are one song. SetLedger asks about them in batches and remembers the answers.
 _Avoid_: Odd name (an odd name is a question about a playlist's name)
 
+**Kept apart**:
+Two recordings the DJ has said are of different songs, by answering a near-miss or undoing a grouping. They're never in one song, unless the DJ later links one, a local file, to the other's song.
+
 **Open question**:
 Something only the DJ can decide, such as an odd name, a duplicate set or a near-miss, that an import or sync leaves until they answer. What depends on it waits, and it's asked again next time.
 _Avoid_: Pending question, prompt

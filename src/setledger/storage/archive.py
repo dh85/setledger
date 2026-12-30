@@ -161,6 +161,6 @@ class Archive(ArchiveReader):
             return catalogue.ungroup(session, recording)
 
     def link_local_file(self, recording: int, song: int) -> None:
-        """Make a local file a recording of the song."""
+        """Make a local file a recording of the song, and no longer kept apart from the song's other recordings."""
         with self._session() as session, session.begin():
             catalogue.link_local_file(session, recording, song)

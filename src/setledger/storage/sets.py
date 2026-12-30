@@ -23,8 +23,8 @@ class StoredSet:
     corrected: str | None
     """The name its playlist is corrected to, when the playlist's own name doesn't name the set exactly: it waits to be
     given in the provider. None when there's no correction."""
-    grouped: tuple[tuple[domain.Recording, domain.Recording], ...]
-    """Each new recording grouped automatically into another's song, with the recording it was grouped with."""
+    changes: tuple[catalogue.SongChange, ...]
+    """Each new recording grouped automatically, and each recording merged into another, in the order it happened."""
 
 
 def has_set(session: Session, name: SetName) -> bool:
@@ -49,8 +49,8 @@ def add_set(
     items: Sequence[music_library.Item],
 ) -> StoredSet:
     corrected = None if playlist.name == name.playlist_name() else name.playlist_name()
-    grouped: list[tuple[RecordingRow, RecordingRow]] = []
-    stored = _set_row(session, provider, name, items, grouped)
+    changes: list[catalogue.SongChange] = []
+    stored = _set_row(session, provider, name, items, changes)
     stored.playlists = [
         PlaylistRow(
             provider=provider,
@@ -61,10 +61,7 @@ def add_set(
         )
     ]
     session.flush()
-    return StoredSet(
-        corrected=corrected,
-        grouped=tuple((catalogue.as_recording(new), catalogue.as_recording(found)) for new, found in grouped),
-    )
+    return StoredSet(corrected=corrected, changes=tuple(changes))
 
 
 def preview_set(
@@ -136,11 +133,11 @@ def _set_row(
     provider: str,
     name: SetName,
     items: Sequence[music_library.Item],
-    grouped: list[tuple[RecordingRow, RecordingRow]],
+    changes: list[catalogue.SongChange],
 ) -> SetRow:
     """A set added to the session with its items, its recordings and artists matched or added.
 
-    Each new recording grouped into another's song is added to grouped, with the recording it was grouped with.
+    What that did to the songs is added to changes.
     """
     venue = session.scalars(select(VenueRow).where(VenueRow.name == name.venue)).one()
     stored = SetRow(venue=venue, set_date=name.set_date, theme=name.theme)
@@ -151,7 +148,7 @@ def _set_row(
             TrackRow(
                 position=position,
                 kind=_KINDS[type(item)],
-                recording=catalogue.recording(session, provider, item, grouped),
+                recording=catalogue.recording(session, provider, item, changes),
                 episode_title=item.title if isinstance(item, music_library.Episode) else None,
             )
         )

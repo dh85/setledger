@@ -34,6 +34,7 @@ from setledger.operations.importing.results import (
     ImportSummary,
     LeadArtistTwice,
     Reading,
+    Separated,
     Unreadable,
 )
 from setledger.operations.names import CorrectedName, NameNotFound, ThemeNotFound, VenueNotFound, corrected_names
@@ -83,6 +84,7 @@ __all__ = [
     "PlayCounts",
     "Reading",
     "ReplaceUnavailable",
+    "Separated",
     "SetNotFound",
     "SongTwice",
     "ThemeNotFound",

@@ -6,8 +6,9 @@ Archive's methods of the same names say what each function does.
 
 import itertools
 from collections.abc import Iterable
+from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, exists, select
+from sqlalchemy import ColumnElement, delete, exists, or_, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -23,6 +24,31 @@ from setledger.storage.models import (
     SongRow,
     TrackRow,
 )
+
+
+@dataclass(frozen=True)
+class GroupedRecording:
+    """A new recording grouped automatically into another's song."""
+
+    recording: domain.Recording
+    with_recording: domain.Recording
+
+
+@dataclass(frozen=True)
+class MergedRecording:
+    """A recording that turned out to be the same as another, which has taken its place."""
+
+    gone: int
+    """The identity it had. A recording added later can be given the same one."""
+    into: domain.Recording
+    taken_out: bool
+    """Whether that took the other out of the song it was in, as the DJ's answers keep it apart from that song."""
+    left: tuple[domain.Recording, ...]
+    """A recording left in each song that one of the two was in and the other, now standing for both, isn't."""
+
+
+type SongChange = GroupedRecording | MergedRecording
+"""What storing a track did to the songs, besides adding a recording."""
 
 
 def group_songs(session: Session) -> list[tuple[domain.Recording, domain.Recording]]:
@@ -123,13 +149,24 @@ def link_local_file(session: Session, recording: int, song: int) -> None:
     linked = session.get(SongRow, song)
     if linked is None:
         raise SongNotFound(f"the archive holds no song {song}")
+    # The link is the DJ's newer answer about the file and that song's recordings.
+    of_the_song = select(RecordingRow.id).where(RecordingRow.song_id == song, RecordingRow.id != recording)
+    session.execute(
+        delete(KeptApartRow).where(
+            _kept_apart_pairs_of(recording),
+            or_(KeptApartRow.recording_id.in_(of_the_song), KeptApartRow.other_recording_id.in_(of_the_song)),
+        )
+    )
     alone = found.song
     found.song = linked
     _drop_if_empty(session, alone)
 
 
 def recording(
-    session: Session, provider: str, item: music_library.Item, grouped: list[tuple[RecordingRow, RecordingRow]]
+    session: Session,
+    provider: str,
+    item: music_library.Item,
+    changes: list[SongChange],
 ) -> RecordingRow | None:
     """The recording a track plays, added when it's new.
 
@@ -138,8 +175,8 @@ def recording(
     appears, or joins the recording that has it. A track with neither, as every local file is, is matched by its
     details.
 
-    A new recording is grouped into the song of the first recording it's one song with automatically, and added to
-    grouped with that recording. Otherwise it's its own song. None for an item that isn't a track.
+    A new recording is grouped into the song of the first recording it's one song with automatically. Otherwise it's its
+    own song. Each grouping and merge is added to changes as it happens. None for an item that isn't a track.
     """
     if not isinstance(item, music_library.Track):
         return None
@@ -163,7 +200,7 @@ def recording(
                 found = known_id.recording
                 found.isrc = isrc
             else:
-                _merge(session, known_id.recording, into=found)
+                changes.append(_merge(session, known_id.recording, into=found))
     elif item.id is None:
         found = _with_the_same_details(session, item)
     if found is None:
@@ -186,7 +223,8 @@ def recording(
             alone = found.song
             found.song = same.song
             session.delete(alone)
-            grouped.append((found, same))
+            session.flush()
+            changes.append(GroupedRecording(as_recording(found), as_recording(same)))
     else:
         # Met again on another release, such as a compilation, it's still as old as its earliest.
         found.release_date = domain.earliest_release([found.release_date, item.release_date])
@@ -235,21 +273,21 @@ def _isrc(isrc: str | None) -> str | None:
     return (isrc or "").strip().upper() or None
 
 
-def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> None:
-    """Make every track, provider ID and kept-apart pair of a recording another's, group their songs unless the DJ has
-    kept them apart, and delete the recording, and its song if that has no other recording.
+def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> MergedRecording:
+    """Make every track, provider ID and kept-apart pair of a recording another's, and delete the recording.
+
+    Their songs are grouped, unless the DJ has kept any of their recordings apart. Then the recording left goes in the
+    first of these holding nothing it's kept apart from: its song, the deleted recording's, or a song of its own. Of
+    each song it's not in that either was, the recording returned is one it's kept apart from, if there is one.
     """
+    gone, songs = recording.id, (into.song_id, recording.song_id)
     for track in session.scalars(select(TrackRow).where(TrackRow.recording_id == recording.id)):
         track.recording = into
     for link in session.scalars(select(RecordingIdRow).where(RecordingIdRow.recording_id == recording.id)):
         link.recording = into
     into.release_date = domain.earliest_release([into.release_date, recording.release_date])
     # What it was kept apart from, the recording it joins is kept apart from, except itself.
-    pairs = session.scalars(
-        select(KeptApartRow).where(
-            (KeptApartRow.recording_id == recording.id) | (KeptApartRow.other_recording_id == recording.id)
-        )
-    ).all()
+    pairs = session.scalars(select(KeptApartRow).where(_kept_apart_pairs_of(recording.id))).all()
     for pair in pairs:
         session.delete(pair)
     session.flush()
@@ -257,11 +295,30 @@ def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> 
         other = pair.other_recording_id if pair.recording_id == recording.id else pair.recording_id
         if other != into.id:
             _keep_apart(session, into.id, other)
-    # The same recording is the same song, so their songs are one, unless the DJ has kept them apart.
-    _group(session, into, recording)
-    song = session.get_one(SongRow, recording.song_id)
+    if _kept_apart_from_its_song(session, into):
+        into.song = recording.song
+        session.flush()
+        if _kept_apart_from_its_song(session, into):
+            into.song = SongRow()
+    else:
+        _group(session, into, recording)
     session.delete(recording)
-    _drop_if_empty(session, song)
+    session.flush()
+    # A song grouped into the other has no recordings left.
+    left = [plain_recordings(session, RecordingRow.song_id == song) for song in songs if song != into.song_id]
+    now_apart = session.scalars(select(KeptApartRow).where(_kept_apart_pairs_of(into.id)))
+    kept_apart = {recording_id for pair in now_apart for recording_id in (pair.recording_id, pair.other_recording_id)}
+    return MergedRecording(
+        gone=gone,
+        into=as_recording(into),
+        taken_out=into.song_id != songs[0],
+        left=tuple(next((other for other in others if other.id in kept_apart), others[0]) for others in left if others),
+    )
+
+
+def _kept_apart_from_its_song(session: Session, recording: RecordingRow) -> bool:
+    """Whether the DJ has kept a recording apart from another of its song, as only a merge can leave it."""
+    return frozenset({recording.song_id}) in songs_kept_apart(session)
 
 
 def _first_of_the_same_song(session: Session, recording: RecordingRow) -> RecordingRow | None:
@@ -298,6 +355,11 @@ def _keep_apart(session: Session, first: int, second: int) -> None:
     """Remember that two recordings are of different songs, once however often it's said."""
     low, high = sorted((first, second))
     session.execute(insert(KeptApartRow).values(recording_id=low, other_recording_id=high).on_conflict_do_nothing())
+
+
+def _kept_apart_pairs_of(recording: int) -> ColumnElement[bool]:
+    """Whether a kept-apart pair has the recording in it, as either of the two."""
+    return or_(KeptApartRow.recording_id == recording, KeptApartRow.other_recording_id == recording)
 
 
 def songs_kept_apart(session: Session) -> set[frozenset[int]]:
