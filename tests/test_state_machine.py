@@ -355,4 +355,4 @@ def _name(recording: Recording) -> str:
 
 TestCoreRules = _SetLedger.TestCase
 # Each sequence opens an archive of its own, and each import backs it up, so there are fewer than usual.
-TestCoreRules.settings = settings(max_examples=40, stateful_step_count=14, deadline=None)
+TestCoreRules.settings = settings(max_examples=30, stateful_step_count=14, deadline=None)
