@@ -7,7 +7,7 @@ from setledger.operations import import_from_history, ungroup
 from setledger.storage import Archive
 
 
-@pytest.mark.xfail(reason="#195")
+@pytest.mark.xfail(raises=AssertionError, reason="#195: importing again groups two recordings ungrouped from one song")
 def test_importing_again_leaves_two_recordings_ungrouped_from_one_song_as_they_are(archive: Archive) -> None:
     library = FakeMusicLibrary()
     library.add(

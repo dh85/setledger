@@ -41,6 +41,7 @@ _STREAMED = {
     "album": "Anthem",
     "radio edit": "Anthem - Radio Edit",
     "extended mix": "Anthem (Extended Mix)",
+    "remaster": "Anthem - 2011 Remaster",
     "demo": "Anthem - Demo",
     "old demo": "Anthem - 1999 Demo",
 }
@@ -71,6 +72,7 @@ _new_sets = st.lists(_set_playlists(1), min_size=1, max_size=2)
 _near_miss_answers = st.lists(st.sampled_from([True, False, None]), min_size=1, max_size=5)
 # Drawn from the record as it is when the step runs, so a step names the tracks it's about.
 _archived_tracks = st.runner().flatmap(lambda machine: st.sampled_from(machine.tracks()))
+_archived_streamed = st.runner().flatmap(lambda machine: st.sampled_from(machine.streamed_tracks()))
 _archived_local_files = st.runner().flatmap(lambda machine: st.sampled_from(machine.local_files()))
 
 
@@ -120,6 +122,10 @@ class _SetLedger(RuleBasedStateMachine):
     def tracks(self) -> list[str]:
         """The tracks its sets hold, once each."""
         return sorted({name for names in self.sets.values() for name in names})
+
+    def streamed_tracks(self) -> list[str]:
+        """Never empty, as the first set has more tracks than there are local files."""
+        return [name for name in self.tracks() if name in _STREAMED]
 
     def local_files(self) -> list[str]:
         return [name for name in self.tracks() if name in _LOCAL_FILES]
@@ -234,6 +240,16 @@ class _SetLedger(RuleBasedStateMachine):
             self.ungrouped_since_import = True
             self.happened.add("ungrouped a recording from others")
 
+    # The next two do what once put a kept-apart pair in one song (#150), as random steps seldom come to it.
+
+    @rule(track=_archived_streamed, new_set=_set_playlists(1), near_misses=_near_miss_answers)
+    def ungroup_a_track_that_then_turns_out_to_be_others(
+        self, track: str, new_set: _SetPlaylist, near_misses: list[bool | None]
+    ) -> None:
+        self.ungroup(track)
+        same = [name for name in _STREAMED if self.isrcs[name] == self.isrcs[track]]
+        self.import_new_set_playlists([new_set, _SetPlaylist(same, with_isrcs=same)], near_misses)
+
     @precondition(lambda self: self.local_files())
     @rule(file=_archived_local_files, to_the_song_of=_archived_tracks)
     def link_local_file(self, file: str, to_the_song_of: str) -> None:
@@ -255,6 +271,15 @@ class _SetLedger(RuleBasedStateMachine):
             self.happened.add("linked a local file to another song")
         if replaced:
             self.happened.add("linked a local file to a song it was kept apart from")
+
+    @precondition(lambda self: self.local_files())
+    @rule(file=_archived_local_files, to_the_song_of=_archived_tracks, then_to_the_song_of=_archived_tracks)
+    def link_a_local_file_ungroup_it_and_link_it_again(
+        self, file: str, to_the_song_of: str, then_to_the_song_of: str
+    ) -> None:
+        self.link_local_file(file, to_the_song_of)
+        self.ungroup(file)
+        self.link_local_file(file, then_to_the_song_of)
 
     # What must always hold.
 
