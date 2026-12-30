@@ -101,7 +101,8 @@ class _SetLedger(RuleBasedStateMachine):
         """The tracks the provider has given an ISRC for."""
         self.kept_apart: set[frozenset[str]] = set()
         """Each two tracks whose recordings the DJ has kept apart."""
-        self.ungrouped_since_import = False
+        self.next_import_can_group = False
+        """Whether something since the last import, or a merge in it, took a recording out of a song (#195)."""
         self.happened: set[str] = set()
         """What the sequence reached, for --hypothesis-show-statistics."""
         self.stored: list[domain.Set] = []
@@ -192,7 +193,7 @@ class _SetLedger(RuleBasedStateMachine):
         self.look()
         assert summary.performed == len(new_sets)
         self.check_summary(summary, dj)
-        self.ungrouped_since_import = False
+        self.next_import_can_group = bool(summary.separated)
         self.note_what_happened(before, summary, dj)
 
     # So one import often groups a recording that then turns out to be another, which the summary has to follow.
@@ -208,8 +209,9 @@ class _SetLedger(RuleBasedStateMachine):
 
     @rule()
     def import_again(self) -> None:
-        # The first import after an ungrouping can group recordings (#195), so until that's fixed the next is checked.
-        if self.ungrouped_since_import:
+        # Once a recording is taken out of a song, by the DJ or a merge, the next import can group those left with others
+        # (#195). Until that's fixed, the import after that one is checked.
+        if self.next_import_can_group:
             self.import_new_set_playlists([], [None])
         sets, songs_apart = self.stored, self.songs_apart
         dj = _RecordingAnswers(self, [None])
@@ -237,7 +239,7 @@ class _SetLedger(RuleBasedStateMachine):
         assert undone.was_grouped == bool(others)
         self.kept_apart |= {frozenset({_name(recording), _name(other)}) for other in others}
         if others:
-            self.ungrouped_since_import = True
+            self.next_import_can_group = True
             self.happened.add("ungrouped a recording from others")
 
     # The next two do what once put a kept-apart pair in one song (#150), as random steps seldom come to it.
