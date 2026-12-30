@@ -223,16 +223,15 @@ def function_of(mutant: str) -> str:
 
 def test_digests() -> dict[str, dict[str, str]]:
     """A digest of each test in each test file, and of everything else in the file, by path from the project's folder."""
-    paths = sorted((ROOT / "tests").rglob("test_*.py"))
-    return {path.relative_to(ROOT).as_posix(): digests_in(path.read_bytes()) for path in paths}
+    paths = {path.relative_to(ROOT).as_posix(): path for path in sorted((ROOT / "tests").rglob("test_*.py"))}
+    return {name: digests_in(ast.parse(path.read_bytes(), filename=name)) for name, path in paths.items()}
 
 
-def digests_in(source: bytes) -> dict[str, str]:
+def digests_in(tree: ast.Module) -> dict[str, str]:
     """A digest of each test function with its decorators, by name, and of everything else.
 
     They're of the syntax tree, so comments and layout don't count. A test the file uses elsewhere counts as shared.
     """
-    tree = ast.parse(source)
     used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
     parts: defaultdict[str, list[str]] = defaultdict(list)
     for statement in tree.body:
@@ -240,6 +239,7 @@ def digests_in(source: bytes) -> dict[str, str]:
             isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef)
             and statement.name.startswith("test")
             and statement.name not in used
+            and not any(map(makes_a_fixture, statement.decorator_list))
         )
         parts[statement.name if is_test else SHARED].append(ast.dump(statement))
     return {name: hashlib.sha256("\n".join(part).encode()).hexdigest() for name, part in parts.items()}
@@ -247,6 +247,11 @@ def digests_in(source: bytes) -> dict[str, str]:
 
 def file_of(test: str) -> str:
     return test.split("::", 1)[0]
+
+
+def makes_a_fixture(decorator: ast.expr) -> bool:
+    """Whether it's pytest.fixture, by any name it's imported as that says so, called or not."""
+    return "fixture" in ast.unparse(decorator).split("(", 1)[0]
 
 
 @dataclass(frozen=True)

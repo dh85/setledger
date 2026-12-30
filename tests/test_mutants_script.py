@@ -307,3 +307,28 @@ def test_a_note_from_an_older_script_has_every_mutant_tested(project: Project) -
 
     assert run.passed, run.output
     assert run.tested == 4
+
+
+def test_a_fixture_named_like_a_test_counts_as_a_helper(project: Project) -> None:
+    project.edit("from made_up", "import pytest\nfrom made_up")
+    project.edit(
+        "def test_both():\n    check(add_one(double(0)), 1)",
+        "@pytest.fixture\ndef tested_adding():\n    check(add_one(double(0)), 1)\n\n\n"
+        '@pytest.mark.usefixtures("tested_adding")\ndef test_both():\n    pass',
+    )
+    assert project.run("--pull-request").passed
+    project.edit("check(add_one(double(0)), 1)", "add_one(double(0))")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "+ return number + 2" in run.output
+
+
+def test_a_test_file_that_cannot_be_read_is_named(project: Project) -> None:
+    project.edit("def test_both():", "def test_both(:")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert 'File "tests/test_numbers.py", line 12' in run.output
