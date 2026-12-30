@@ -364,7 +364,8 @@ class _SetLedger(RuleBasedStateMachine):
         self.next_import_can_change.discard(provider)
         if summary.separated:
             self.next_import_can_change |= {*_PROVIDERS}
-        if dj.imported:
+        # A near-miss answered no can keep a later merge from joining two songs, so it counts too.
+        if dj.imported or dj.answered_a_near_miss:
             self.songs_may_have_changed()
         self.note_what_happened(before, left_before, summary, dj)
 
@@ -650,6 +651,8 @@ class _RecordingAnswers(DJ):
         self.imported: set[SetName] = set()
         self.asked_about: list[tuple[Recording, Recording]] = []
         self.said_one_song: list[tuple[Recording, Recording]] = []
+        self.answered_a_near_miss = False
+        """Whether they said yes or no to any, rather than later."""
 
     def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
         assert {*question.names} <= {name.venue for name in self._to_import.values()}
@@ -701,6 +704,7 @@ class _RecordingAnswers(DJ):
             names = frozenset({_name(pair.first), _name(pair.second)})
             assert frozenset(map(self._record.recording_of, names)) not in already_apart
             self.asked_about.append((pair.first, pair.second))
+            self.answered_a_near_miss |= answer is not None
             if answer:
                 self.said_one_song.append((pair.first, pair.second))
             elif answer is False:
