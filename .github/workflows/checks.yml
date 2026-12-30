@@ -78,9 +78,24 @@ jobs:
       - run: python3 scripts/secret_rules.py
       - run: scripts/secret_scan.sh
 
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only these two, at the versions in mise.toml. mise has deprecated the short name actionlint for a fork.
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          install_args: aqua:rhysd/actionlint shellcheck
+      # Without shellcheck, actionlint skips the shell in the workflows and still passes. Here shellcheck runs first, so
+      # the step fails if it's missing.
+      - run: shellcheck scripts/*.sh .githooks/* && actionlint
+
   # The status main requires. It passes only if every job above succeeded: a failed, cancelled or skipped one fails it.
   checks:
-    needs: [quality, tests, secrets]
+    needs: [quality, tests, secrets, workflows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
