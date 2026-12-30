@@ -2305,6 +2305,49 @@ def test_a_recording_kept_apart_from_one_it_turns_out_to_be_stays_apart_from_the
     assert _songs(archive) == {frozenset({"Anthem - Radio Edit"}), frozenset({"Anthem (Album Version)"})}
 
 
+def test_a_recording_taken_out_of_a_song_is_reported_with_the_one_there_it_was_kept_apart_from(
+    archive: Archive,
+) -> None:
+    library = FakeMusicLibrary()
+    _import_next(archive, library, made_up_track("Anthem - Demo", "Artist A"))
+    _import_next(archive, library, _RADIO_EDIT)
+    [grouped] = _import_next(archive, library, _SINGLE).grouped
+    ungroup(archive, grouped.recording.id)
+    _import_next(archive, library, _ALBUM)
+    # Now the demo, archived first, is in the radio edit's song, but the DJ was never asked about it and the single.
+    demo_and_edit = frozenset({"Anthem - Demo", "Anthem - Radio Edit"})
+    import_from_history(archive, FakeMusicLibrary(), DJ(near_misses={demo_and_edit: True}), TODAY)
+
+    summary = _import_next(archive, library, _SINGLE_WITH_ITS_ISRC)
+
+    assert _songs(archive) == {demo_and_edit, frozenset({"Anthem (Album Version)"})}
+    assert [found.from_recording.title for found in summary.separated] == ["Anthem - Radio Edit"]
+
+
+@pytest.mark.parametrize("one_set", [True, False], ids=["in one set", "in two sets"])
+def test_a_grouping_a_later_merge_undoes_in_the_same_import_is_not_listed_to_undo(
+    archive: Archive, one_set: bool
+) -> None:
+    library = FakeMusicLibrary()
+    _import_next(archive, library, _RADIO_EDIT, made_up_track("Ballad", "Artist B"))
+    [grouped] = _import_next(archive, library, _SINGLE).grouped
+    ungroup(archive, grouped.recording.id)
+    # The album's recording is grouped with the radio edit, until the single turns out to be it.
+    album: list[Item] = [_ALBUM, made_up_track("Ballad - Radio Edit", "Artist B")]
+    if one_set:
+        library.add(set_playlist("DD Rock 2025.04.01"), [*album, _SINGLE_WITH_ITS_ISRC])
+    else:
+        library.add(set_playlist("DD Rock 2025.04.01"), album)
+        library.add(set_playlist("DD Rock 2025.04.02"), [_SINGLE_WITH_ITS_ISRC])
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert [(found.recording.title, found.from_recording.title) for found in summary.separated] == [
+        ("Anthem (Album Version)", "Anthem - Radio Edit")
+    ]
+    assert [found.recording.title for found in summary.grouped] == ["Ballad - Radio Edit"]
+
+
 def test_a_near_miss_answered_for_a_recording_merged_into_another_is_not_asked_again(archive: Archive) -> None:
     single = made_up_track("Anthem", "Artist A")
     library = _library(

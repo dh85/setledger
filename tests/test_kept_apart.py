@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from support import DJ, FakeMusicLibrary, made_up_track, set_playlist
 
@@ -127,6 +127,14 @@ def _change(archive: Archive, library: FakeMusicLibrary, change: _Change) -> Non
 # The fixture is only copied from, so every example can share it. Each opens its own archive, which takes a while.
 @settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(first=_imports, changes=_changes)
+# The two ways a kept-apart pair once ended up in one song (#150), as random changes don't always find them.
+# A track turns out to be one grouped with what it was ungrouped from.
+@example(
+    first=_Import([1], [], [None]),
+    changes=[_Import([0], [], [None]), _Ungroup(1), _Import([3], [], [None]), _SameRecording(0, 3)],
+)
+# A local file is linked again to the song it was ungrouped from.
+@example(first=_Import([0], ["my edit"], [None]), changes=[_Link(0, 0), _Ungroup(1), _Link(0, 0)])
 def test_recordings_kept_apart_are_never_in_one_song(
     migrated_archive: Path, first: _Import, changes: list[_Change]
 ) -> None:

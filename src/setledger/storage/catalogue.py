@@ -255,7 +255,8 @@ def _merge(
 
     Their songs are grouped, unless the DJ has kept any of their recordings apart. Then the recording left goes in the
     first of these holding nothing it's kept apart from: its song, the deleted recording's, or a song of its own. It's
-    returned with a recording of each song that either was in and it now isn't.
+    returned with a recording of each song that either was in and it now isn't: one it's kept apart from, if there is
+    one.
     """
     songs = into.song_id, recording.song_id
     for track in session.scalars(select(TrackRow).where(TrackRow.recording_id == recording.id)):
@@ -283,7 +284,13 @@ def _merge(
     session.flush()
     # A song grouped into the other has no recordings left.
     left = [plain_recordings(session, RecordingRow.song_id == song) for song in songs if song != into.song_id]
-    return [(as_recording(into), others[0]) for others in left if others]
+    now_apart = session.scalars(select(KeptApartRow).where(_kept_apart_pairs_of(into.id)))
+    kept_apart = {recording_id for pair in now_apart for recording_id in (pair.recording_id, pair.other_recording_id)}
+    return [
+        (as_recording(into), next((other for other in others if other.id in kept_apart), others[0]))
+        for others in left
+        if others
+    ]
 
 
 def _kept_apart_from_its_song(session: Session, recording: RecordingRow) -> bool:

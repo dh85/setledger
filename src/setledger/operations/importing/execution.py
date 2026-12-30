@@ -125,6 +125,8 @@ class _ImportRun:
         self._imported.append((name, playlist))
         self._grouped.extend(Grouped(recording, with_recording) for recording, with_recording in stored.grouped)
         self._separated.extend(Separated(recording, left) for recording, left in stored.separated)
+        if stored.separated:
+            self._grouped = self._groupings_that_stand()
         if positions:
             self._with_unknown_tracks.append(playlist.name)
         if len(kept) < len(items):
@@ -132,6 +134,19 @@ class _ImportRun:
         self._lead_artists_twice.extend(warnings)
         if stored.corrected is not None:
             self._corrected.append(CorrectedName(playlist.name, stored.corrected))
+
+    def _groupings_that_stand(self) -> list[Grouped]:
+        """The groupings so far whose two recordings are still one song, so the DJ isn't told to undo one that a merge
+        has undone."""
+        songs, _ = self._archive.songs(
+            recording.id for found in self._grouped for recording in (found.recording, found.with_recording)
+        )
+        # A recording merged into another is gone, so it has no song.
+        return [
+            found
+            for found in self._grouped
+            if found.recording.id in songs and songs[found.recording.id] == songs.get(found.with_recording.id)
+        ]
 
     def summary(self) -> ImportSummary:
         """What the import has done so far."""

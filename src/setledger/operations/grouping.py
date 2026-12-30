@@ -112,8 +112,8 @@ def recordings_of_its_song(archive: ArchiveReader, recording: int) -> tuple[doma
 
 
 def ungroup(archive: Archive, recording: int) -> Ungrouped:
-    """Undo a grouping: make the recording its own song, never to be grouped automatically with the song
-    it was in again.
+    """Undo a grouping: make the recording its own song, never again to be grouped automatically with the song it
+    was in.
 
     The archive is backed up first, since nothing else undoes it, unless the recording is its own song already. A
     recording the archive doesn't hold is refused with RecordingNotFound. While an import, a restore or another
