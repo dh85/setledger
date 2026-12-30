@@ -26,6 +26,42 @@ def test_the_tests_that_killed_most_of_a_functions_mutants_run_first_and_the_res
     assert order == [f"tests/test_cli.py::test_{name}" for name in "cbad"]
 
 
+def test_a_test_that_moved_to_another_file_still_runs_first() -> None:
+    killers = read_killers("setledger.x_main__mutmut_1\ttests/test_import.py::test_b\n")
+
+    order = killers_first(
+        ["tests/importing/test_items.py::test_a", "tests/importing/test_items.py::test_b"], killers["setledger.x_main"]
+    )
+
+    assert order == ["tests/importing/test_items.py::test_b", "tests/importing/test_items.py::test_a"]
+
+
+def test_a_test_that_moved_keeps_its_place_among_those_that_did_not() -> None:
+    killers = read_killers(
+        "setledger.x_main__mutmut_1\ttests/test_cli.py::test_b\n"
+        "setledger.x_main__mutmut_2\ttests/test_import.py::test_c\n"
+        "setledger.x_main__mutmut_3\ttests/test_import.py::test_c\n"
+    )
+
+    order = killers_first(
+        ["tests/test_cli.py::test_a", "tests/test_cli.py::test_b", "tests/importing/test_items.py::test_c"],
+        killers["setledger.x_main"],
+    )
+
+    assert order == ["tests/importing/test_items.py::test_c", "tests/test_cli.py::test_b", "tests/test_cli.py::test_a"]
+
+
+def test_a_moved_tests_kills_count_only_for_the_same_parameters() -> None:
+    killers = read_killers("setledger.x_main__mutmut_1\ttests/test_import.py::test_a[a::b]\n")
+
+    order = killers_first(
+        ["tests/importing/test_items.py::test_a[c::b]", "tests/importing/test_items.py::test_a[a::b]"],
+        killers["setledger.x_main"],
+    )
+
+    assert order == ["tests/importing/test_items.py::test_a[a::b]", "tests/importing/test_items.py::test_a[c::b]"]
+
+
 def test_a_function_with_no_kills_recorded_keeps_the_order_given() -> None:
     tests = ["tests/test_cli.py::test_b", "tests/test_cli.py::test_a"]
 
@@ -37,6 +73,17 @@ def test_a_function_that_moved_module_goes_by_the_kills_recorded_before_it_moved
     killers = {"setledger.storage.x_songs": Counter({"test_a": 2})}
 
     assert kills_before("setledger.storage.catalogue.x_songs", killers) == Counter({"test_a": 2})
+
+
+def test_a_function_and_a_test_that_both_moved_are_still_matched() -> None:
+    killers = read_killers("setledger.storage.x_songs__mutmut_1\ttests/test_storage.py::test_b\n")
+
+    order = killers_first(
+        ["tests/storage/test_opening.py::test_a", "tests/storage/test_opening.py::test_b"],
+        kills_before("setledger.storage.catalogue.x_songs", killers),
+    )
+
+    assert order == ["tests/storage/test_opening.py::test_b", "tests/storage/test_opening.py::test_a"]
 
 
 def test_a_function_with_kills_of_its_own_goes_by_those_alone() -> None:

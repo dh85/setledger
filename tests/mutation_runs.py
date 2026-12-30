@@ -9,7 +9,7 @@ Two changes, each made only in a mutant's run, so ordinary test runs are as befo
   stops at the first failure, but the tests that catch a mutant tend to be the slow, specific ones, so most of a
   mutation run went on tests that pass before one fails. Only the order changes, never which tests run, so a
   mutant's result is the same either way. A function that has moved goes by its name, as otherwise its mutants would
-  take many times as long in the next run (#135).
+  take many times as long in the next run (#135). So does a test that has moved to another file (#170).
 
 scripts/mutants.py turns these on by setting SETLEDGER_MUTANT_KILLS to the file this run's kills are added to, and
 SETLEDGER_MUTANT_KILLERS to the file of the last run's, if there is one. Without them this does nothing.
@@ -37,12 +37,15 @@ def function_of(mutant: str) -> str:
 
 
 def read_killers(text: str) -> dict[str, Counter[str]]:
-    """How many of each function's mutants each test killed, from lines of a mutant and a test, tab-separated."""
+    """How many of each function's mutants each test killed, from lines of a mutant and a test, tab-separated.
+
+    The tests go by their names, as killers_first looks them up.
+    """
     killers: defaultdict[str, Counter[str]] = defaultdict(Counter)
     for line in text.splitlines():
         mutant, _, test = line.partition("\t")
         if test:
-            killers[function_of(mutant)][test] += 1
+            killers[function_of(mutant)][_test_name(test)] += 1
     return dict(killers)
 
 
@@ -65,9 +68,17 @@ def _name(function: str) -> str:
     return mangled.rsplit("ǁ", 1)[-1].removeprefix("x_").lstrip("_")
 
 
+def _test_name(test: str) -> str:
+    """The test's name with its parameters but without its file, so that it's known after moving to another.
+
+    Tests of the same name in different files share their kills. That can only make a run slower.
+    """
+    return test.split("::", 1)[-1]
+
+
 def killers_first(tests: list[str], killed_before: Counter[str]) -> list[str]:
     """The tests, those that killed most of the function's mutants first, otherwise in the order given."""
-    return sorted(tests, key=lambda test: -killed_before[test])
+    return sorted(tests, key=lambda test: -killed_before[_test_name(test)])
 
 
 # Read once, when mutmut first loads the tests, so each mutant's run doesn't read it again.
