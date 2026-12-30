@@ -35,18 +35,29 @@ uv run pytest --cov                          # 100% lines and branches
 uv run python scripts/mutants.py             # every mutant caught or listed in tests/harmless_mutants.toml
 uv run python scripts/smoke.py               # the built wheel, installed: its commands, MCP server and migrations
 uv audit --locked --preview-features audit-command
+uv run python scripts/secret_rules.py        # .gitleaks.toml catches made-up credentials
+scripts/secret_scan.sh                       # no credential in any commit on the branch
 ```
 
 `.importlinter` holds the import rules, each with its reason. When one fails, fix the import, or ask the maintainer if the rule looks wrong. Never loosen a rule or add an exception just to pass. A new top-level module, or a new one in `operations`, fails until you give it a layer there. Nothing fails for a new outside library, so give it an owner there when you add it.
 
+When gitleaks finds something, in the pre-commit hook or in CI:
+
+- **A real credential that was pushed** is public, even once removed. Tell the maintainer at once, as only they can revoke or replace it, and do nothing else first. Then remove it from the code, and rewrite the PR's branch without it, since CI scans every commit. Rewrite any other history only if the maintainer decides to.
+- **A real credential that wasn't pushed**: take it out of the change, and out of any local commit that has it.
+- **A false alarm**: ask the maintainer before excusing it, with a `gitleaks:allow` comment on its line that gives the reason. The comment has to be in the commit that added the line, as CI scans each commit, so if that's already made, rewrite the PR's branch. Never excuse a folder, `tests/` included.
+- **A credential already in `main`'s history**, which can't be rewritten or given a comment: once it's revoked, and with the maintainer's approval, list its exact fingerprint in `.gitleaksignore`. Use that file for nothing else.
+
+Never commit with `--no-verify`. If the hook says gitleaks is missing, run `mise install gitleaks`. Gitleaks reads only file changes, so keep credentials out of commit messages, issues and PRs too.
+
 There are four mutation runs:
 
 - **While working**, `scripts/mutants.py --changed` gives quick feedback. It retests only the mutants of functions whose own code changed since the last run, and those not caught then, apart from the harmless ones. It leaves changes to tests, test helpers, `pyproject.toml` and `uv.lock` for the next of the runs below, so it doesn't notice a test that no longer catches what it did. It leaves them any mutant that took too long too, as it may not be caught.
-- **Before opening a PR**, `scripts/mutants.py` with no option tests every mutant from a clean start, in a few minutes. Only this finds another function's mutant that the change let survive, which the PR's CI would miss. Do it again after a later commit that changes a lot of code. A PR that changes only Markdown, YAML, `scripts/benchmark.py` and `scripts/smoke.py` doesn't need it.
+- **Before opening a PR**, `scripts/mutants.py` with no option tests every mutant from a clean start, in a few minutes. Only this finds another function's mutant that the change let survive, which the PR's CI would miss. Do it again after a later commit that changes a lot of code. A PR that changes only Markdown, YAML, `scripts/benchmark.py`, `scripts/secret_rules.py` and `scripts/smoke.py` doesn't need it.
 - **After every later commit**, `--pull-request` is the run a PR's CI does. It keeps the last run's results, and retests what `--changed` does and what that left. It also retests the mutants that a changed or removed test caught, every mutant a test file covers when anything else in it changed, such as a helper or an import, and every mutant when `pyproject.toml`, `uv.lock` or a test helper changed.
 - **Every night**, CI runs every mutant on `main`. It also does so after a merge that changes a file that makes the next PR retest every mutant, such as `uv.lock` or `tests/support.py`.
 
-A PR that changes only Markdown, YAML, `scripts/benchmark.py` and `scripts/smoke.py` skips the mutation run on CI, unless it changes `mutants.yml`.
+A PR that changes only Markdown, YAML, `scripts/benchmark.py`, `scripts/secret_rules.py` and `scripts/smoke.py` skips the mutation run on CI, unless it changes `mutants.yml`.
 
 The nightly run finds what the others missed, such as a mutant that survives only once two PRs are merged. When it fails, fix `main` first. The first run on a machine has nothing to start from, so it runs every mutant.
 

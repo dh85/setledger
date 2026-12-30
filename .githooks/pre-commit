@@ -1,0 +1,14 @@
+#!/bin/sh
+# Refuse a commit that contains a credential. Turn it on with: git config core.hooksPath .githooks
+
+# Run it, not just look for it: mise can have a gitleaks command with no version installed behind it.
+if ! gitleaks version >/dev/null 2>&1; then
+    echo "Commit refused: gitleaks, which checks it for credentials, isn't installed." >&2
+    echo "Run \"mise install gitleaks\", or install it yourself, at the version in mise.toml." >&2
+    exit 1
+fi
+
+if ! scripts/secret_scan.sh --staged; then
+    echo "Commit refused: gitleaks found a credential, or couldn't check. AGENTS.md says what to do." >&2
+    exit 1
+fi

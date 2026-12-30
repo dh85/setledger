@@ -2,6 +2,7 @@
 python = "3.15"
 uv = "0.14.0"
 gh = "latest"
+gitleaks = "8.30.1"
 
 [tasks.mutants]
 description = "Run every mutation test from a clean start, as CI does on main every night"

@@ -1,0 +1,24 @@
+# What gitleaks looks for: its own rules, and the credentials of the services SetLedger uses that they miss.
+# scripts/secret_rules.py checks the rules here.
+#
+# To excuse a false alarm, put a gitleaks:allow comment on its line, with the reason. Don't add an allowlist here.
+
+[extend]
+useDefault = true
+
+# An access token starts BQ and a refresh token AQ. Those seen so far were 131 to 270 characters.
+[[rules]]
+id = "spotify-token"
+description = "Spotify access or refresh token"
+regex = '''\b(?:BQ|AQ)[A-Za-z0-9_-]{100,}'''
+entropy = 4
+keywords = ["bq", "aq"]
+
+# Spotify's client secrets and Last.fm's API keys and secrets. Gitleaks' generic rule wants more variety in a value than
+# 32 hex digits always have, so it misses about one in five.
+[[rules]]
+id = "hex-secret"
+description = "Client secret or API key of 32 hex digits"
+regex = '''(?i)(?:secret|api[_-]?key)["'\]\\]*\s*(?::\s*[a-z]+\s*)?[:=,]\s*["']?([0-9a-f]{32})\b'''
+entropy = 2.5
+keywords = ["secret", "key"]

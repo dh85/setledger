@@ -62,9 +62,25 @@ jobs:
       # The wheel, installed on its own: what's missing from it, such as a migration, doesn't show in the runs above.
       - run: uv run python scripts/smoke.py
 
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every commit, as a credential that a later one removed is still public.
+          fetch-depth: 0
+      # Only gitleaks, at the version in mise.toml.
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          install_args: gitleaks
+      - run: python3 scripts/secret_rules.py
+      - run: scripts/secret_scan.sh
+
   # The status main requires. It passes only if every job above succeeded: a failed, cancelled or skipped one fails it.
   checks:
-    needs: [quality, tests]
+    needs: [quality, tests, secrets]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
