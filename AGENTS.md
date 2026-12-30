@@ -51,7 +51,7 @@ When gitleaks finds something, in the pre-commit hook or in CI:
 
 Never commit with `--no-verify`. If the hook says gitleaks is missing, run `mise install gitleaks`. Gitleaks reads only file changes, so keep credentials out of commit messages, issues and PRs too.
 
-If shellcheck or actionlint is missing, run `mise install actionlint shellcheck`. Without shellcheck, actionlint skips the shell in the workflows and still passes, so don't run it alone. When either finds something, fix it. If it's a false alarm, ask the maintainer before excusing it: for shellcheck, with a `# shellcheck disable=<code>` comment that gives the reason, and for actionlint's own rules, with an entry in `.github/actionlint.yaml` that does.
+If shellcheck or actionlint is missing, run `mise install aqua:rhysd/actionlint shellcheck`. Without shellcheck, actionlint skips the shell in the workflows and still passes, so don't run it alone. When either finds something, fix it. If it's a false alarm, ask the maintainer before excusing it: for shellcheck, with a `# shellcheck disable=<code>` comment that gives the reason, and for actionlint's own rules, with an entry in `.github/actionlint.yaml` that does.
 
 There are four mutation runs:
 
