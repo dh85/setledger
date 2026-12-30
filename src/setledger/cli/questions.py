@@ -141,10 +141,9 @@ def _yes(prompt: str) -> bool:
 
 def choice[T](prompt: str, choices: dict[str, T]) -> T:
     """What the DJ's answer stands for, asking again until it's one of the choices."""
-    while True:
-        answer = _answer(prompt).lower()
-        if answer in choices:
-            return choices[answer]
+    while (answer := _answer(prompt).lower()) not in choices:
+        pass
+    return choices[answer]
 
 
 def _answer(prompt: str) -> str:
