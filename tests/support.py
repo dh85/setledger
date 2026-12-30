@@ -131,7 +131,8 @@ class FakeMusicLibrary:
         return list(self.playlist_items[playlist])
 
 
-# Tests import library, recordings and songs under a leading underscore, as they have variables by those names.
+# Tests import library, recordings, songs and sometimes local_file under a leading underscore, where they have variables
+# by those names.
 
 
 def library(*playlists: tuple[str, list[Item]], not_owned: tuple[str, ...] = ()) -> FakeMusicLibrary:
