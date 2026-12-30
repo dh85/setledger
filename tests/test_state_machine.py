@@ -67,13 +67,10 @@ def _set_playlists(fewest: int) -> st.SearchStrategy[_SetPlaylist]:
     )
 
 
-_new_sets = st.lists(_set_playlists(1), min_size=1, max_size=3)
+_new_sets = st.lists(_set_playlists(1), min_size=1, max_size=2)
 _near_miss_answers = st.lists(st.sampled_from([True, False, None]), min_size=1, max_size=5)
 # Drawn from the record as it is when the step runs, so a step names the tracks it's about.
 _archived_tracks = st.runner().flatmap(lambda machine: st.sampled_from(machine.tracks()))
-_archived_without_isrcs = st.runner().flatmap(
-    lambda machine: st.lists(st.sampled_from(machine.tracks_without_isrcs()), min_size=1, max_size=5, unique=True)
-)
 _archived_local_files = st.runner().flatmap(lambda machine: st.sampled_from(machine.local_files()))
 
 
@@ -123,9 +120,6 @@ class _SetLedger(RuleBasedStateMachine):
     def tracks(self) -> list[str]:
         """The tracks its sets hold, once each."""
         return sorted({name for names in self.sets.values() for name in names})
-
-    def tracks_without_isrcs(self) -> list[str]:
-        return [name for name in self.tracks() if name in _STREAMED and name not in self.isrc_given]
 
     def local_files(self) -> list[str]:
         return [name for name in self.tracks() if name in _LOCAL_FILES]
@@ -195,10 +189,16 @@ class _SetLedger(RuleBasedStateMachine):
         self.ungrouped_since_import = False
         self.note_what_happened(before, summary, dj)
 
-    @precondition(lambda self: self.tracks_without_isrcs())
-    @rule(tracks=_archived_without_isrcs, near_misses=_near_miss_answers)
-    def import_a_set_where_isrcs_appear(self, tracks: list[str], near_misses: list[bool | None]) -> None:
-        self.import_new_set_playlists([_SetPlaylist(tracks, with_isrcs=tracks)], near_misses)
+    # So one import often groups a recording that then turns out to be another, which the summary has to follow.
+    @rule(
+        new_set=_set_playlists(1),
+        isrcs_appear_for=st.lists(st.sampled_from(list(_STREAMED)), min_size=2, max_size=5, unique=True),
+        near_misses=_near_miss_answers,
+    )
+    def import_a_set_and_then_one_where_isrcs_appear(
+        self, new_set: _SetPlaylist, isrcs_appear_for: list[str], near_misses: list[bool | None]
+    ) -> None:
+        self.import_new_set_playlists([new_set, _SetPlaylist(isrcs_appear_for, isrcs_appear_for)], near_misses)
 
     @rule()
     def import_again(self) -> None:
@@ -355,4 +355,4 @@ def _name(recording: Recording) -> str:
 
 TestCoreRules = _SetLedger.TestCase
 # Each sequence opens an archive of its own, and each import backs it up, so there are fewer than usual.
-TestCoreRules.settings = settings(max_examples=50, stateful_step_count=12, deadline=None)
+TestCoreRules.settings = settings(max_examples=40, stateful_step_count=14, deadline=None)
