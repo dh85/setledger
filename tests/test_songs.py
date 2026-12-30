@@ -1,4 +1,4 @@
-"""The rules for grouping recordings into songs, as plain Python."""
+"""The domain as plain Python: the rules for grouping recordings into songs, and that it loads no outside system."""
 
 import dataclasses
 import re
