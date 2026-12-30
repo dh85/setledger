@@ -3,7 +3,7 @@
 from datetime import date
 
 import pytest
-from support import DJ, TODAY, made_up_track, set_playlist
+from support import DJ, TODAY, every_set, made_up_track, set_playlist
 from support import library as _library
 
 from setledger.operations import (
@@ -12,7 +12,6 @@ from setledger.operations import (
     VenueSpelling,
     corrected_names,
     import_from_history,
-    sets,
 )
 from setledger.storage import Archive
 
@@ -27,7 +26,7 @@ def test_a_new_set_at_a_known_venue_is_imported_without_asking(archive: Archive)
 
     assert again.asked == []
     assert summary.performed == 1
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7), date(2025, 1, 14)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 7), date(2025, 1, 14)]
 
 
 def test_the_dj_confirms_the_new_venue_names_before_any_set_is_stored(archive: Archive) -> None:
@@ -40,7 +39,7 @@ def test_the_dj_confirms_the_new_venue_names_before_any_set_is_stored(archive: A
 
     class Watching(DJ):
         def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
-            stored_when_asked.append(len(sets(archive, TODAY)))
+            stored_when_asked.append(len(every_set(archive, TODAY)))
             return super().confirm_venue_names(question)
 
     dj = Watching()
@@ -60,7 +59,7 @@ def test_a_set_at_a_venue_the_dj_does_not_confirm_is_left_out_and_asked_about_ag
     again = DJ(rejects=frozenset({"Double D Rock"}))
     import_from_history(archive, library, again, TODAY)
 
-    assert [found.venue for found in sets(archive, TODAY)] == ["DD Rock"]
+    assert [found.venue for found in every_set(archive, TODAY)] == ["DD Rock"]
     # Named, so the DJ can see which sets wait on the venue name.
     assert summary.unconfirmed_venue == ("Double D Rock 2019.01.08",)
     assert again.asked == [ConfirmVenueNames(("Double D Rock",))]
@@ -96,7 +95,7 @@ def test_a_venue_spelling_the_dj_says_is_an_existing_venue_files_its_sets_under_
 
     summary = import_from_history(archive, library, dj, TODAY)
 
-    assert [(found.venue, found.set_date) for found in sets(archive, TODAY)] == [
+    assert [(found.venue, found.set_date) for found in every_set(archive, TODAY)] == [
         ("DD Rock", date(2019, 1, 8)),
         ("DD Rock", date(2025, 1, 7)),
     ]
@@ -118,7 +117,7 @@ def test_a_venue_spelling_after_one_left_for_later_is_still_resolved(archive: Ar
     summary = import_from_history(archive, library, dj, TODAY)
 
     assert [question.name for question in dj.asked_spellings] == ["DD Rok", "Double D Rock"]
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2019, 1, 8), date(2025, 1, 7)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2019, 1, 8), date(2025, 1, 7)]
     assert summary.unconfirmed_venue == ("DD Rok 2019.01.15",)
 
 
@@ -137,7 +136,7 @@ def test_a_remembered_venue_spelling_is_recognised_at_a_later_import_without_ask
 
     assert (again.asked, again.asked_spellings) == ([], [])
     assert summary.corrected == (CorrectedName("Double D Rock 2019.01.15", "DD Rock 2019.01.15"),)
-    assert [found.venue for found in sets(archive, TODAY)] == ["DD Rock"] * 3
+    assert [found.venue for found in every_set(archive, TODAY)] == ["DD Rock"] * 3
 
 
 def test_a_venue_spelling_left_for_later_is_left_out_and_asked_about_again(archive: Archive) -> None:
@@ -176,7 +175,7 @@ def test_a_venue_spelling_answered_with_a_name_that_is_not_a_standard_venue_is_r
     with pytest.raises(ValueError, match="Made Up Venue"):
         import_from_history(archive, library, dj, TODAY)
 
-    assert (sets(archive, TODAY), archive.venue_names()) == ([], set())
+    assert (every_set(archive, TODAY), archive.venue_names()) == ([], set())
 
 
 def test_an_answer_naming_a_venue_that_was_not_proposed_adds_nothing(archive: Archive) -> None:

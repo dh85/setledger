@@ -9,11 +9,11 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
-from support import DJ, TODAY, FakeMusicLibrary, backups, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, backups, every_set, made_up_track, set_playlist
 from support import library as _library
 
 from setledger.music_library import SourceError
-from setledger.operations import AskingNearMisses, ImportSummary, Reading, import_from_history, sets
+from setledger.operations import AskingNearMisses, ImportSummary, Reading, import_from_history
 from setledger.storage import Archive, StorageError
 
 
@@ -42,12 +42,12 @@ def test_importing_again_changes_nothing_and_asks_nothing(archive: Archive) -> N
         ("Pepsi Blues 2026.12.30", [made_up_track("Planned Song", "Artist B")]),
     )
     import_from_history(archive, library, DJ(), TODAY)
-    before = sets(archive, TODAY)
+    before = every_set(archive, TODAY)
     again = DJ()
 
     summary = import_from_history(archive, library, again, TODAY)
 
-    assert sets(archive, TODAY) == before
+    assert every_set(archive, TODAY) == before
     assert again.asked == []
     assert summary == ImportSummary(
         performed=0, planned=0, already_archived=2, unconfirmed_venue=(), duplicates=(), changed_since_import=0
@@ -128,7 +128,7 @@ def test_a_music_library_that_cannot_be_read_at_all_stops_the_import_and_keeps_t
     with pytest.raises(SourceError):
         import_from_history(archive, library, DJ(), TODAY)
 
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 7)]
 
 
 def test_a_music_library_that_cannot_list_its_playlists_stops_the_import(archive: Archive) -> None:
@@ -142,7 +142,7 @@ def test_a_backup_that_cannot_be_made_is_a_storage_error_and_nothing_is_imported
     with pytest.raises(StorageError, match=re.escape(str(archive.path))):
         import_from_history(archive, _library(("DD Rock 2025.01.07", [made_up_track("Anthem")])), DJ(), TODAY)
 
-    assert sets(archive, TODAY) == []
+    assert every_set(archive, TODAY) == []
 
 
 def test_a_backup_that_fails_part_way_leaves_nothing_in_the_backups_folder(archive: Archive) -> None:

@@ -12,6 +12,9 @@ from setledger.operations.names import likeness, standard_theme, standard_venue
 from setledger.settings import Settings
 from setledger.storage import ArchiveReader
 
+ANSWER_LIMIT = 50
+"""The most sets, songs or play counts an answer holds, unless more are asked for."""
+
 
 class SetNotFound(LookupError):
     """The archive holds no set at that venue on that set date."""
@@ -42,9 +45,22 @@ def _check_range(since: date | None, until: date | None) -> None:
         raise DateRangeReversed(f"the date range starts on {starts}, after it ends on {ends}")
 
 
+def _check_limit(limit: int) -> None:
+    if limit < 1:
+        raise ImpossibleFilter(f"the limit must be at least 1, not {limit}")
+
+
 def _in_range(day: date, since: date | None, until: date | None) -> bool:
     """Whether a day is in a date range, which includes its first and last days."""
     return (since is None or since <= day) and (until is None or day <= until)
+
+
+@dataclass(frozen=True)
+class FoundSets:
+    sets: tuple[domain.SetSummary, ...]
+    """The first of the sets found, up to the limit."""
+    total: int
+    """How many sets were found."""
 
 
 def sets(
@@ -55,21 +71,25 @@ def sets(
     since: date | None = None,
     until: date | None = None,
     theme: str | None = None,
-) -> list[domain.Set]:
-    """Every set in the archive meeting all the filters given, by set date and then venue, with its status on the given
-    day. The days since and until are both included.
+    limit: int = ANSWER_LIMIT,
+) -> FoundSets:
+    """Every set in the archive, performed or planned, meeting all the filters given: the newest first, and then by
+    venue. Each has its status on the given day. The days since and until are both included.
 
     The venue and theme can be given in any case or by another spelling the DJ has resolved. One the archive doesn't
-    know is refused with VenueNotFound or ThemeNotFound, and a range that ends before it starts with DateRangeReversed.
+    know is refused with VenueNotFound or ThemeNotFound, a range that ends before it starts with DateRangeReversed, and
+    a limit below 1 with ImpossibleFilter.
     """
     _check_range(since, until)
-    return archive.sets(
+    _check_limit(limit)
+    found = archive.set_summaries(
         today,
         venue=None if venue is None else standard_venue(archive, venue),
         since=since,
         until=until,
         theme=None if theme is None else standard_theme(archive, theme),
     )
+    return FoundSets(tuple(found[:limit]), len(found))
 
 
 def show_set(archive: ArchiveReader, venue: str, set_date: date, today: date) -> domain.Set:
@@ -79,15 +99,12 @@ def show_set(archive: ArchiveReader, venue: str, set_date: date, today: date) ->
     doesn't hold is refused with SetNotFound.
     """
     standard = standard_venue(archive, venue)
-    found = archive.sets(today, venue=standard, since=set_date, until=set_date)
-    if not found:
+    found = archive.set_at(standard, set_date, today)
+    if found is None:
         raise SetNotFound(f"the archive holds no set at {standard} on {domain.written_set_date(set_date)}")
-    # A venue has at most one set per set date.
-    return found[0]
+    return found
 
 
-ANSWER_LIMIT = 50
-"""The most songs or play counts an answer holds, unless more are asked for."""
 _DEFAULT_SETTINGS = Settings()
 _CLOSEST_ARTISTS = 5
 """How many artists are suggested for a name the archive doesn't know."""
@@ -179,11 +196,6 @@ def _artists_named(songs: list[_SongInSets], name: str) -> set[domain.Artist]:
         likely = sorted(sorted(set(named.values())), key=lambda known: likeness(name, known), reverse=True)
         raise ArtistNotFound(name, tuple(likely[:_CLOSEST_ARTISTS]))
     return found
-
-
-def _check_limit(limit: int) -> None:
-    if limit < 1:
-        raise ImpossibleFilter(f"the limit must be at least 1, not {limit}")
 
 
 def find_songs(

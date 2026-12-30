@@ -8,6 +8,7 @@ import pytest
 from support import (
     FakeMusicLibrary,
     anthem_grouped_with_its_radio_edit,
+    every_set,
     made_up_track,
     one_song,
     set_playlist,
@@ -15,7 +16,6 @@ from support import (
 
 from setledger.cli.main import main
 from setledger.domain import Recording
-from setledger.operations import sets
 from setledger.storage import open_archive
 
 
@@ -30,7 +30,7 @@ def test_ungroup_makes_a_recording_its_own_song(monkeypatch: pytest.MonkeyPatch)
     main(["ungroup", "2"])
 
     with open_archive() as archive:
-        first, second = (found.tracks[0] for found in sets(archive, date.today()))
+        first, second = (found.tracks[0] for found in every_set(archive, date.today()))
     assert isinstance(first, Recording)
     assert isinstance(second, Recording)
     assert first.song != second.song

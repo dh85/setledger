@@ -5,12 +5,12 @@ import re
 from datetime import date
 
 import pytest
-from support import DJ, TODAY, FakeMusicLibrary, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, every_set, made_up_track, set_playlist
 from support import library as _library
 from support import recordings as _recordings
 
 from setledger.domain import SetName
-from setledger.operations import ConfirmVenueNames, CorrectedName, OddName, corrected_names, import_from_history, sets
+from setledger.operations import ConfirmVenueNames, CorrectedName, OddName, corrected_names, import_from_history
 from setledger.storage import Archive
 
 
@@ -86,7 +86,7 @@ def test_an_odd_name_resolved_as_a_set_is_stored_with_its_corrected_venue_set_da
 
     assert [
         (found.venue, found.set_date, found.theme, [track.title for track in _recordings(found)])
-        for found in sets(archive, TODAY)
+        for found in every_set(archive, TODAY)
     ] == [
         ("DD Rock", date(2025, 10, 31), "Halloween", ["Thriller"]),
         ("Pepsi Blues", date(2025, 11, 4), None, ["Blue Song"]),
@@ -104,7 +104,7 @@ def test_a_playlist_marked_as_not_a_set_is_not_asked_about_again(archive: Archiv
 
     summary = import_from_history(archive, library, again, TODAY)
 
-    assert (again.odd_names, sets(archive, TODAY)) == ([], [])
+    assert (again.odd_names, every_set(archive, TODAY)) == ([], [])
     assert summary.not_a_set == 2
 
 
@@ -163,7 +163,7 @@ def test_an_odd_name_resolved_as_a_set_left_out_for_its_venue_is_not_asked_about
     import_from_history(archive, library, again, TODAY)
 
     assert again.odd_names == []
-    assert [(found.venue, found.set_date, found.theme) for found in sets(archive, TODAY)] == [
+    assert [(found.venue, found.set_date, found.theme) for found in every_set(archive, TODAY)] == [
         ("DD Rock", date(2025, 1, 7), "Xmas")
     ]
 

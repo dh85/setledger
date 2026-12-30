@@ -3,10 +3,10 @@
 from datetime import date
 
 import pytest
-from support import DJ, TODAY, FakeMusicLibrary, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, every_set, made_up_track, set_playlist
 from support import library as _library
 
-from setledger.operations import ConfirmThemes, CorrectedName, ThemeSpelling, import_from_history, sets
+from setledger.operations import ConfirmThemes, CorrectedName, ThemeSpelling, import_from_history
 from setledger.storage import Archive
 
 
@@ -40,7 +40,7 @@ def test_a_set_with_a_theme_the_dj_does_not_confirm_is_left_out_and_asked_about_
     again = DJ(rejects=frozenset({"Xmass"}))
     import_from_history(archive, library, again, TODAY)
 
-    assert [found.theme for found in sets(archive, TODAY)] == [None]
+    assert [found.theme for found in every_set(archive, TODAY)] == [None]
     assert summary.unconfirmed_theme == ("DD Rock 2024.12.24 (Xmass)",)
     assert again.asked_themes == [ConfirmThemes(("Xmass",))]
 
@@ -83,7 +83,7 @@ def test_a_theme_spelling_the_dj_says_is_a_theme_files_its_set_under_that_theme_
     again = DJ()
     later = import_from_history(archive, library, again, TODAY)
 
-    assert [found.theme for found in sets(archive, TODAY)] == ["Xmas"] * 3
+    assert [found.theme for found in every_set(archive, TODAY)] == ["Xmas"] * 3
     # Waiting to be renamed in the provider, and nothing is written there.
     assert summary.corrected == (CorrectedName("DD Rock 2024.12.24 (Xmass)", "DD Rock 2024.12.24 (Xmas)"),)
     assert library.listed[: len(listed)] == listed
@@ -124,7 +124,7 @@ def test_a_theme_spelling_answered_with_a_theme_that_is_not_confirmed_is_refused
     with pytest.raises(ValueError, match="Made Up Theme"):
         import_from_history(archive, library, dj, TODAY)
 
-    assert (len(sets(archive, TODAY)), archive.venue_names()) == (1, {"DD Rock"})
+    assert (len(every_set(archive, TODAY)), archive.venue_names()) == (1, {"DD Rock"})
 
 
 def test_the_theme_of_a_set_left_out_as_a_duplicate_is_not_asked_about(archive: Archive) -> None:

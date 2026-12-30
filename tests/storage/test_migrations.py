@@ -14,7 +14,7 @@ from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import URL, Connection, Table, create_engine, inspect
 from sqlalchemy.sql.schema import SchemaItem
-from support import archive_from_before_songs, tables
+from support import archive_from_before_songs, every_set, tables
 from support import backups_in as _backups
 
 import setledger
@@ -92,7 +92,7 @@ def test_a_position_archived_as_unavailable_reads_as_an_unknown_track(tmp_path: 
         connection.commit()
 
     with open_archive(database) as archive:
-        [found] = archive.sets(date(2026, 12, 28))
+        [found] = every_set(archive, date(2026, 12, 28))
 
     assert found.tracks == (UnknownTrack(),)
     with contextlib.closing(sqlite3.connect(database)) as connection:
@@ -172,7 +172,7 @@ def test_each_recording_archived_before_songs_is_its_own_song_and_one_with_no_pr
     archive_from_before_songs(database)
 
     with open_archive(database) as archive:
-        [found] = archive.sets(date(2026, 12, 28))
+        [found] = every_set(archive, date(2026, 12, 28))
 
     assert [(track.title, track.local) for track in found.tracks if isinstance(track, Recording)] == [
         ("Anthem", False),

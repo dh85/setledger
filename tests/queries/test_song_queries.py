@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from support import DJ, TODAY, FakeMusicLibrary, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, every_set, made_up_track, set_playlist
 
 from setledger.domain import Recording
 from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem
@@ -23,7 +23,6 @@ from setledger.operations import (
     link_local_file,
     play_counts,
     rediscoveries,
-    sets,
 )
 from setledger.settings import Settings
 from setledger.storage import Archive, open_archive
@@ -187,7 +186,7 @@ def _local_file(title: str, *artists: str) -> Track:
 
 def _link(archive: Archive, title: str, song: str) -> None:
     songs = {found.song.title: found.song.id for found in find_songs(archive, TODAY).songs}
-    tracks = [track for each in sets(archive, TODAY) for track in each.tracks if isinstance(track, Recording)]
+    tracks = [track for each in every_set(archive, TODAY) for track in each.tracks if isinstance(track, Recording)]
     [local] = [track for track in tracks if track.title == title]
     link_local_file(archive, local.id, songs[song])
 

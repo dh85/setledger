@@ -14,9 +14,18 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from support import DJ, TODAY, FakeMusicLibrary, archive_at, archive_from_before_songs, made_up_track, set_playlist
+from support import (
+    DJ,
+    TODAY,
+    FakeMusicLibrary,
+    archive_at,
+    archive_from_before_songs,
+    every_set,
+    made_up_track,
+    set_playlist,
+)
 
-from setledger.operations import backups, import_from_history, restore, sets
+from setledger.operations import backups, import_from_history, restore
 from setledger.storage import Archive, StorageError, open_archive
 
 
@@ -28,7 +37,7 @@ def _import_set(archive: Archive, name: str) -> None:
 
 
 def _venues(archive: Archive) -> list[str]:
-    return [found.venue for found in sets(archive, TODAY)]
+    return [found.venue for found in every_set(archive, TODAY)]
 
 
 @contextlib.contextmanager
@@ -140,7 +149,7 @@ def test_a_backup_from_an_older_version_is_restored_and_migrated_when_the_archiv
 
     assert older.read_bytes() == as_made
     with open_archive(archive.path) as reopened:
-        [found] = sets(reopened, TODAY)
+        [found] = every_set(reopened, TODAY)
     assert (found.venue, len(found.tracks)) == ("DD Rock", 3)
 
 

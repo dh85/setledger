@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from setledger import domain, music_library
@@ -82,7 +82,20 @@ def corrected_names(session: Session) -> list[tuple[str, str]]:
     return [(name, corrected) for name, corrected in rows if corrected is not None]
 
 
-def sets(
+def set_at(session: Session, venue: str, set_date: date, today: date) -> domain.Set | None:
+    row = session.scalar(select(SetRow).join(SetRow.venue).where(VenueRow.name == venue, SetRow.set_date == set_date))
+    if row is None:
+        return None
+    return domain.Set(
+        venue=row.venue.name,
+        set_date=row.set_date,
+        theme=row.theme,
+        status=domain.status_on(row.set_date, today),
+        tracks=tuple(_as_item(track) for track in row.tracks),
+    )
+
+
+def set_summaries(
     session: Session,
     today: date,
     *,
@@ -90,7 +103,7 @@ def sets(
     since: date | None = None,
     until: date | None = None,
     theme: str | None = None,
-) -> list[domain.Set]:
+) -> list[domain.SetSummary]:
     wanted: list[ColumnElement[bool]] = []
     if venue is not None:
         wanted.append(VenueRow.name == venue)
@@ -100,16 +113,17 @@ def sets(
         wanted.append(SetRow.set_date <= until)
     if theme is not None:
         wanted.append(SetRow.theme == theme)
-    rows = session.scalars(select(SetRow).join(SetRow.venue).where(*wanted).order_by(SetRow.set_date, VenueRow.name))
+    positions = select(func.count()).where(TrackRow.set_id == SetRow.id).scalar_subquery()
+    rows = session.execute(
+        select(VenueRow.name, SetRow.set_date, SetRow.theme, positions)
+        .select_from(SetRow)
+        .join(SetRow.venue)
+        .where(*wanted)
+        .order_by(SetRow.set_date.desc(), VenueRow.name)
+    )
     return [
-        domain.Set(
-            venue=row.venue.name,
-            set_date=row.set_date,
-            theme=row.theme,
-            status=domain.status_on(row.set_date, today),
-            tracks=tuple(_as_item(track) for track in row.tracks),
-        )
-        for row in rows
+        domain.SetSummary(name, set_date, themed, domain.status_on(set_date, today), count)
+        for name, set_date, themed, count in rows
     ]
 
 

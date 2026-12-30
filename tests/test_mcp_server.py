@@ -78,7 +78,8 @@ def test_lists_sets_by_venue_date_range_and_theme() -> None:
     assert result.structured_content == {
         "sets": [
             {"venue": "DD Rock", "set_date": "2025-10-31", "theme": "Halloween", "status": "performed", "positions": 4}
-        ]
+        ],
+        "total": 1,
     }
 
 
@@ -88,11 +89,21 @@ def test_lists_every_set_when_not_filtered() -> None:
 
     assert result.structured_content is not None
     assert [(one["venue"], one["set_date"], one["status"]) for one in result.structured_content["sets"]] == [
+        ("DD Rock", "2026-12-29", "planned"),
+        ("DD Rock", "2025-11-07", "performed"),
         ("DD Rock", "2025-10-31", "performed"),
         ("Pepsi Blues", "2025-10-31", "performed"),
-        ("DD Rock", "2025-11-07", "performed"),
-        ("DD Rock", "2026-12-29", "planned"),
     ]
+    assert result.structured_content["total"] == 4
+
+
+@pytest.mark.usefixtures("archived")
+def test_lists_the_newest_sets_up_to_a_limit_with_how_many_there_are() -> None:
+    result = _call("list_sets", limit=1)
+
+    assert result.structured_content is not None
+    assert [one["set_date"] for one in result.structured_content["sets"]] == ["2026-12-29"]
+    assert result.structured_content["total"] == 4
 
 
 @pytest.mark.usefixtures("archived")
@@ -348,7 +359,7 @@ def test_offers_the_tools_with_their_inputs() -> None:
     tools = _tools()
 
     assert {name: set(tool.input_schema["properties"]) for name, tool in tools.items()} == {
-        "list_sets": {"venue", "since", "until", "theme"},
+        "list_sets": {"venue", "since", "until", "theme", "limit"},
         "show_set": {"venue", "set_date"},
         "find_songs": {
             "venue",
@@ -372,8 +383,9 @@ def test_offers_the_tools_with_their_inputs() -> None:
     assert "required" not in tools["list_sets"].input_schema
     assert tools["show_set"].input_schema["required"] == ["venue", "set_date"]
     assert all(tool.description for tool in tools.values())
-    # It's not a count of tracks, so Claude has to be told.
-    assert "positions" in (tools["list_sets"].description or "")
+    # Positions aren't a count of tracks, and there can be more sets than are listed, so Claude has to be told.
+    for told in ("positions", "newest", "limit", "total"):
+        assert told in (tools["list_sets"].description or "")
 
 
 def test_tells_claude_the_tools_only_read_the_archive() -> None:
@@ -400,7 +412,8 @@ def test_tells_claude_the_tools_only_read_the_archive() -> None:
         ("play_counts", {"by": "theme"}, ["by", "song", "artist", "venue"]),
         ("play_counts", {"by": "song", "since": "2025-11-01", "until": "2025-10-31"}, ["2025.11.01", "2025.10.31"]),
         ("rediscoveries", {"limit": 0}, ["limit", "0"]),
-        ("list_sets", {"song": "Anthem", "artist": "Artist A"}, ["artist, song", "venue, since, until, theme"]),
+        ("list_sets", {"limit": 0}, ["limit", "0"]),
+        ("list_sets", {"song": "Anthem", "artist": "Artist A"}, ["artist, song", "venue, since, until, theme, limit"]),
     ],
     ids=[
         "unknown venue",
@@ -416,6 +429,7 @@ def test_tells_claude_the_tools_only_read_the_archive() -> None:
         "counted by something else",
         "play counts with dates the wrong way round",
         "no room for an answer",
+        "no room for a set",
         "filters it lacks",
     ],
 )

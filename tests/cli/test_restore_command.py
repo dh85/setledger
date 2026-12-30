@@ -15,16 +15,17 @@ from support import (
     FakeMusicLibrary,
     Interrupted,
     anthem_grouped_with_its_radio_edit,
+    every_set,
 )
 
 from setledger.cli.main import main
-from setledger.operations import backups, sets
+from setledger.operations import backups
 from setledger.storage import open_archive
 
 
 def _sets_and_backups() -> tuple[int, int]:
     with open_archive() as archive:
-        return len(sets(archive, date.today())), len(backups(archive))
+        return len(every_set(archive, date.today())), len(backups(archive))
 
 
 def test_restore_puts_back_the_backup_the_dj_chooses(monkeypatch: pytest.MonkeyPatch) -> None:
