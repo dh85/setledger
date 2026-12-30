@@ -8,24 +8,16 @@ import signal
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator
-from datetime import UTC, date, datetime
+from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
 import pytest
-from support import DJ, FakeMusicLibrary, archive_at, archive_from_before_songs, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, archive_at, archive_from_before_songs, made_up_track, set_playlist
 
 from setledger.operations import backups, import_from_history, restore, sets
 from setledger.storage import Archive, StorageError, open_archive
-
-TODAY = date(2026, 12, 28)
-
-
-@pytest.fixture
-def archive(new_archive: Path) -> Iterator[Archive]:
-    with open_archive(new_archive) as opened:
-        yield opened
 
 
 def _import_set(archive: Archive, name: str) -> None:

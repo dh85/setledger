@@ -1,6 +1,7 @@
-"""Test helpers: an in-memory music library, the user's side of logging in to Spotify, and the ways a run fails."""
+"""Test helpers: a made-up music library, what an import stores from one, logging in to Spotify, and how a run fails."""
 
 import contextlib
+import dataclasses
 import errno
 import io
 import json
@@ -24,7 +25,8 @@ from spotify_json import API, page, serve_pages, track
 from sqlalchemy import URL, create_engine
 
 import setledger
-from setledger.domain import NotASet, SetName
+from setledger import domain
+from setledger.domain import NotASet, Recording, SetName
 from setledger.music_library import (
     Artist,
     InvalidPlaylist,
@@ -47,8 +49,9 @@ from setledger.operations import (
     ThemeSpelling,
     VenueSpelling,
     import_from_history,
+    sets,
 )
-from setledger.storage import open_archive
+from setledger.storage import Archive, open_archive
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
 needs_posix_modes = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
@@ -59,6 +62,9 @@ SCOPE = "playlist-read-private playlist-read-collaborative"
 REDIRECT_URI = "https://example.com/callback"
 TOKEN_ENDPOINT = "https://accounts.spotify.com/api/token"
 
+
+# The day the tests' operations run on: a set dated before it is performed, and any other planned.
+TODAY = date(2026, 12, 28)
 
 # The signed-in DJ's user ID, in a music library made up for a test.
 DJ_ID = "dj"
@@ -75,6 +81,10 @@ def made_up_track(title: str, *artists: str) -> Track:
         release_date="2001",
         local=False,
     )
+
+
+def local_file(title: str) -> Track:
+    return dataclasses.replace(made_up_track(title), id=None, artists=(Artist(None, None),), local=True)
 
 
 def set_playlist(name: str, owner: str = DJ_ID) -> Playlist:
@@ -119,6 +129,53 @@ class FakeMusicLibrary:
         if playlist not in self.playlist_items:
             raise UnreadablePlaylist(f"no playlist {playlist}")
         return list(self.playlist_items[playlist])
+
+
+# Tests import library, recordings, songs and sometimes local_file under a leading underscore, where they have variables
+# by those names.
+
+
+def library(*playlists: tuple[str, list[Item]], not_owned: tuple[str, ...] = ()) -> FakeMusicLibrary:
+    library = FakeMusicLibrary()
+    for name, items in playlists:
+        library.add(set_playlist(name), items)
+    for name in not_owned:
+        library.add(set_playlist(name, owner="another-dj"), [made_up_track("Their Song", "Their Artist")])
+    return library
+
+
+def anthem_and_its_radio_edit() -> FakeMusicLibrary:
+    """Two set playlists, whose recordings are grouped into one song."""
+    return library(
+        ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem - Radio Edit", "Artist A")]),
+    )
+
+
+def recordings(found: domain.Set) -> list[Recording]:
+    """The set's recordings, for a set where every position is a track."""
+    assert all(isinstance(track, Recording) for track in found.tracks)
+    return [track for track in found.tracks if isinstance(track, Recording)]
+
+
+def song_recordings(archive: Archive) -> list[Recording]:
+    """Every recording the archive's sets hold, once each, by where it first comes."""
+    found = [track for each in sets(archive, TODAY) for track in each.tracks if isinstance(track, Recording)]
+    return list(dict.fromkeys(found))
+
+
+def songs(archive: Archive) -> set[frozenset[str]]:
+    """The titles of each song's recordings."""
+    by_song: dict[int, set[str]] = {}
+    for recording in song_recordings(archive):
+        by_song.setdefault(recording.song, set()).add(recording.title)
+    return {frozenset(titles) for titles in by_song.values()}
+
+
+def backups(archive: Archive) -> list[Path]:
+    """The backups beside the archive, oldest first, in the folder named exactly `backups`."""
+    [folder] = [found for found in archive.path.parent.iterdir() if found.name == "backups"]
+    return sorted(folder.iterdir())
 
 
 class DJ:
@@ -414,4 +471,4 @@ def import_that_never_finishes(database: str) -> None:
     library.add(set_playlist("Peaches & Cream 2025.02.01"), [made_up_track("Stored Song", "Artist D")])
     library.add(second, [made_up_track("Unread Song", "Artist D")])
     with open_archive(Path(database)) as archive:
-        import_from_history(archive, library, DJ(), date(2026, 12, 28))
+        import_from_history(archive, library, DJ(), TODAY)

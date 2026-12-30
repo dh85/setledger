@@ -4,32 +4,22 @@ import contextlib
 import re
 import sqlite3
 import time
-from collections.abc import Iterator
-from datetime import date
 from pathlib import Path
 
 import pytest
-from support import DJ, FakeMusicLibrary, import_running_in_another_process, made_up_track, set_playlist
+from support import (
+    DJ,
+    TODAY,
+    FakeMusicLibrary,
+    anthem_and_its_radio_edit,
+    import_running_in_another_process,
+    made_up_track,
+    set_playlist,
+)
 
 from setledger.music_library import Item, SourceError
 from setledger.operations import backups, import_from_history, recordings_of_its_song, restore, sets, ungroup
 from setledger.storage import Archive, ArchiveInUse, StorageError, open_archive
-
-TODAY = date(2026, 12, 28)
-
-
-@pytest.fixture
-def archive(new_archive: Path) -> Iterator[Archive]:
-    with open_archive(new_archive) as opened:
-        yield opened
-
-
-def _anthem_and_its_radio_edit() -> FakeMusicLibrary:
-    """Two set playlists, whose recordings are grouped into one song."""
-    library = FakeMusicLibrary()
-    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem", "Artist A")])
-    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
-    return library
 
 
 def _backups(archive: Archive) -> list[Path]:
@@ -61,7 +51,7 @@ def test_a_second_import_is_refused_while_one_runs_and_changes_nothing(archive: 
 
 
 def test_an_ungrouping_is_refused_while_an_import_runs_and_changes_nothing(archive: Archive) -> None:
-    [grouped] = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY).grouped
+    [grouped] = import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY).grouped
     backups = len(_backups(archive))
 
     with archive.hold(), pytest.raises(ArchiveInUse):
@@ -72,7 +62,7 @@ def test_an_ungrouping_is_refused_while_an_import_runs_and_changes_nothing(archi
 
 
 def test_a_restore_is_refused_while_an_import_runs_and_changes_nothing(archive: Archive) -> None:
-    import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY)
+    import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY)
     [empty] = backups(archive)
 
     with archive.hold(), pytest.raises(ArchiveInUse):
@@ -85,7 +75,7 @@ def test_a_restore_is_refused_while_an_import_runs_and_changes_nothing(archive: 
 def test_an_import_and_an_ungrouping_are_refused_while_a_restore_runs(
     archive: Archive, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    [grouped] = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY).grouped
+    [grouped] = import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY).grouped
     [empty] = backups(archive)
     refused: list[str] = []
     back_up = Archive.backup
@@ -94,7 +84,7 @@ def test_an_import_and_an_ungrouping_are_refused_while_a_restore_runs(
         """Both start while the restore backs up the archive as it is."""
         with open_archive(archive.path) as same:
             with pytest.raises(ArchiveInUse):
-                import_from_history(same, _anthem_and_its_radio_edit(), DJ(), TODAY)
+                import_from_history(same, anthem_and_its_radio_edit(), DJ(), TODAY)
             refused.append("import")
             with pytest.raises(ArchiveInUse):
                 ungroup(same, grouped.recording.id)
@@ -128,7 +118,7 @@ def test_an_import_is_not_refused_because_another_is_only_trying_to_start(archiv
         starting.execute("BEGIN")
         starting.execute("SELECT * FROM sqlite_master").fetchall()
 
-        summary = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY)
+        summary = import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY)
 
     assert summary.performed == 2
 
@@ -138,7 +128,7 @@ def test_the_archive_can_be_changed_again_once_an_import_has_failed(archive: Arc
     with pytest.raises(SourceError):
         import_from_history(archive, failing, DJ(), TODAY)
 
-    [grouped] = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY).grouped
+    [grouped] = import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY).grouped
 
     assert ungroup(archive, grouped.recording.id).was_grouped
 
@@ -154,7 +144,7 @@ def test_an_import_that_cannot_lock_the_archive_is_a_storage_error_naming_the_lo
     lock.write_text("not a lock file" * 100, encoding="utf-8")
 
     with pytest.raises(StorageError, match=re.escape(str(lock))) as refusal:
-        import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY)
+        import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY)
 
     assert not isinstance(refusal.value, ArchiveInUse)
     assert sets(archive, TODAY) == []
@@ -168,7 +158,7 @@ def test_an_import_that_cannot_write_to_the_lock_file_is_refused_as_it_could_not
     lock.chmod(0o400)
 
     with pytest.raises(StorageError, match=re.escape(str(lock))):
-        import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY)
+        import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY)
 
     assert sets(archive, TODAY) == []
 
@@ -176,7 +166,7 @@ def test_an_import_that_cannot_write_to_the_lock_file_is_refused_as_it_could_not
 def test_an_import_in_another_process_keeps_out_an_import_and_an_ungrouping_until_it_is_killed(
     archive: Archive,
 ) -> None:
-    [grouped] = import_from_history(archive, _anthem_and_its_radio_edit(), DJ(), TODAY).grouped
+    [grouped] = import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY).grouped
     later = FakeMusicLibrary()
     later.add(set_playlist("Pepsi Blues 2025.03.01"), [made_up_track("Blue Song", "Artist C")])
 
