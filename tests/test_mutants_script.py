@@ -260,7 +260,7 @@ def test_a_removed_file_retests_the_mutants_its_tests_caught(project: Project) -
 
 
 def test_a_changed_test_with_no_record_of_its_file_retests_every_mutant_the_file_covers(project: Project) -> None:
-    # As on the first run after an upgrade, which finds results from a script that didn't record its tests.
+    # As when a run finds no record of what a test file held.
     (project.folder / "mutants" / "tests.json").unlink()
     project.edit("check(add_one(double(0)), 1)", "check(double(0) + add_one(0), 1)")
 
