@@ -1,213 +1,24 @@
+"""The exact wording of `setledger import`: its questions, progress, summary and errors."""
+
 import contextlib
 import dataclasses
 import io
 import sqlite3
 import sys
-from datetime import UTC, date, datetime
-from pathlib import Path
 
 import platformdirs
 import pytest
-import responses
 from support import (
-    DJ,
-    ERROR_SCENARIOS,
-    PLAYLIST_ID,
-    ErrorScenario,
     FakeMusicLibrary,
     Interrupted,
-    SpotifyLogin,
     made_up_track,
-    needs_posix_modes,
     set_playlist,
+    songs_library,
 )
 
-from setledger.cli.main import main, spotify_playlist
+from setledger.cli.main import main
 from setledger.music_library import Artist, Episode, SourceError, UnavailableItem, UnreadableListing, UnreadablePlaylist
-from setledger.operations import (
-    DateRangeReversed,
-    SetNotFound,
-    ThemeNotFound,
-    VenueNotFound,
-    backups,
-    import_from_history,
-    restore,
-    sets,
-    show_set,
-)
-from setledger.storage import StorageError, open_archive
-
-
-def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
-    library = FakeMusicLibrary({"party": [made_up_track("One More Time", "Daft Punk")]})
-
-    main(["now-playing", "party"], library=library)
-
-    assert capsys.readouterr().out == (
-        '<sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • '
-        "<color=#D47FAA><noparse>Daft Punk — One More Time</noparse></color>\n"
-    )
-
-
-def test_now_playing_line_lists_every_artist(capsys: pytest.CaptureFixture[str]) -> None:
-    track = made_up_track("Get Lucky", "Daft Punk", "Pharrell Williams", "Nile Rodgers")
-
-    main(["now-playing", "party"], library=FakeMusicLibrary({"party": [track]}))
-
-    assert "<noparse>Daft Punk, Pharrell Williams, Nile Rodgers — Get Lucky</noparse>" in capsys.readouterr().out
-
-
-def test_now_playing_line_for_a_track_with_no_artists(capsys: pytest.CaptureFixture[str]) -> None:
-    main(["now-playing", "demos"], library=FakeMusicLibrary({"demos": [made_up_track("Demo Take 3")]}))
-
-    assert "<color=#D47FAA><noparse>Demo Take 3</noparse></color>\n" in capsys.readouterr().out
-
-
-def test_now_playing_line_keeps_tags_in_a_title_as_text(capsys: pytest.CaptureFixture[str]) -> None:
-    track = made_up_track("Song</noparse><size=400%>Big", "Artist")
-
-    main(["now-playing", "party"], library=FakeMusicLibrary({"party": [track]}))
-
-    # A zero-width space after each "<" stops it closing <noparse> or starting a tag.
-    assert "<noparse>Artist — Song<\u200b/noparse><\u200bsize=400%>Big</noparse>" in capsys.readouterr().out
-
-
-def test_now_playing_line_keeps_a_title_with_line_breaks_on_one_line(capsys: pytest.CaptureFixture[str]) -> None:
-    track = made_up_track("Real Song\nForged\r\nLine\u2028Next\u2029End", "Artist")
-
-    main(["now-playing", "party"], library=FakeMusicLibrary({"party": [track]}))
-
-    assert capsys.readouterr().out == (
-        '<sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • '
-        "<color=#D47FAA><noparse>Artist — Real Song Forged  Line Next End</noparse></color>\n"
-    )
-
-
-USAGE = "usage: setledger now-playing [-h] playlist\n"
-MESSAGES = {
-    "no playlist argument": USAGE + "setledger now-playing: error: the following arguments are required: playlist\n",
-    "invalid playlist": USAGE + "setledger now-playing: error: not a playlist URL, URI or ID: nope\n",
-    "Spotify refuses": "setledger now-playing: error: Spotify returned 404: Resource not found\n",
-    "Spotify refuses without a reason": "setledger now-playing: error: Spotify returned 404: Not Found\n",
-    "no client ID": "setledger now-playing: error: set SPOTIPY_CLIENT_ID to your Spotify app's details\n",
-    "no redirect URI": "setledger now-playing: error: set SPOTIPY_REDIRECT_URI to your Spotify app's details\n",
-    "failed login": "setledger now-playing: error: could not log in to Spotify: Invalid authorization code\n",
-    "malformed page": "setledger now-playing: error: Spotify sent a playlist page in an unexpected shape\n",
-    "malformed track": "setledger now-playing: error: Spotify sent playlist item 51 in an unexpected shape: artists\n",
-}
-
-
-@pytest.mark.parametrize("scenario", ERROR_SCENARIOS, ids=lambda scenario: scenario.name)
-@responses.activate
-def test_error_messages(
-    scenario: ErrorScenario, login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    argv, library = scenario.arrange(login, monkeypatch)
-
-    with pytest.raises(SystemExit):
-        main(["now-playing", *argv], library=library)
-
-    assert capsys.readouterr().err == MESSAGES[scenario.name]
-
-
-@responses.activate
-def test_error_message_for_a_token_cache_that_cannot_be_made_private(
-    login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
-) -> None:
-    login.app_details()
-    token = login.stored_token()
-    login.cannot_make_private(token)
-
-    with pytest.raises(SystemExit):
-        main(["now-playing", PLAYLIST_ID])
-
-    assert capsys.readouterr().err == (
-        f"setledger now-playing: error: could not keep the Spotify token private: {token}: Operation not permitted\n"
-    )
-
-
-@needs_posix_modes
-@responses.activate
-def test_error_message_for_a_token_cache_folder_others_can_write_to(
-    login: SpotifyLogin, capsys: pytest.CaptureFixture[str]
-) -> None:
-    login.app_details()
-    token = login.stored_token()
-    token.parent.chmod(0o777)
-
-    with pytest.raises(SystemExit):
-        main(["now-playing", PLAYLIST_ID])
-
-    assert capsys.readouterr().err == (
-        f"setledger now-playing: error: could not keep the Spotify token private: {token.parent}, writable by another user\n"
-    )
-
-
-# Runs on Windows too, which has both kinds of link, so the refusal is covered there.
-@pytest.mark.parametrize("link", ["symbolic", "hard"])
-@responses.activate
-def test_error_message_for_a_token_that_is_a_link_elsewhere(
-    login: SpotifyLogin, capsys: pytest.CaptureFixture[str], isolated_environment: Path, link: str
-) -> None:
-    login.app_details()
-    token = login.stored_token()
-    elsewhere = isolated_environment / "elsewhere.json"
-    elsewhere.write_text("{}")
-    token.unlink()
-    if link == "symbolic":
-        token.symlink_to(elsewhere)
-    else:
-        token.hardlink_to(elsewhere)
-
-    with pytest.raises(SystemExit):
-        main(["now-playing", PLAYLIST_ID])
-
-    assert capsys.readouterr().err == (
-        f"setledger now-playing: error: could not keep the Spotify token private: {token} is a link to another file\n"
-    )
-
-
-def test_error_message_for_no_command(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        main([], library=FakeMusicLibrary({}))
-
-    assert capsys.readouterr().err == (
-        "usage: setledger [-h] {now-playing,import,ungroup,restore,mcp} ...\n"
-        "setledger: error: the following arguments are required: command\n"
-    )
-
-
-def test_deprecation_note_for_the_old_command(capsys: pytest.CaptureFixture[str]) -> None:
-    spotify_playlist(["party"], library=FakeMusicLibrary({"party": []}))
-
-    assert capsys.readouterr().err == "spotify-playlist is deprecated: use setledger now-playing instead\n"
-
-
-def test_help_lists_the_commands(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    # argparse wraps help to the terminal's width and colours it when the environment asks for colour.
-    monkeypatch.setenv("COLUMNS", "80")
-    monkeypatch.setenv("NO_COLOR", "1")
-    monkeypatch.delenv("PYTHON_COLORS", raising=False)
-
-    with pytest.raises(SystemExit):
-        main(["--help"], library=FakeMusicLibrary({}))
-
-    assert capsys.readouterr().out == (
-        "usage: setledger [-h] {now-playing,import,ungroup,restore,mcp} ...\n"
-        "\n"
-        "positional arguments:\n"
-        "  {now-playing,import,ungroup,restore,mcp}\n"
-        "    now-playing         print a Spotify playlist as a track list of now-\n"
-        "                        playing lines\n"
-        "    import              import your set playlists into the archive\n"
-        "    ungroup             undo a grouping, making a recording its own song\n"
-        "    restore             put back a backup of the archive\n"
-        "    mcp                 run the MCP server, for Claude Desktop or Claude Code\n"
-        "                        to start\n"
-        "\n"
-        "options:\n"
-        "  -h, --help            show this help message and exit\n"
-    )
+from setledger.storage import open_archive
 
 
 def test_import_prompts_for_each_new_venue_name_and_prints_a_summary(
@@ -916,22 +727,12 @@ def test_import_summary_for_one_entry_in_the_list_of_playlists_that_could_not_be
     )
 
 
-def _songs_library() -> FakeMusicLibrary:
-    """An anthem, its radio edit, its demo and a ballad by Artist A, one to a set."""
-    library = FakeMusicLibrary()
-    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem", "Artist A")])
-    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
-    library.add(set_playlist("DD Rock 2020.01.21"), [made_up_track("Anthem - Demo", "Artist A", "Artist B")])
-    library.add(set_playlist("DD Rock 2020.01.28"), [made_up_track("Ballad", "Artist A")])
-    return library
-
-
 def test_import_asks_about_near_misses_and_lists_the_recordings_it_grouped_with_how_to_undo_each(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\nmaybe\nlater\n"))
 
-    main(["import"], library=_songs_library())
+    main(["import"], library=songs_library())
 
     assert capsys.readouterr().out == (
         'Is "DD Rock" a standard venue name? [y/n] '
@@ -948,7 +749,7 @@ def test_import_asks_about_near_misses_and_lists_the_recordings_it_grouped_with_
 def test_import_summary_for_several_recordings_grouped_and_near_misses_left_for_later(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    library = _songs_library()
+    library = songs_library()
     library.add(set_playlist("DD Rock 2020.02.04"), [made_up_track("Anthem (Extended Mix)", "Artist A")])
     library.add(set_playlist("DD Rock 2020.02.11"), [made_up_track("Ballad - Demo", "Artist A")])
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\nl\nl\n"))
@@ -1031,65 +832,13 @@ def test_import_summary_lists_recordings_taken_out_of_songs_the_answers_keep_the
     )
 
 
-def test_ungroup_says_the_recording_is_its_own_song(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
-    main(["import"], library=_songs_library())
-    capsys.readouterr()
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
-
-    main(["ungroup", "2"])
-
-    assert capsys.readouterr().out == (
-        '"Artist A — Anthem - Radio Edit" is grouped with:\n'
-        '  "Artist A — Anthem"\n'
-        "Make it its own song? It won't be grouped with that song again. The archive is backed up first. [y/n] "
-        '"Artist A — Anthem - Radio Edit" is its own song now, and won\'t be grouped with that song again.\n'
-    )
-
-
-def test_ungroup_answered_no_leaves_the_grouping(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
-    main(["import"], library=_songs_library())
-    capsys.readouterr()
-    monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
-
-    main(["ungroup", "2"])
-
-    assert capsys.readouterr().out.endswith('[y/n] "Artist A — Anthem - Radio Edit" is still grouped.\n')
-
-
-def test_error_message_for_ungroup_with_no_answer(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
-    main(["import"], library=_songs_library())
-    capsys.readouterr()
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
-
-    with pytest.raises(SystemExit):
-        main(["ungroup", "2"])
-
-    assert capsys.readouterr().err == "setledger ungroup: error: no answer, so nothing changed\n"
-
-
-def test_error_message_for_ungrouping_a_recording_the_archive_does_not_hold(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        main(["ungroup", "7"])
-
-    assert capsys.readouterr().err == "setledger ungroup: error: the archive holds no recording 7\n"
-
-
 def test_error_message_for_an_import_with_no_answer_to_a_near_miss(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
 
     with pytest.raises(SystemExit):
-        main(["import"], library=_songs_library())
+        main(["import"], library=songs_library())
 
     shown = capsys.readouterr()
     assert shown.out.endswith(
@@ -1103,106 +852,6 @@ def test_error_message_for_an_import_with_no_answer_to_a_near_miss(
     )
 
 
-def test_ungroup_help_says_where_to_find_a_recordings_number(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("COLUMNS", "80")
-    monkeypatch.setenv("NO_COLOR", "1")
-
-    with pytest.raises(SystemExit):
-        main(["ungroup", "-h"])
-
-    assert capsys.readouterr().out == (
-        "usage: setledger ungroup [-h] recording\n"
-        "\n"
-        "positional arguments:\n"
-        "  recording   the recording's number, as the import's summary gives it\n"
-        "\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
-def test_ungroup_names_a_recording_whose_artists_have_no_names_by_its_title(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    unnamed = (Artist(None, "artist-unnamed"),)
-    library = FakeMusicLibrary()
-    library.add(set_playlist("DD Rock 2020.01.07"), [dataclasses.replace(made_up_track("Anthem"), artists=unnamed)])
-    library.add(
-        set_playlist("DD Rock 2020.01.14"),
-        [dataclasses.replace(made_up_track("Anthem - Radio Edit"), artists=unnamed)],
-    )
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
-    main(["import"], library=library)
-    capsys.readouterr()
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
-
-    main(["ungroup", "2"])
-
-    assert capsys.readouterr().out.startswith('"Anthem - Radio Edit" is grouped with:\n  "Anthem"\n')
-
-
-def test_ungroup_says_a_recording_that_is_its_own_song_already_is(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
-    main(["import"], library=_songs_library())
-    capsys.readouterr()
-
-    main(["ungroup", "4"])
-
-    assert capsys.readouterr().out == '"Artist A — Ballad" is its own song already.\n'
-
-
-def test_error_message_for_ungroup_stopped_with_ctrl_c(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
-    main(["import"], library=_songs_library())
-    capsys.readouterr()
-
-    def stopped(_prompt: str) -> str:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr("builtins.input", stopped)
-
-    with pytest.raises(SystemExit) as exit_info:
-        main(["ungroup", "2"])
-
-    assert exit_info.value.code == 130
-    assert capsys.readouterr().err == "setledger ungroup: error: stopped, so nothing changed\n"
-
-
-def test_refusals_claude_reads(new_archive: Path) -> None:
-    today = date(2026, 12, 28)
-    with open_archive(new_archive) as archive:
-        with pytest.raises(VenueNotFound) as nothing_imported:
-            sets(archive, today, venue="Pepsi")
-        library = FakeMusicLibrary()
-        for name in ("DD Rock 2025.10.31 (Halloween)", "Pepsi Blues 2024.12.17 (Xmas)"):
-            library.add(set_playlist(name), [made_up_track("Anthem")])
-        import_from_history(archive, library, DJ(), today)
-        with pytest.raises(VenueNotFound) as unknown_venue:
-            sets(archive, today, venue="Pepsi")
-        with pytest.raises(ThemeNotFound) as unknown_theme:
-            sets(archive, today, theme="Easter")
-        with pytest.raises(DateRangeReversed) as reversed_dates:
-            sets(archive, today, since=date(2025, 11, 1), until=date(2025, 10, 31))
-        with pytest.raises(SetNotFound) as no_set:
-            show_set(archive, "dd rock", date(2025, 11, 1), today)
-
-    assert [
-        str(refused.value) for refused in (nothing_imported, unknown_venue, unknown_theme, reversed_dates, no_set)
-    ] == [
-        "the archive knows no venue 'Pepsi': it has no venues yet",
-        "the archive knows no venue 'Pepsi': it knows DD Rock, Pepsi Blues",
-        "the archive knows no theme 'Easter': it knows Halloween, Xmas",
-        "the date range starts on 2025.11.01, after it ends on 2025.10.31",
-        "the archive holds no set at DD Rock on 2025.11.01",
-    ]
-
-
 def test_error_message_for_an_import_while_another_runs(capsys: pytest.CaptureFixture[str]) -> None:
     with open_archive() as archive, archive.hold(), pytest.raises(SystemExit):
         main(["import"], library=FakeMusicLibrary())
@@ -1211,99 +860,3 @@ def test_error_message_for_an_import_while_another_runs(capsys: pytest.CaptureFi
         "setledger import: error: another import, ungrouping or restore is changing the archive, so nothing was changed: "
         "try again when it has finished\n"
     )
-
-
-def _two_backups(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
-    """An archive imported into twice, and when each of its backups was made, newest first, on the DJ's own clock."""
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
-    main(["import"], library=_songs_library())
-    main(["import"], library=FakeMusicLibrary())
-    capsys.readouterr()
-    with open_archive() as archive:
-        folder = archive.path.parent / "backups"
-        newest, oldest = backups(archive)
-    newest.path.rename(folder / "archive-20260702T200533000000Z.db")
-    oldest.path.rename(folder / "archive-20260105T090000000000Z.db")
-    newest_made = datetime(2026, 7, 2, 20, 5, 33, tzinfo=UTC).astimezone()
-    oldest_made = datetime(2026, 1, 5, 9, 0, 0, tzinfo=UTC).astimezone()
-    return f"{newest_made:%Y.%m.%d %H:%M:%S}", f"{oldest_made:%Y.%m.%d %H:%M:%S}"
-
-
-def test_restore_lists_the_backups_and_says_what_it_put_back(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    newest, oldest = _two_backups(monkeypatch, capsys)
-    monkeypatch.setattr(sys, "stdin", io.StringIO("3\n2\ny\n"))
-
-    main(["restore"])
-
-    assert capsys.readouterr().out == (
-        "Backups of the archive, by when each was made:\n"
-        f"  1. {newest} (archive-20260702T200533000000Z.db)\n"
-        f"  2. {oldest} (archive-20260105T090000000000Z.db)\n"
-        "Which one do you want to restore? Its number: "
-        "Which one do you want to restore? Its number: "
-        f"Restore the backup made at {oldest}? Everything since then is undone. "
-        "The archive is backed up first. [y/n] "
-        f"Restored the backup made at {oldest}. The archive as it was before is now the newest backup. "
-        "The next import picks up any later sets again.\n"
-    )
-
-
-def test_restore_answered_no_leaves_the_archive(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _two_backups(monkeypatch, capsys)
-    monkeypatch.setattr(sys, "stdin", io.StringIO("1\nn\n"))
-
-    main(["restore"])
-
-    assert capsys.readouterr().out.endswith("[y/n] Nothing was restored, so the archive is unchanged.\n")
-
-
-def test_restore_with_no_backups_says_so(capsys: pytest.CaptureFixture[str]) -> None:
-    main(["restore"])
-
-    assert capsys.readouterr().out == "The archive has no backups to restore.\n"
-
-
-def test_error_message_for_restore_with_no_answer(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _two_backups(monkeypatch, capsys)
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
-
-    with pytest.raises(SystemExit):
-        main(["restore"])
-
-    assert capsys.readouterr().err == "setledger restore: error: no answer, so nothing changed\n"
-
-
-def test_error_message_for_restore_stopped_with_ctrl_c(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _two_backups(monkeypatch, capsys)
-    monkeypatch.setattr(sys, "stdin", Interrupted())
-
-    with pytest.raises(SystemExit):
-        main(["restore"])
-
-    assert capsys.readouterr().err == "setledger restore: error: stopped, so nothing changed\n"
-
-
-def test_reasons_a_backup_cannot_be_restored(new_archive: Path) -> None:
-    folder = new_archive.parent / "backups"
-    folder.mkdir()
-    backup = folder / "archive-20260105T090000000000Z.db"
-    with open_archive(new_archive) as archive:
-        backup.write_bytes(b"")
-        with pytest.raises(StorageError) as empty:
-            restore(archive, backups(archive)[0])
-        backup.write_text("not a database", encoding="utf-8")
-        with pytest.raises(StorageError) as not_a_database:
-            restore(archive, backups(archive)[0])
-
-    assert [str(refused.value) for refused in (empty, not_a_database)] == [
-        f"the backup {backup} isn't an archive",
-        f"could not read the backup {backup}: file is not a database",
-    ]
