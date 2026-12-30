@@ -178,6 +178,15 @@ The old command, `spotify-playlist <playlist>`, still works for now. It prints t
 
 Changes follow the workflow in [AGENTS.md](AGENTS.md): an issue, a branch, tests first, a review, and every check passing before the PR is merged. AGENTS.md lists the checks.
 
+Turn on the pre-commit hook once per clone. It has [gitleaks](https://github.com/gitleaks/gitleaks) refuse a commit that contains a credential, such as a Spotify token:
+
+```sh
+mise install gitleaks
+git config core.hooksPath .githooks
+```
+
+Without [mise](https://mise.jdx.dev), install gitleaks yourself, at the version in `mise.toml`. CI scans every commit too, but by then a pushed credential is already public.
+
 The mutation run is one of the checks. Before opening a pull request, `uv run python scripts/mutants.py` (`mise run mutants`) tests every mutant, in a few minutes. After later commits, `--pull-request` (`mise run mutants:pull-request`) is enough. It keeps the last run's results and retests only the mutants of functions that changed since, those that a changed or removed test caught, and those a test file covers when anything else in it changed, such as a helper or an import. It retests every mutant when a dependency, a setting or a test helper changed. While working, `--changed` (`mise run mutants:changed`) is quicker: it retests only functions that changed and mutants not caught last time, and leaves the rest for the next `--pull-request` run. A pull request's CI run is a `--pull-request` run, starting from `main`'s last full run. A change to one function can let another function's mutant survive, which only a full run finds, so CI also runs one on `main` every night, and after a merge that changes a dependency, a setting, the test helpers or a migration. A pull request that changes only Markdown, YAML, `scripts/benchmark.py` and `scripts/smoke.py` skips its run, unless it changes the mutation workflow itself.
 
 Before opening a pull request that changes how the archive is stored, matched or queried, time the archive on an idle Mac:

@@ -35,9 +35,20 @@ uv run pytest --cov                          # 100% lines and branches
 uv run python scripts/mutants.py             # every mutant caught or listed in tests/harmless_mutants.toml
 uv run python scripts/smoke.py               # the built wheel, installed: its commands, MCP server and migrations
 uv audit --locked --preview-features audit-command
+uv run python scripts/secret_rules.py        # .gitleaks.toml catches made-up credentials
+gitleaks git . --config .gitleaks.toml --log-opts="--diff-merges=first-parent HEAD" --redact --verbose  # no credential in any commit
 ```
 
 `.importlinter` holds the import rules, each with its reason. When one fails, fix the import, or ask the maintainer if the rule looks wrong. Never loosen a rule or add an exception just to pass. A new top-level module, or a new one in `operations`, fails until you give it a layer there. Nothing fails for a new outside library, so give it an owner there when you add it.
+
+When gitleaks finds something, in the pre-commit hook or in CI:
+
+- **A real credential that was pushed** is public, even once removed. Tell the maintainer at once, as only they can revoke or replace it, and do nothing else first. Then remove it from the code, and rewrite the PR's branch without it, since CI scans every commit. Rewrite any other history only if the maintainer decides to.
+- **A real credential that wasn't pushed**: take it out of the change, and out of any local commit that has it.
+- **A false alarm**: ask the maintainer before excusing it, with a `gitleaks:allow` comment on its line that gives the reason. Never excuse a folder, `tests/` included.
+- **A credential already in `main`'s history**, which can't be rewritten or given a comment: once it's revoked, and with the maintainer's approval, list its exact fingerprint in `.gitleaksignore`. Use that file for nothing else.
+
+Never commit with `--no-verify`. If the hook says gitleaks is missing, run `mise install gitleaks`. Gitleaks reads only file changes, so keep credentials out of commit messages, issues and PRs too.
 
 There are four mutation runs:
 
