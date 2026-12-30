@@ -20,7 +20,7 @@ Status: **only the spike is approved.** The port starts if the spike's proofs pa
 
 ## Python during the move
 
-4. **Features are frozen in Python from now, the spike included.** It takes only fixes for bugs that could damage the archive or stop the DJ using it. Its schema stays at revision 0006.
+4. **Features are frozen in Python from now, the spike included.** It takes only fixes for bugs that could damage the archive or stop the DJ using it, apart from #160, and dependency updates until its checks are suspended (item 6). Its schema stays at revision 0006.
 5. **The parity reference is a tagged commit on `main`,** tagged once #160 is merged. #158 and #159 are dropped, so #155 closes with #157. After an emergency fix to Python, the fixed commit is tagged as the new reference, the answers it changes are recorded again, and C# gets the same fix. "The tagged version" below means the newest.
 6. **Python's checks are suspended when the first C# pull request is merged:** its tests, lint, types, mutation runs, security audit and dependency updates. They can still be started by hand, and an emergency fix to Python must pass them before it's merged. They aren't deleted, so a port that's abandoned can turn them back on.
 7. **If the spike is a no-go,** the freeze ends and Python carries on, ADRs 0008 to 0010 are marked as rejected, and #158 and #159 can be taken up again. If it's a go, the issues about Python's mutation script (#50, #125, #128 and #156) are closed.
@@ -48,7 +48,7 @@ Status: **only the spike is approved.** The port starts if the spike's proofs pa
 
     **Startup** is timed for `--help`, and from starting the server to its first MCP answer. Python is started as the DJ starts it, with `uv run setledger`, on the same machine. Each is run once and then ten times more. C#'s median of the ten may be at most 10% above Python's, to allow for ordinary variation. The first run is reported, but isn't part of the proof.
 
-    **Mutation runs** are timed on the slices, one with no database and one with, and projected from the number of mutants the whole port is likely to have.
+    **Mutation runs** are timed on the slices, one with no database and one with, and projected from the number of mutants the whole port is likely to have. One of the runs timed is a pull request that makes Stryker retest every mutant.
 
 11. **It also settles which versions work together:** xUnit, its test platform, the coverage tool, FsCheck, the architecture test library and Stryker.NET. It reports the published file's size. It also chooses where .NET's Unicode data comes from, since on Linux .NET uses whichever ICU the system has: bundled with the program, or a mode that needs none and still passes proof 2.
 12. **It ends with a written go or no-go** on its ticket: the evidence for each proof, and the maintainer's decision. On a go, ADRs 0008 to 0010 become accepted.
@@ -83,11 +83,11 @@ Status: **only the spike is approved.** The port starts if the spike's proofs pa
 ## Parity
 
 21. **Every Python test case is accounted for.** A checklist in the repository maps each to its C# test, or gives the reason it has none, such as a test of Alembic. The tests go through the same public interfaces (ADR 0001), with the same made-up data.
-22. **Python's answers are recorded.** A script, outside `src/setledger`, runs the tagged version on made-up inputs and saves the results as JSON, which the C# tests must match. It covers:
+22. **Python's answers are recorded.** A script, outside `src/setledger`, runs the tagged version on made-up inputs and saves the results as JSON, which the C# tests must match. The files are kept outside the test projects, as Stryker retests every mutant a test project covers when a file in it that isn't C# changes. The nightly run finds any mutant that a changed answer lets survive. The answers cover:
     - **the text rules**, with thousands of generated cases: set names, dates, song titles, near-misses, and which spelling or artist is suggested first;
     - **whole imports**, several in a row: the questions asked, in order, the summary and the sets;
     - **the queries**, and the exact wording of SetLedger's own prompts, summaries, errors and refusals.
-23. **Python's text handling is the likeliest source of differences.** .NET has no built-in match for `SequenceMatcher`, which changes how it works from 200 characters, or for `casefold`. Unicode data can also differ between systems, so the text rules are tested on all three. Sorting, Unicode normalisation and the regular expressions' `\w`, `\s` and `\b` need checking as well.
+23. **Python's text handling is the likeliest source of differences.** .NET has no built-in match for `SequenceMatcher`, which changes how it works from 200 characters, or for `casefold`. Unicode data can also differ between systems, so the text rules are tested on all three. Sorting, Unicode normalisation and the regular expressions' `\w`, `\s` and `\b` need checking as well. So do the names and values SetLedger quotes in its messages, which C# must quote as Python's `repr` does: `'DD Rock'`, but `"Ed's Bar"`.
 24. **Only these differences are allowed:**
 
     | Difference | Why |
@@ -116,15 +116,16 @@ Status: **only the spike is approved.** The port starts if the spike's proofs pa
     | mutmut and `scripts/mutants.py` | Stryker.NET |
 
 27. **Every mutant is caught, or excused where it is** by a comment with a reason a reader can check.
-28. **Stryker.NET is used without a wrapper.** A pull request tests what changed since `main`, with Stryker's own option. Every night, everything is tested, with a job for each project. When the nightly run fails, `main` is fixed first. Its targets, timed from start to finish with jobs in parallel:
+28. **Stryker.NET is used without a wrapper.** A pull request tests what changed since `main`, with Stryker's own option. Every night, everything is tested, with a job for each project. The same full run starts on `main` after a merge that changes a test helper, the central package versions or a lock file, as Stryker can miss what those affect in a pull request. When a full run fails, `main` is fixed first. Its targets, timed from start to finish with jobs in parallel:
 
     | Run | Target |
     |---|---|
-    | A pull request, on CI | A median of 5 minutes or less over the last 20 that changed C# code, and never over 10 |
+    | A pull request, on CI | A median of 5 minutes or less over the last 20 that changed C# code, or over all of them until there are 20, and never over 10 |
+    | A pull request that makes Stryker retest every mutant, such as one that changes a test project's lock file | 15 minutes or less, and left out of the median |
     | Every mutant, on CI | 15 minutes or less |
     | One changed source file, on the maintainer's Mac | 1 minute or less |
 
-    CI reports each run's time. A missed target is fixed before the next step starts, by making tests faster or splitting jobs. Only the maintainer can lower the bar or change a target. Stryker's newer test runner is a preview, and reusing an earlier run's results is experimental, so neither is used unless the spike shows it gives the same results as the standard setup.
+    Waiting for a CI machine doesn't count. CI reports each run's time. A missed target is fixed before the next step starts, by making tests faster or splitting jobs. Only the maintainer can lower the bar or change a target. Stryker's newer test runner is a preview, and reusing an earlier run's results is experimental, so neither is used unless the spike shows it gives the same results as the standard setup.
 29. **A timeout counts as caught,** but the run lists them, and a rise is looked into.
 30. **Pull requests are tested on Linux and Windows,** and `main` on macOS too. The run on a Mac before a pull request stays.
 

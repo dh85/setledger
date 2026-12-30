@@ -1,6 +1,6 @@
 # AGENTS.md
 
-**Python features are frozen** while the move to C# is tried out (`docs/csharp-migration.md`). Don't start a feature ticket, even one labelled `ready-for-agent`. Python takes only fixes for bugs that could damage the archive or stop the DJ using it.
+**Python features are frozen** while the move to C# is tried out (`docs/csharp-migration.md`). Don't start a feature ticket, even one labelled `ready-for-agent`. Python takes only fixes for bugs that could damage the archive or stop the DJ using it, apart from #160, and dependency updates until its checks are suspended.
 
 ## Change workflow
 
