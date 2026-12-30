@@ -250,8 +250,8 @@ def file_of(test: str) -> str:
 
 
 def makes_a_fixture(decorator: ast.expr) -> bool:
-    """Whether it's pytest.fixture, by any name it's imported as that says so, called or not."""
-    return "fixture" in ast.unparse(decorator).split("(", 1)[0]
+    """Whether it's pytest.fixture, called or not, and imported with its module or alone."""
+    return ast.unparse(decorator).split("(", 1)[0].rsplit(".", 1)[-1] == "fixture"
 
 
 @dataclass(frozen=True)

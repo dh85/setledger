@@ -332,3 +332,15 @@ def test_a_test_file_that_cannot_be_read_is_named(project: Project) -> None:
 
     assert not run.passed
     assert 'File "tests/test_numbers.py", line 12' in run.output
+
+
+def test_a_test_that_uses_a_fixture_by_name_is_still_a_test(project: Project) -> None:
+    project.edit("from made_up", "import pytest\nfrom made_up")
+    project.edit("def test_both", '@pytest.mark.usefixtures("tmp_path")\ndef test_both')
+    assert project.run("--pull-request").passed
+    project.edit("check(add_one(double(0)), 1)", "check(double(0) + add_one(0), 1)")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 2
