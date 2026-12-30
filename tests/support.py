@@ -225,7 +225,9 @@ def recordings(found: domain.Set) -> list[Recording]:
 
 def every_set(archive: Archive, today: date) -> list[domain.Set]:
     """Every set the archive holds with its tracks, by set date and then venue, to see what a test stored."""
-    listed = sorted(sets(archive, today, limit=1_000).sets, key=lambda one: (one.set_date, one.venue))
+    found = sets(archive, today, limit=1_000)
+    assert len(found.sets) == found.total
+    listed = sorted(found.sets, key=lambda one: (one.set_date, one.venue))
     return [show_set(archive, one.venue, one.set_date, today) for one in listed]
 
 
