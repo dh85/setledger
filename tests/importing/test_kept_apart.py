@@ -147,6 +147,7 @@ def _change(archive: Archive, library: FakeMusicLibrary, change: _Change) -> Non
                 link_local_file(archive, local_files[local_file % len(local_files)].id, song)
 
 
+@pytest.mark.generates_sequences
 # The fixture is only copied from, so every example can share it. Each opens its own archive, which takes a while.
 @settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(first=_imports, changes=_changes)

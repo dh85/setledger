@@ -302,6 +302,21 @@ def test_a_full_run_tests_every_mutant(project: Project) -> None:
     assert project.run().tested == 4
 
 
+@pytest.mark.parametrize("options", [[], ["--pull-request"]], ids=["full", "pull request"])
+def test_a_test_marked_as_generating_sequences_catches_no_mutant(project: Project, options: list[str]) -> None:
+    project.edit("from made_up", "import pytest\nfrom made_up")
+    project.edit("def test_both", "@pytest.mark.generates_sequences\ndef test_both")
+
+    run = project.run(*options)
+
+    assert not run.passed
+    assert "Not caught (no tests): made_up.x_add_one__mutmut_1" in run.output
+    # Nor does the next run while working, which tries again what wasn't caught.
+    again = project.run("--changed")
+    assert not again.passed
+    assert "Not caught (no tests): made_up.x_add_one__mutmut_1" in again.output
+
+
 def test_a_test_put_back_after_a_stopped_run_is_noticed(project: Project) -> None:
     project.edit("check(add_one(double(0)), 1)", "add_one(double(0))")
     assert not project.run("--pull-request").passed

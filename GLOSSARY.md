@@ -92,7 +92,7 @@ Two recordings by the same lead artist, marked live, acoustic or unplugged alike
 _Avoid_: Odd name (an odd name is a question about a playlist's name)
 
 **Kept apart**:
-Two recordings the DJ has said are of different songs, by answering a near-miss or undoing a grouping. They're never in one song, unless the DJ later links one, a local file, to the other's song.
+Two recordings the DJ has said are of different songs, by answering a near-miss or undoing a grouping. They're never in one song, unless the DJ later links one, a local file, to the other's song, or they turn out to be the same recording.
 
 **Open question**:
 Something only the DJ can decide, such as an odd name, a duplicate set or a near-miss, that an import or sync leaves until they answer. What depends on it waits, and it's asked again next time.
