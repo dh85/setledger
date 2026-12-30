@@ -40,6 +40,7 @@ class _SameRecordings:
 
     pairs: list[tuple[int, int]]
     """Each track with the one it's the same as."""
+    near_misses: list[bool | None]
 
 
 @dataclass(frozen=True)
@@ -59,16 +60,17 @@ class _Link:
 type _Change = _Import | _SameRecordings | _Ungroup | _Link
 
 _tracks = st.integers(0, len(_TITLES) - 1)
+_answers = st.lists(st.sampled_from([True, False, None]), min_size=1, max_size=5)
 _imports = st.builds(
     _Import,
     st.lists(_tracks, min_size=1, max_size=6, unique=True),
     st.lists(st.sampled_from(_LOCAL_FILES), max_size=2, unique=True),
-    st.lists(st.sampled_from([True, False, None]), min_size=1, max_size=5),
+    _answers,
 )
 _changes = st.lists(
     st.one_of(
         _imports,
-        st.builds(_SameRecordings, st.lists(st.tuples(_tracks, _tracks), min_size=1, max_size=3)),
+        st.builds(_SameRecordings, st.lists(st.tuples(_tracks, _tracks), min_size=1, max_size=3), _answers),
         st.builds(_Ungroup, st.integers(0, 7)),
         st.builds(_Link, st.integers(0, 1), st.integers(0, 7)),
     ),
@@ -126,11 +128,11 @@ def _change(archive: Archive, library: FakeMusicLibrary, change: _Change) -> Non
         case _Import(streamed, local_files, near_misses):
             tracks: list[Item] = [*map(_streamed, streamed), *map(_local_file, local_files)]
             _import(archive, library, _AnsweringInTurn(near_misses), tracks)
-        case _SameRecordings(pairs):
+        case _SameRecordings(pairs, near_misses):
             new_sets: list[list[Item]] = [
                 [_streamed(track, f"GBAAA250000{same_as}") for track in (same_as, track)] for track, same_as in pairs
             ]
-            _import(archive, library, DJ(), *new_sets)
+            _import(archive, library, _AnsweringInTurn(near_misses), *new_sets)
         case _Ungroup(recording):
             ungroup(archive, recordings[recording % len(recordings)].id)
         case _Link(local_file, recording):
@@ -147,7 +149,7 @@ def _change(archive: Archive, library: FakeMusicLibrary, change: _Change) -> Non
 # A track turns out to be one grouped with what it was ungrouped from.
 @example(
     first=_Import([1], [], [None]),
-    changes=[_Import([0], [], [None]), _Ungroup(1), _Import([3], [], [None]), _SameRecordings([(0, 3)])],
+    changes=[_Import([0], [], [None]), _Ungroup(1), _Import([3], [], [None]), _SameRecordings([(0, 3)], [None])],
 )
 # A local file is linked again to the song it was ungrouped from.
 @example(first=_Import([0], ["my edit"], [None]), changes=[_Link(0, 0), _Ungroup(1), _Link(0, 0)])

@@ -2416,6 +2416,34 @@ def test_recordings_taken_apart_whose_songs_then_turn_out_to_be_one_are_not_repo
     assert summary.separated == ()
 
 
+def test_recordings_taken_apart_that_the_dj_then_says_are_one_song_are_not_reported(archive: Archive) -> None:
+    isrcs = {"Anthem A": "GBAAA2500001", "Anthem D": "GBAAA2500002"}
+
+    def recording(title: str, isrc: str | None = None) -> Item:
+        return dataclasses.replace(made_up_track(title, "Artist A"), isrc=isrc or isrcs.get(title))
+
+    library = FakeMusicLibrary()
+    for title in ("Anthem", "Anthem A", "Anthem B", "Anthem C", "Anthem D", "Anthem E"):
+        library.add(set_playlist(f"DD Rock 2025.01.{len(library.listed) + 1:02}"), [recording(title)])
+    one_song = [("Anthem", "Anthem C"), ("Anthem A", "Anthem B"), ("Anthem D", "Anthem E")]
+    apart = [("Anthem B", "Anthem C"), ("Anthem A", "Anthem E")]
+    answers = {frozenset(pair): True for pair in one_song} | {frozenset(pair): False for pair in apart}
+    import_from_history(archive, library, DJ(near_misses=answers), TODAY)
+    assert _songs(archive) == {frozenset(pair) for pair in one_song}
+    # Anthem is Anthem A, which stays with Anthem B, so apart from Anthem C. Then Anthem B is Anthem D, so nothing keeps
+    # those two apart any more, and the DJ is asked about them.
+    library.add(set_playlist("DD Rock 2025.04.01"), [recording("Anthem", isrcs["Anthem A"])])
+    library.add(set_playlist("DD Rock 2025.04.02"), [recording("Anthem B", isrcs["Anthem D"])])
+
+    dj = DJ(near_misses={frozenset({"Anthem A", "Anthem C"}): True})
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert _songs(archive) == {frozenset({"Anthem A", "Anthem C"}), frozenset({"Anthem D", "Anthem E"})}
+    assert [(found.recording.title, found.from_recording.title) for found in summary.separated] == [
+        ("Anthem D", "Anthem A")
+    ]
+
+
 def test_a_recording_taken_out_of_a_song_is_still_reported_when_the_one_left_there_turns_out_to_be_a_third(
     archive: Archive,
 ) -> None:

@@ -1,7 +1,7 @@
 """The import from history: choosing the set playlists, reading and storing each, then asking about near-misses."""
 
 import dataclasses
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Sequence
 from datetime import date
 
 from setledger import domain
@@ -53,6 +53,8 @@ def import_from_history(
             progress(AskingNearMisses(run.summary()))
             run.overruled.extend(near_misses.answer(batch, ask.resolve_near_misses(NearMisses(tuple(batch)))))
             run.near_misses_for_later = len(near_misses.later_songs)
+            # The DJ can say that two recordings a merge separated are one song.
+            run.songs.match_songs()
         return run.summary()
 
 
@@ -73,7 +75,7 @@ class _ImportRun:
         self._ask = ask
         self._today = today
         self._plan = plan
-        self._songs = _SongReport(archive, grouped)
+        self.songs = _SongReport(archive, grouped)
         self._imported: list[NamedSet] = []
         self._corrected: list[CorrectedName] = []
         self._unreadable: list[Unreadable] = []
@@ -123,7 +125,7 @@ class _ImportRun:
         stored = self._archive.add_set(self._library.provider, name, playlist, kept)
         # Only a set that's stored is reported, so one left for later isn't called imported.
         self._imported.append((name, playlist))
-        self._songs.follow(stored.changes)
+        self.songs.follow(stored.changes)
         if positions:
             self._with_unknown_tracks.append(playlist.name)
         if len(kept) < len(items):
@@ -169,8 +171,8 @@ class _ImportRun:
             not_a_set=plan.odd_names.not_a_set,
             odd_names_for_later=_names(plan.odd_names.for_later),
             corrected=tuple(sorted(self._corrected, key=lambda found: found.name)),
-            grouped=tuple(self._songs.grouped),
-            separated=tuple(self._songs.separated),
+            grouped=tuple(self.songs.grouped),
+            separated=tuple(self.songs.separated),
             near_misses_for_later=self.near_misses_for_later,
             overruled=tuple(self.overruled),
         )
@@ -188,14 +190,16 @@ class _SongReport:
         self.grouped = grouped
         self.separated: list[Separated] = []
 
-    def follow(self, changes: Iterable[SongChange]) -> None:
+    def follow(self, changes: Sequence[SongChange]) -> None:
         for change in changes:
             if isinstance(change, MergedRecording):
                 self._follow_merge(change)
             else:
                 self.grouped.append(Grouped(change.recording, change.with_recording))
-        # Once every change is followed, as the archive holds the songs as they are after the last.
-        self._match_songs()
+        # Once every change is followed, as the archive holds the songs as they are after the last. A grouping alone
+        # changes nothing reported before it.
+        if any(isinstance(change, MergedRecording) for change in changes):
+            self.match_songs()
 
     def _follow_merge(self, merge: MergedRecording) -> None:
         """Forget the groupings of the recording that's gone, and of the other if it was taken out of its song. Wherever
@@ -213,7 +217,7 @@ class _SongReport:
         ]
         self.separated.extend(Separated(merge.into, left) for left in merge.left)
 
-    def _match_songs(self) -> None:
+    def match_songs(self) -> None:
         """Name a recording still in the song of each grouped, leaving out any now alone in its song, and leave out
         separations whose recordings are one song after all, or are listed already."""
         pairs = [(found.recording.id, found.with_recording.id) for found in self.grouped]
