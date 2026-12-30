@@ -64,8 +64,9 @@ docstring-code-format = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The socket options block the network in every test. Unix sockets stay, as event loops use them on Linux and macOS.
-addopts = ["-q", "-n", "auto", "--strict-markers", "--strict-config", "--disable-socket", "--allow-unix-socket"]
+# --disable-socket blocks the network. It blocks Unix sockets too, so a test that runs an event loop without the marker in
+# .claude/rules/testing.md fails on every system, not only on Windows.
+addopts = ["-q", "-n", "auto", "--strict-markers", "--strict-config", "--disable-socket"]
 xfail_strict = true
 filterwarnings = ["error"]
 

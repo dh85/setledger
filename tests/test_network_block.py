@@ -1,4 +1,4 @@
-"""No test can use the network: pytest-socket's options in pyproject.toml block it (#185)."""
+"""No test can use the network: pytest-socket's option in pyproject.toml blocks it (#185)."""
 
 import pytest
 import requests
