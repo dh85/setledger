@@ -37,6 +37,7 @@ uv run python scripts/smoke.py               # the built wheel, installed: its c
 uv audit --locked --preview-features audit-command
 uv run python scripts/secret_rules.py        # .gitleaks.toml catches made-up credentials
 scripts/secret_scan.sh                       # no credential in any commit on the branch
+shellcheck scripts/*.sh .githooks/* && actionlint   # the shell scripts and the GitHub Actions workflows
 ```
 
 `.importlinter` holds the import rules, each with its reason. When one fails, fix the import, or ask the maintainer if the rule looks wrong. Never loosen a rule or add an exception just to pass. A new top-level module, or a new one in `operations`, fails until you give it a layer there. Nothing fails for a new outside library, so give it an owner there when you add it.
@@ -49,6 +50,8 @@ When gitleaks finds something, in the pre-commit hook or in CI:
 - **A credential already in `main`'s history**, which can't be rewritten or given a comment: once it's revoked, and with the maintainer's approval, list its exact fingerprint in `.gitleaksignore`. Use that file for nothing else.
 
 Never commit with `--no-verify`. If the hook says gitleaks is missing, run `mise install gitleaks`. Gitleaks reads only file changes, so keep credentials out of commit messages, issues and PRs too.
+
+If shellcheck or actionlint is missing, run `mise install actionlint shellcheck`. Without shellcheck, actionlint skips the shell in the workflows and still passes, so don't run it alone. When either finds something, fix it. If it's a false alarm, ask the maintainer before excusing it: for shellcheck, with a `# shellcheck disable=<code>` comment that gives the reason, and for actionlint's own rules, with an entry in `.github/actionlint.yaml` that does.
 
 There are four mutation runs:
 
