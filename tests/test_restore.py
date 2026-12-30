@@ -179,6 +179,15 @@ def _older_and_referring_to_something_it_does_not_hold(backup: Path) -> None:
         connection.commit()
 
 
+def _older_and_breaking_a_rule(backup: Path) -> None:
+    backup.unlink()
+    archive_at(backup, "0005")
+    with contextlib.closing(sqlite3.connect(backup)) as connection:
+        connection.execute("INSERT INTO songs (id) VALUES (1)")
+        connection.execute("INSERT INTO recordings (song_id, title, duration_ms, local) VALUES (1, 'Anthem', -1, 0)")
+        connection.commit()
+
+
 def _without_its_tables(backup: Path, revision: str) -> None:
     backup.unlink()
     with contextlib.closing(sqlite3.connect(backup)) as connection:
@@ -197,6 +206,7 @@ def _without_its_tables(backup: Path, revision: str) -> None:
         (_deleted, "No such file"),
         (_from_a_newer_setledger, "newer version"),
         (_older_and_referring_to_something_it_does_not_hold, "refers to something it doesn't hold"),
+        (_older_and_breaking_a_rule, "ck_recordings_duration_ms"),
         (partial(_without_its_tables, revision="0001"), "no such table"),
         (partial(_without_its_tables, revision="0004"), "no table recordings"),
     ],

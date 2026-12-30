@@ -3,6 +3,7 @@
 from datetime import date
 
 from sqlalchemy import (
+    CheckConstraint,
     ForeignKey,
     MetaData,
     UniqueConstraint,
@@ -17,6 +18,7 @@ class Base(DeclarativeBase):
             "pk": "pk_%(table_name)s",
             "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
             "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
             "ix": "ix_%(table_name)s_%(column_0_N_name)s",
         }
     )
@@ -90,6 +92,7 @@ class SongRow(Base):
 
 class RecordingRow(Base):
     __tablename__ = "recordings"
+    __table_args__ = (CheckConstraint("duration_ms >= 0", name="duration_ms"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     song_id: Mapped[int] = mapped_column(ForeignKey("songs.id"))
@@ -122,6 +125,7 @@ class KeptApartRow(Base):
     """Two recordings the DJ has said are of different songs, so their songs are never grouped. The lower ID first."""
 
     __tablename__ = "kept_apart"
+    __table_args__ = (CheckConstraint("recording_id < other_recording_id", name="lower_first"),)
 
     recording_id: Mapped[int] = mapped_column(ForeignKey("recordings.id"), primary_key=True)
     other_recording_id: Mapped[int] = mapped_column(ForeignKey("recordings.id"), primary_key=True)
@@ -131,6 +135,7 @@ class CreditRow(Base):
     """An artist credited on a recording, at their place in the provider's order."""
 
     __tablename__ = "credits"
+    __table_args__ = (CheckConstraint("position >= 0", name="position"),)
 
     recording_id: Mapped[int] = mapped_column(ForeignKey("recordings.id"), primary_key=True)
     position: Mapped[int] = mapped_column(primary_key=True)
@@ -171,6 +176,15 @@ class TrackRow(Base):
     """A position in a set and the recording played there."""
 
     __tablename__ = "tracks"
+    __table_args__ = (
+        CheckConstraint("position >= 0", name="position"),
+        CheckConstraint(
+            "(kind = 'track' AND recording_id IS NOT NULL AND episode_title IS NULL)"
+            " OR (kind = 'episode' AND recording_id IS NULL)"
+            " OR (kind = 'unknown' AND recording_id IS NULL AND episode_title IS NULL)",
+            name="kind",
+        ),
+    )
 
     set_id: Mapped[int] = mapped_column(ForeignKey("sets.id"), primary_key=True)
     position: Mapped[int] = mapped_column(primary_key=True)
@@ -188,7 +202,11 @@ class OddNameRow(Base):
     """The DJ's answer about a playlist whose name looked like a set's but didn't fit, for as long as it keeps that name."""
 
     __tablename__ = "odd_names"
-    __table_args__ = (UniqueConstraint("provider", "provider_id"),)
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_id"),
+        CheckConstraint("(venue IS NULL) = (set_date IS NULL)", name="venue_and_set_date"),
+        CheckConstraint("theme IS NULL OR venue IS NOT NULL", name="theme"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     provider: Mapped[str]
