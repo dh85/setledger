@@ -1,5 +1,5 @@
 ---
-status: proposed, until the spike's go or no-go
+status: rejected, as SetLedger stays in Python
 ---
 
 # Our own small Spotify client
