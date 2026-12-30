@@ -44,7 +44,7 @@ class MergedRecording:
     taken_out: bool
     """Whether that took the other out of the song it was in, as the DJ's answers keep it apart from that song."""
     left: tuple[domain.Recording, ...]
-    """A recording of each song that either was in and the one they now are isn't."""
+    """A recording left in each song that one of the two was in and the other, now standing for both, isn't."""
 
 
 type SongChange = GroupedRecording | MergedRecording
