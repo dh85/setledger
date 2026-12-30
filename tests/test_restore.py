@@ -8,7 +8,7 @@ import signal
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -29,6 +29,24 @@ def _import_set(archive: Archive, name: str) -> None:
 
 def _venues(archive: Archive) -> list[str]:
     return [found.venue for found in sets(archive, TODAY)]
+
+
+@contextlib.contextmanager
+def _read_by_another_program(archive: Archive, *, for_seconds: float) -> Generator[None]:
+    """Another program in the middle of reading the archive, which it finishes after the seconds.
+
+    It always finishes, so a restore that waits for it when it shouldn't fails its test, not hangs it.
+    """
+    with contextlib.closing(sqlite3.connect(archive.path, check_same_thread=False)) as reading:
+        reading.execute("BEGIN")
+        reading.execute("SELECT * FROM sets").fetchall()
+        finished = threading.Timer(for_seconds, reading.rollback)
+        finished.start()
+        try:
+            yield
+        finally:
+            finished.cancel()
+            finished.join()
 
 
 def test_the_backups_are_listed_newest_first_by_when_each_was_made(archive: Archive) -> None:
@@ -237,11 +255,9 @@ def test_a_restore_is_refused_not_left_waiting_while_another_program_goes_on_rea
     _import_set(archive, "DD Rock 2025.01.07")
     [empty] = backups(archive)
 
-    with contextlib.closing(sqlite3.connect(archive.path)) as reading:
-        reading.execute("BEGIN")
-        reading.execute("SELECT * FROM sets").fetchall()
-        with pytest.raises(StorageError, match="in use"):
-            restore(archive, empty)
+    # Longer than a restore waits before it's refused.
+    with _read_by_another_program(archive, for_seconds=10), pytest.raises(StorageError, match="in use"):
+        restore(archive, empty)
 
     assert _venues(archive) == ["DD Rock"]
 
@@ -265,9 +281,7 @@ def test_ctrl_c_while_a_restore_waits_for_another_program_stops_it_at_once_and_l
     on_ctrl_c = signal.getsignal(signal.SIGINT)
     waits: list[float] = []
 
-    with contextlib.closing(sqlite3.connect(archive.path)) as reading:
-        reading.execute("BEGIN")
-        reading.execute("SELECT * FROM sets").fetchall()
+    with _read_by_another_program(archive, for_seconds=10):
         # The shortest of three, so a pause of the machine's own doesn't count.
         for _ in range(3):
             started = time.monotonic()
@@ -285,12 +299,7 @@ def test_a_restore_waits_for_another_program_to_finish_reading_the_archive(archi
     _import_set(archive, "DD Rock 2025.01.07")
     [empty] = backups(archive)
 
-    with contextlib.closing(sqlite3.connect(archive.path, check_same_thread=False)) as reading:
-        reading.execute("BEGIN")
-        reading.execute("SELECT * FROM sets").fetchall()
-        finished = threading.Timer(0.5, reading.rollback)
-        finished.start()
+    with _read_by_another_program(archive, for_seconds=0.5):
         restore(archive, empty)
-        finished.join()
 
     assert _venues(archive) == []

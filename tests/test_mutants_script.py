@@ -1,0 +1,373 @@
+"""Which mutants scripts/mutants.py tests again, from running it in a small made-up project.
+
+The project uses this one's settings, and its tests run as SetLedger's do under mutmut (tests/mutation_runs.py).
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "mutants.py"
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="mutation runs aren't supported on Windows"),
+    # mutmut runs the tests from a copy of the project without its scripts.
+    pytest.mark.skipif(not SCRIPT.exists(), reason="there's no script in mutmut's copy of the project"),
+]
+
+# mutmut makes two mutants of each function. test_both runs both functions, but can only catch the mutants of add_one, as
+# half of nothing and three times nothing are nothing.
+SOURCE = """\
+def double(number):
+    return number * 2
+
+
+def add_one(number):
+    return number + 1
+"""
+
+TESTS = """\
+from made_up import add_one, double
+
+
+def check(result, expected):
+    assert result == expected
+
+
+def test_double():
+    check(double(5), 10)
+
+
+def test_both():
+    check(add_one(double(0)), 1)
+"""
+
+
+class Project:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.source = folder / "src" / "made_up" / "__init__.py"
+        self.tests = folder / "tests" / "test_numbers.py"
+
+    @classmethod
+    def create(cls, folder: Path) -> Project:
+        project = cls(folder)
+        for path in (project.source, project.tests, folder / "scripts" / "mutants.py"):
+            path.parent.mkdir(parents=True)
+        project.source.write_text(SOURCE, encoding="utf-8")
+        project.tests.write_text(TESTS, encoding="utf-8")
+        shutil.copy(SCRIPT, folder / "scripts")
+        shutil.copy(ROOT / "pyproject.toml", folder)
+        shutil.copy(ROOT / "tests" / "mutation_runs.py", folder / "tests")
+        (folder / "uv.lock").touch()
+        (folder / "tests" / "harmless_mutants.toml").touch()
+        (folder / "tests" / "conftest.py").write_text('pytest_plugins = ["mutation_runs"]\n', encoding="utf-8")
+        return project
+
+    def edit(self, before: str, after: str) -> None:
+        """Change the project's tests."""
+        text = self.tests.read_text(encoding="utf-8")
+        assert text.count(before) == 1
+        self.tests.write_text(text.replace(before, after), encoding="utf-8")
+
+    def start(self, *options: str) -> subprocess.Popen[str]:
+        # Without what the test run around this one set for its own processes.
+        ours = ("PYTEST", "COV", "MUTANT", "SETLEDGER", "PY_IGNORE")
+        environment = {name: value for name, value in os.environ.items() if not name.startswith(ours)}
+        command = [sys.executable, "scripts/mutants.py", *options]
+        # In a session of its own, so that it can be stopped along with the processes it starts.
+        return subprocess.Popen(
+            command,
+            cwd=self.folder,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            start_new_session=True,
+        )
+
+    def run(self, *options: str) -> Run:
+        with self.start(*options) as script:
+            output, _ = script.communicate()
+        return Run(script.returncode, output)
+
+    def results(self) -> dict[str, int | None]:
+        """Each mutant's exit code so far, as mutmut keeps them."""
+        meta = self.folder / "mutants" / "src" / "made_up" / "__init__.py.meta"
+        try:
+            return json.loads(meta.read_text(encoding="utf-8"))["exit_code_by_key"]
+        except ValueError:
+            # Caught while mutmut was writing it.
+            return {}
+
+
+class Run:
+    def __init__(self, status: int, output: str) -> None:
+        self.passed = status == 0
+        self.output = output
+
+    @property
+    def tested(self) -> int:
+        found = re.search(r"^Tested (\d+) of \d+ mutants", self.output, re.MULTILINE)
+        assert found, self.output
+        return int(found[1])
+
+
+@pytest.fixture(scope="session")
+def tested_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A made-up project whose mutants have all been tested, and caught. Tests change a copy of it, as a run is slow."""
+    folder = tmp_path_factory.mktemp("made_up") / "project"
+    first = Project.create(folder).run()
+    assert first.passed, first.output
+    assert first.tested == 4
+    return folder
+
+
+@pytest.fixture
+def project(tested_project: Path, tmp_path: Path) -> Project:
+    return Project(shutil.copytree(tested_project, tmp_path / "project"))
+
+
+def test_a_new_test_retests_no_mutant_that_was_caught(project: Project) -> None:
+    project.edit("def test_both", "def test_double_nothing():\n    check(double(0), 0)\n\n\ndef test_both")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 0
+
+
+def test_a_test_weakened_so_that_it_misses_a_mutant_is_noticed(project: Project) -> None:
+    project.edit("check(add_one(double(0)), 1)", "add_one(double(0))")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "- return number + 1\n+ return number + 2" in run.output
+
+
+def test_a_changed_test_retests_only_the_mutants_it_caught(project: Project) -> None:
+    project.edit("check(add_one(double(0)), 1)", "check(double(0) + add_one(0), 1)")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 2
+
+
+def test_a_removed_test_retests_the_mutants_it_caught(project: Project) -> None:
+    project.edit("def test_both():\n    check(add_one(double(0)), 1)\n", "")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "Not caught (no tests): made_up.x_add_one__mutmut_1" in run.output
+
+
+def test_a_tests_changed_parameters_count_as_a_change_to_it(project: Project) -> None:
+    parameters = (
+        '@pytest.mark.parametrize("number", [{}])\ndef test_both(number):\n    check(add_one(number) > 0, True)'
+    )
+    project.edit("from made_up", "import pytest\nfrom made_up")
+    project.edit("def test_both():\n    check(add_one(double(0)), 1)", parameters.format("0, 1"))
+    assert not project.run("--pull-request").passed
+    project.edit("check(add_one(number) > 0, True)", "check(add_one(number) in (1, 2, 5), True)")
+    project.edit("[0, 1]", "[0, 1, 4]")
+    assert project.run("--pull-request").passed
+
+    # From 1 alone, 2 more is 3, but from 0 alone, it's 2, which the test allows.
+    project.edit("[0, 1, 4]", "[0]")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "+ return number + 2" in run.output
+
+
+def test_a_changed_helper_retests_every_mutant_its_file_covers(project: Project) -> None:
+    project.edit("    assert result == expected", "    assert result == expected, result")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 4
+
+
+def test_a_helper_that_no_longer_checks_anything_is_noticed(project: Project) -> None:
+    project.edit("    assert result == expected", "    assert True")
+
+    assert not project.run("--pull-request").passed
+
+
+def test_a_test_that_another_one_calls_counts_as_a_helper(project: Project) -> None:
+    project.edit("check(add_one(double(0)), 1)", "check(add_one(double(0)), 1)\n    test_double()")
+    assert project.run("--pull-request").passed
+    project.edit("check(double(5), 10)", "check(double(6), 12)")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 4
+
+
+def test_a_comment_or_a_new_layout_retests_nothing(project: Project) -> None:
+    project.edit("def test_both():", "# Both at once.\ndef test_both():")
+    project.edit("check(double(5), 10)", "check(\n        double(5), 10\n    )")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 0
+
+
+def test_a_moved_file_retests_only_what_its_tests_caught(project: Project) -> None:
+    other = project.tests.with_name("test_more_numbers.py")
+    other.write_text(
+        "from made_up import add_one, double\n\n\ndef test_any():\n    add_one(double(2))\n", encoding="utf-8"
+    )
+    assert project.run().passed
+    other.rename(other.with_name("test_moved.py"))
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 0
+
+
+def test_a_removed_file_retests_the_mutants_its_tests_caught(project: Project) -> None:
+    project.edit("def test_both():\n    check(add_one(double(0)), 1)\n", "")
+    other = project.tests.with_name("test_more_numbers.py")
+    other.write_text(
+        "from made_up import add_one, double\n\n\ndef test_both():\n    assert add_one(double(0)) == 1\n",
+        encoding="utf-8",
+    )
+    assert project.run().passed
+    other.unlink()
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "Not caught (no tests): made_up.x_add_one__mutmut_1" in run.output
+
+
+def test_a_changed_test_with_no_record_of_its_file_retests_every_mutant_the_file_covers(project: Project) -> None:
+    # As when a run finds no record of what a test file held.
+    (project.folder / "mutants" / "tests.json").unlink()
+    project.edit("check(add_one(double(0)), 1)", "check(double(0) + add_one(0), 1)")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 4
+
+
+def test_a_mutant_with_no_test_recorded_as_catching_it_is_retested(project: Project) -> None:
+    # As when it took too long.
+    kills = project.folder / "mutants" / "kills.tsv"
+    with kills.open("a", encoding="utf-8") as lines:
+        lines.write("made_up.x_double__mutmut_1\t\n")
+    project.edit("check(add_one(double(0)), 1)", "check(double(0) + add_one(0), 1)")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 3
+
+
+def test_a_run_while_working_leaves_a_changed_test_for_the_pull_requests_run(project: Project) -> None:
+    project.edit("check(add_one(double(0)), 1)", "add_one(double(0))")
+
+    working = project.run("--changed")
+
+    assert working.passed, working.output
+    assert working.tested == 0
+    assert "are left" in working.output
+
+    pull_request = project.run("--pull-request")
+
+    assert not pull_request.passed
+    assert pull_request.tested == 2
+
+
+def test_a_full_run_tests_every_mutant(project: Project) -> None:
+    assert project.run().tested == 4
+
+
+def test_a_test_put_back_after_a_stopped_run_is_noticed(project: Project) -> None:
+    project.edit("check(add_one(double(0)), 1)", "add_one(double(0))")
+    assert not project.run("--pull-request").passed
+    weak = project.tests.read_text(encoding="utf-8")
+    project.edit("add_one(double(0))", "check(add_one(double(0)), 1)")
+    # Keeps the run going on double's mutants, once add_one's are caught.
+    project.edit("from made_up", "import os\nimport time\n\nfrom made_up")
+    project.edit(
+        "check(double(5), 10)",
+        'time.sleep(60 * ("double" in os.environ["MUTANT_UNDER_TEST"]))\n    check(double(5), 10)',
+    )
+    with project.start("--pull-request") as script:
+        while [code for mutant, code in project.results().items() if "add_one" in mutant] != [1, 1]:
+            assert script.poll() is None, "the run ended before it could be stopped"
+            time.sleep(0.02)
+        os.killpg(script.pid, signal.SIGKILL)
+    project.tests.write_text(weak, encoding="utf-8")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "+ return number + 2" in run.output
+
+
+def test_a_note_from_an_older_script_has_every_mutant_tested(project: Project) -> None:
+    note = project.folder / "mutants" / "untested-changes.json"
+    note.write_text('{"watched": {}, "conftests": {}, "functions": []}', encoding="utf-8")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 4
+
+
+def test_a_fixture_named_like_a_test_counts_as_a_helper(project: Project) -> None:
+    project.edit("from made_up", "import pytest\nfrom made_up")
+    project.edit(
+        "def test_both():\n    check(add_one(double(0)), 1)",
+        "@pytest.fixture\ndef tested_adding():\n    check(add_one(double(0)), 1)\n\n\n"
+        '@pytest.mark.usefixtures("tested_adding")\ndef test_both():\n    pass',
+    )
+    assert project.run("--pull-request").passed
+    project.edit("check(add_one(double(0)), 1)", "add_one(double(0))")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "+ return number + 2" in run.output
+
+
+def test_a_test_file_that_cannot_be_read_is_named(project: Project) -> None:
+    project.edit("def test_both():", "def test_both(:")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert 'File "tests/test_numbers.py", line 12' in run.output
+
+
+def test_a_test_that_uses_a_fixture_by_name_is_still_a_test(project: Project) -> None:
+    project.edit("from made_up", "import pytest\nfrom made_up")
+    project.edit("def test_both", '@pytest.mark.usefixtures("tmp_path")\ndef test_both')
+    assert project.run("--pull-request").passed
+    project.edit("check(add_one(double(0)), 1)", "check(double(0) + add_one(0), 1)")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 2

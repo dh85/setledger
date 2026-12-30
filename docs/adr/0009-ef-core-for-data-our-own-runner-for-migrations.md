@@ -1,5 +1,5 @@
 ---
-status: proposed, until the spike's go or no-go
+status: rejected, as SetLedger stays in Python
 ---
 
 # EF Core for the archive's data, our own runner for its migrations

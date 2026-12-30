@@ -13,6 +13,10 @@ Two changes, each made only in a mutant's run, so ordinary test runs are as befo
 
 scripts/mutants.py turns these on by setting SETLEDGER_MUTANT_KILLS to the file this run's kills are added to, and
 SETLEDGER_MUTANT_KILLERS to the file of the last run's, if there is one. Without them this does nothing.
+
+The kills also tell scripts/mutants.py which test caught each mutant, so that it can keep the results of those whose
+test hasn't changed. So a mutant's run first adds a line with no test. The last line for a mutant is then always from its
+last run, even one that ended without a test failing, such as one that took too long.
 """
 
 import os
@@ -33,12 +37,12 @@ def function_of(mutant: str) -> str:
 
 
 def read_killers(text: str) -> dict[str, Counter[str]]:
-    """How many of each function's mutants each test killed, from lines of a function and a test, tab-separated."""
+    """How many of each function's mutants each test killed, from lines of a mutant and a test, tab-separated."""
     killers: defaultdict[str, Counter[str]] = defaultdict(Counter)
     for line in text.splitlines():
-        function, _, test = line.partition("\t")
+        mutant, _, test = line.partition("\t")
         if test:
-            killers[function][test] += 1
+            killers[function_of(mutant)][test] += 1
     return dict(killers)
 
 
@@ -83,6 +87,7 @@ def pytest_configure(config: pytest.Config) -> None:
         folders = Path(os.environ[KILLS]).parent / "tmp"
         folders.mkdir(parents=True, exist_ok=True)
         config.option.basetemp = str(folders / str(os.getpid()))
+        _add_to_kills("")
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
@@ -100,11 +105,12 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    mutant = _mutant_under_test()
-    if mutant is None or not report.failed:
-        return
-    # Each mutant runs in its own process, so every kill is one short line added at the end. On macOS and Linux,
-    # where mutation runs happen, no other process's line can interleave with it. Elsewhere one might, which would
-    # only muddle the order tests run in.
+    if _mutant_under_test() is not None and report.failed:
+        _add_to_kills(report.nodeid)
+
+
+def _add_to_kills(test: str) -> None:
+    # Each mutant runs in its own process, so every line is a short one added at the end. On macOS and Linux, where
+    # mutation runs happen, no other process's line can interleave with it.
     with Path(os.environ[KILLS]).open("a", encoding="utf-8") as kills:
-        kills.write(f"{function_of(mutant)}\t{report.nodeid}\n")
+        kills.write(f"{_mutant_under_test()}\t{test}\n")
