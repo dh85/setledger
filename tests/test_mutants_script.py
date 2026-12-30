@@ -243,6 +243,33 @@ def test_a_moved_file_retests_only_what_its_tests_caught(project: Project) -> No
     assert run.tested == 0
 
 
+def test_a_removed_file_retests_the_mutants_its_tests_caught(project: Project) -> None:
+    project.edit("def test_both():\n    check(add_one(double(0)), 1)\n", "")
+    other = project.tests.with_name("test_more_numbers.py")
+    other.write_text(
+        "from made_up import add_one, double\n\n\ndef test_both():\n    assert add_one(double(0)) == 1\n",
+        encoding="utf-8",
+    )
+    assert project.run().passed
+    other.unlink()
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "Not caught (no tests): made_up.x_add_one__mutmut_1" in run.output
+
+
+def test_a_changed_test_with_no_record_of_its_file_retests_every_mutant_the_file_covers(project: Project) -> None:
+    # As on the first run after an upgrade, which finds results from a script that didn't record its tests.
+    (project.folder / "mutants" / "tests.json").unlink()
+    project.edit("check(add_one(double(0)), 1)", "check(double(0) + add_one(0), 1)")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 4
+
+
 def test_a_mutant_with_no_test_recorded_as_catching_it_is_retested(project: Project) -> None:
     # As when it took too long.
     kills = project.folder / "mutants" / "kills.tsv"

@@ -6,8 +6,9 @@ retest only the mutants of what changed since:
 
 --pull-request is what a pull request's CI runs, and what to run after each commit to one that's open. A change to
 a file mutmut can't track, such as uv.lock or pyproject.toml, retests every mutant (see pyproject.toml). A changed or
-removed test retests the mutants it caught, and a new one those that weren't caught. Any other change in a test file,
-such as to a helper, a fixture or an import, retests every mutant its tests cover.
+removed test retests the mutants it caught, and a new one those that weren't caught. A mutant with no test recorded as
+catching it, such as one that took too long, is retested whenever a changed test covers it. Any other change in a test
+file, such as to a helper, a fixture or an import, retests every mutant its tests cover.
 
 --changed is for quick feedback while working. It retests only the mutants of functions whose own code changed and
 those not caught last time, unless they're known to be harmless. It leaves a change to a test, a test helper, uv.lock or
