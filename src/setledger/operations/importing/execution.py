@@ -1,5 +1,6 @@
 """The import from history: choosing the set playlists, reading and storing each, then asking about near-misses."""
 
+import itertools
 from collections.abc import Callable
 from datetime import date
 
@@ -125,8 +126,9 @@ class _ImportRun:
         self._imported.append((name, playlist))
         self._grouped.extend(Grouped(recording, with_recording) for recording, with_recording in stored.grouped)
         self._separated.extend(Separated(recording, left) for recording, left in stored.separated)
-        if stored.separated:
-            self._grouped = self._groupings_that_stand()
+        # Only a merge that separates recordings undoes a grouping, and only a merge after it undoes a separation.
+        if self._separated:
+            self._match_what_is_reported_to_the_archive()
         if positions:
             self._with_unknown_tracks.append(playlist.name)
         if len(kept) < len(items):
@@ -135,18 +137,38 @@ class _ImportRun:
         if stored.corrected is not None:
             self._corrected.append(CorrectedName(playlist.name, stored.corrected))
 
-    def _groupings_that_stand(self) -> list[Grouped]:
-        """The groupings so far whose two recordings are still one song, so the DJ isn't told to undo one that a merge
-        has undone."""
-        songs, _ = self._archive.songs(
-            recording.id for found in self._grouped for recording in (found.recording, found.with_recording)
-        )
-        # A recording merged into another is gone, so it has no song.
-        return [
-            found
-            for found in self._grouped
-            if found.recording.id in songs and songs[found.recording.id] == songs.get(found.with_recording.id)
+    def _match_what_is_reported_to_the_archive(self) -> None:
+        """Bring the groupings and separations so far up to date with the songs as they are now, as a merge can undo
+        either.
+
+        A grouping stands while its recording is one song with another, which it's then reported with. A separation
+        stands while its two recordings are of different songs.
+        """
+        reported = [
+            *((found.recording.id, found.with_recording.id) for found in self._grouped),
+            *((found.recording.id, found.from_recording.id) for found in self._separated),
         ]
+        songs, _ = self._archive.songs(itertools.chain.from_iterable(reported))
+        # A recording merged into another is gone, so it has no song.
+        grouped: list[Grouped] = []
+        for found in self._grouped:
+            if found.recording.id not in songs:
+                continue
+            if songs[found.recording.id] == songs.get(found.with_recording.id):
+                grouped.append(found)
+                continue
+            recording, others = self._archive.recordings_of_its_song(found.recording.id)
+            if others:
+                grouped.append(Grouped(recording, others[0]))
+        self._grouped = grouped
+        # By their recordings, as several merges can separate the same two.
+        self._separated = list(
+            {
+                (found.recording.id, found.from_recording.id): found
+                for found in self._separated
+                if found.from_recording.id in songs and songs[found.from_recording.id] != songs.get(found.recording.id)
+            }.values()
+        )
 
     def summary(self) -> ImportSummary:
         """What the import has done so far."""
