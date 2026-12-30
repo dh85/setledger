@@ -54,6 +54,7 @@ from setledger.operations import (
     VenueSpelling,
     import_from_history,
     sets,
+    show_set,
 )
 from setledger.spotify import SpotifyMusicLibrary
 from setledger.storage import Archive, open_archive
@@ -224,8 +225,8 @@ def recordings(found: domain.Set) -> list[Recording]:
 
 def every_set(archive: Archive, today: date) -> list[domain.Set]:
     """Every set the archive holds with its tracks, by set date and then venue, to see what a test stored."""
-    found = sets(archive, today)
-    return sorted(found, key=lambda one: (one.set_date, one.venue))
+    listed = sorted(sets(archive, today, limit=1_000).sets, key=lambda one: (one.set_date, one.venue))
+    return [show_set(archive, one.venue, one.set_date, today) for one in listed]
 
 
 def song_recordings(archive: Archive) -> list[Recording]:

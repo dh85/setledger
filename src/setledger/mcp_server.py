@@ -36,6 +36,8 @@ class ListedSet:
 @dataclass(frozen=True)
 class ListedSets:
     sets: list[ListedSet]
+    total: int
+    """How many there are, which can be more than are listed."""
 
 
 @dataclass(frozen=True)
@@ -169,18 +171,25 @@ def make_server(today: Callable[[], date] = date.today) -> MCPServer:
 
     @server.tool(annotations=reads)
     async def list_sets(
-        venue: str | None = None, since: date | None = None, until: date | None = None, theme: str | None = None
+        venue: str | None = None,
+        since: date | None = None,
+        until: date | None = None,
+        theme: str | None = None,
+        limit: int = operations.ANSWER_LIMIT,
     ) -> ListedSets:
-        """List the DJ's sets, oldest first, optionally only those at a venue, in a date range, or with a theme such as
-        Xmas or Halloween.
+        """List the DJ's sets, performed and planned, the newest first, optionally only those at a venue, in a date
+        range, or with a theme such as Xmas or Halloween.
 
         Dates are YYYY-MM-DD, and since and until are both included. A set is identified by its venue and set date, the
         date of the night it started. A performed set has been played, and a planned set hasn't yet. A set's
         positions count everything in it: tracks, podcast episodes and unknown tracks. Use show_set to see them.
+
+        At most limit sets are listed. total says how many there are, so if it's more, say so or ask for more.
         """
         with _asking() as archive:
-            found = operations.sets(archive, today(), venue=venue, since=since, until=until, theme=theme)
-        return ListedSets([ListedSet(one.venue, one.set_date, one.theme, one.status, len(one.tracks)) for one in found])
+            found = operations.sets(archive, today(), venue=venue, since=since, until=until, theme=theme, limit=limit)
+        listed = [ListedSet(one.venue, one.set_date, one.theme, one.status, one.positions) for one in found.sets]
+        return ListedSets(listed, found.total)
 
     @server.tool(annotations=reads)
     async def show_set(venue: str, set_date: date) -> ShownSet:

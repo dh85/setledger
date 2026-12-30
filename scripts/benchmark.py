@@ -272,7 +272,7 @@ def benchmark(size: Size, folder: Path) -> Results:
         seconds["Import one more set"] = _timed(run_import)
         seconds["Group songs, nothing left to group"] = _timed(archive.group_songs)
         seconds["Find near-misses"] = _timed(archive.near_misses)
-        seconds["List every set"] = _timed(lambda: sets(archive, TODAY))
+        seconds["List every set"] = _timed(lambda: sets(archive, TODAY, limit=size.sets + 1))
         questions: list[Callable[[], object]] = [
             lambda: find_songs(archive, TODAY),
             lambda: play_counts(archive, TODAY, by="song"),
@@ -300,7 +300,7 @@ def _timed(run: Callable[[], object]) -> float:
 def _counts(archive: Archive) -> dict[str, int]:
     recordings, placed = archive.placed_recordings()
     return {
-        "Sets": len(archive.sets(TODAY)),
+        "Sets": sets(archive, TODAY).total,
         "Track occurrences": len(placed),
         "Different recordings": len(recordings),
         "Most recordings with one lead artist": max(Counter(found.artists[0] for found in recordings).values()),

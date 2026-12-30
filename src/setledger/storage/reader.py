@@ -99,7 +99,14 @@ class ArchiveReader:
         with self._session() as session:
             return sets.corrected_names(session)
 
-    def sets(
+    def set_at(self, venue: str, set_date: date, today: date) -> domain.Set | None:
+        """The set at a venue, by its standard name, on a set date, with its status on the given day. None when there
+        isn't one.
+        """
+        with self._session() as session:
+            return sets.set_at(session, venue, set_date, today)
+
+    def set_summaries(
         self,
         today: date,
         *,
@@ -107,13 +114,14 @@ class ArchiveReader:
         since: date | None = None,
         until: date | None = None,
         theme: str | None = None,
-    ) -> list[domain.Set]:
-        """Every set meeting all the filters given, by set date and then venue, with its status on the given day.
+    ) -> list[domain.SetSummary]:
+        """Every set meeting all the filters given, the newest first and then by venue, with its status on the given
+        day.
 
         The venue and theme are standard names, and the days since and until are both included.
         """
         with self._session() as session:
-            return sets.sets(session, today, venue=venue, since=since, until=until, theme=theme)
+            return sets.set_summaries(session, today, venue=venue, since=since, until=until, theme=theme)
 
     def placed_recordings(self) -> tuple[list[domain.Recording], list[domain.PlacedRecording]]:
         """Every recording, by identity, and every position in every set that holds one, the latest first: by set

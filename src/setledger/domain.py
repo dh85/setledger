@@ -168,6 +168,18 @@ class Set:
 
 
 @dataclass(frozen=True)
+class SetSummary:
+    """A set without its tracks, for a list of sets."""
+
+    venue: str
+    set_date: date
+    theme: str | None
+    status: Status
+    positions: int
+    """How many positions it has, whatever is at them."""
+
+
+@dataclass(frozen=True)
 class PlacedRecording:
     """A recording at a position in a set."""
 

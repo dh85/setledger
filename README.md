@@ -116,13 +116,13 @@ claude mcp add --scope user setledger -- "<full path to uv>" --directory "<full 
 
 Now ask, for example, "What did I play at DD Rock on 2025.10.31?" "Who are my most-played artists at Pepsi Blues this year?" or "Which songs haven't I played for longest?". Claude has these tools, and combines them:
 
-- `list_sets` lists your sets, optionally only those at a venue, in a date range or with a theme;
+- `list_sets` lists your sets, newest first, optionally only those at a venue, in a date range or with a theme;
 - `show_set` shows one set's tracks in order;
 - `find_songs` finds songs by venue, date range, artist, play count or when they were last played, and those that are unplayed or new releases;
 - `play_counts` counts plays by song, artist or venue, optionally only at a venue or in a date range;
 - `rediscoveries` lists the songs you've played before, those you haven't played for longest first.
 
-They count songs, not recordings, so plays of a radio edit and an album version add up. Only performed sets count as plays. The last three list 50 at most unless you ask for more, and always say how many there are.
+They count songs, not recordings, so plays of a radio edit and an album version add up. Only performed sets count as plays. All but `show_set` list 50 at most unless you ask for more, and always say how many there are.
 
 You can name a venue or theme in any case, or by another spelling you resolved during an import.
 
