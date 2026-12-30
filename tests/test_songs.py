@@ -2,6 +2,8 @@
 
 import dataclasses
 import re
+import subprocess
+import sys
 
 import pytest
 from hypothesis import given
@@ -236,3 +238,12 @@ def test_a_live_marker_in_a_suffix_holding_brackets_of_its_own_is_found() -> Non
 @pytest.mark.parametrize("dash", ["\u2013", "\u2014"])
 def test_a_version_suffix_after_an_en_or_em_dash_is_removed(dash: str) -> None:
     assert same_song_automatically(_recording("Song"), _recording(f"Song {dash} Remastered"))
+
+
+def test_importing_the_domain_loads_neither_spotify_nor_the_database() -> None:
+    """In a fresh process, as the tests themselves have already imported everything."""
+    script = "import sys, setledger.domain; print(*sorted({'spotipy', 'sqlalchemy'} & sys.modules.keys()))"
+
+    ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+
+    assert ran.stdout.split() == []

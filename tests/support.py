@@ -26,6 +26,7 @@ from sqlalchemy import URL, create_engine
 
 import setledger
 from setledger import domain
+from setledger.cli.main import main
 from setledger.domain import NotASet, Recording, SetName
 from setledger.music_library import (
     Artist,
@@ -150,6 +151,32 @@ def anthem_and_its_radio_edit() -> FakeMusicLibrary:
         ("DD Rock 2025.01.07", [made_up_track("Anthem", "Artist A")]),
         ("DD Rock 2025.01.14", [made_up_track("Anthem - Radio Edit", "Artist A")]),
     )
+
+
+def songs_library() -> FakeMusicLibrary:
+    """An anthem, its radio edit, its demo and a ballad by Artist A, one to a set."""
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem", "Artist A")])
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
+    library.add(set_playlist("DD Rock 2020.01.21"), [made_up_track("Anthem - Demo", "Artist A", "Artist B")])
+    library.add(set_playlist("DD Rock 2020.01.28"), [made_up_track("Ballad", "Artist A")])
+    return library
+
+
+def anthem_grouped_with_its_radio_edit(monkeypatch: pytest.MonkeyPatch) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Anthem", "Artist A")])
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+    main(["import"], library=library)
+
+
+def one_song() -> bool:
+    with open_archive() as archive:
+        first, second = (found.tracks[0] for found in sets(archive, date.today()))
+    assert isinstance(first, Recording)
+    assert isinstance(second, Recording)
+    return first.song == second.song
 
 
 def recordings(found: domain.Set) -> list[Recording]:
@@ -325,7 +352,8 @@ class SpotifyLogin:
 class ErrorScenario:
     """A way a now-playing run fails: set up what's needed, then give its arguments and the music library to run with.
 
-    test_cli.py checks each one's exit code and test_screens.py its exact message, so the setup lives here once.
+    test_now_playing.py checks each one's exit code and test_general_screens.py its exact message, so the setup lives
+    here once.
     """
 
     name: str
