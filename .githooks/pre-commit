@@ -8,6 +8,8 @@ if ! gitleaks version >/dev/null 2>&1; then
     exit 1
 fi
 
+# Gitleaks reads git's diff, and finds nothing in a coloured one, which color.ui=always would give it.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.diff GIT_CONFIG_VALUE_0=false
 if ! gitleaks git . --pre-commit --staged --config .gitleaks.toml --redact --verbose --no-banner; then
     echo "Commit refused: gitleaks found a credential, or failed. AGENTS.md says what to do." >&2
     exit 1
