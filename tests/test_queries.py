@@ -1,11 +1,10 @@
 """Asking about the archive, through the operations, with a real archive."""
 
-from collections.abc import Iterator
 from datetime import date
-from pathlib import Path
 
 import pytest
-from support import DJ, FakeMusicLibrary, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, made_up_track, set_playlist
+from support import library as _library
 
 from setledger import domain
 from setledger.domain import Recording, Status, UnknownTrack
@@ -19,15 +18,7 @@ from setledger.operations import (
     sets,
     show_set,
 )
-from setledger.storage import Archive, open_archive
-
-TODAY = date(2026, 12, 28)
-
-
-@pytest.fixture
-def archive(new_archive: Path) -> Iterator[Archive]:
-    with open_archive(new_archive) as opened:
-        yield opened
+from setledger.storage import Archive
 
 
 def _import(archive: Archive, *names: str, dj: DJ | None = None) -> None:
@@ -178,3 +169,22 @@ def test_a_set_the_archive_does_not_hold_is_refused(archive: Archive) -> None:
         show_set(archive, "DD Rock", date(2025, 11, 4), TODAY)
     with pytest.raises(VenueNotFound):
         show_set(archive, "Made Up Venue", date(2025, 10, 31), TODAY)
+
+
+def test_sets_are_listed_by_set_date_and_then_venue(archive: Archive) -> None:
+    # The venue confirmed first, and its sets stored first, sorts last by name.
+    library = _library(
+        ("Pepsi Blues 2025.01.07", [made_up_track("Anthem")]), ("Pepsi Blues 2025.01.01", [made_up_track("Anthem")])
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Anthem")])
+    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem")])
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert [(found.set_date, found.venue) for found in sets(archive, TODAY)] == [
+        (date(2025, 1, 1), "Pepsi Blues"),
+        (date(2025, 1, 7), "DD Rock"),
+        (date(2025, 1, 7), "Pepsi Blues"),
+        (date(2025, 1, 14), "DD Rock"),
+    ]

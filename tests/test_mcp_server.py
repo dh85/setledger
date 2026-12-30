@@ -9,7 +9,6 @@ import shutil
 import signal
 import sys
 from collections.abc import Buffer
-from datetime import date
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -17,7 +16,7 @@ import platformdirs
 import pytest
 from mcp import Client
 from mcp.types import CallToolResult, TextContent, Tool
-from support import DJ, FakeMusicLibrary, import_running_in_another_process, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, import_running_in_another_process, made_up_track, set_playlist
 
 from setledger.cli.main import main
 from setledger.mcp_server import make_server
@@ -25,8 +24,6 @@ from setledger.music_library import Artist, Episode, Item, Track, UnavailableIte
 from setledger.operations import import_from_history
 from setledger.settings import default_path as settings_path
 from setledger.storage import default_path, open_archive
-
-TODAY = date(2026, 12, 28)
 
 
 def _tools() -> dict[str, Tool]:

@@ -1,13 +1,14 @@
 import os
 import shutil
 import webbrowser
+from collections.abc import Iterator
 from pathlib import Path
 
 import platformdirs
 import pytest
 from support import SpotifyLogin
 
-from setledger.storage import open_archive
+from setledger.storage import Archive, open_archive
 
 pytest_plugins = ["mutation_runs"]
 
@@ -66,3 +67,10 @@ def new_archive(migrated_archive: Path, tmp_path: Path) -> Path:
     path = tmp_path / "archive.db"
     shutil.copyfile(migrated_archive, path)
     return path
+
+
+@pytest.fixture
+def archive(new_archive: Path) -> Iterator[Archive]:
+    """A new, empty archive, open."""
+    with open_archive(new_archive) as opened:
+        yield opened

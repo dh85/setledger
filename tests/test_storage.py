@@ -16,11 +16,12 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import URL, Connection, Table, create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.schema import SchemaItem
-from support import archive_at, archive_from_before_songs
+from support import TODAY, archive_at, archive_from_before_songs
 
 import setledger
 from setledger.domain import Recording, UnknownTrack
-from setledger.storage import StorageError, open_archive
+from setledger.operations import sets
+from setledger.storage import Archive, StorageError, open_archive
 from setledger.storage.models import Base
 
 
@@ -386,3 +387,11 @@ def test_an_archive_that_already_breaks_a_rule_is_not_migrated(tmp_path: Path, r
         assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("0005",)]
     [backup] = _backups(tmp_path)
     assert _contents(backup) == before
+
+
+def test_an_archive_that_stops_being_readable_is_a_storage_error(archive: Archive) -> None:
+    archive.close()
+    archive.path.write_text("not a database any more", encoding="utf-8")
+
+    with pytest.raises(StorageError, match=re.escape(str(archive.path))):
+        sets(archive, TODAY)

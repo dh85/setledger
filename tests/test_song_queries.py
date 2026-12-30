@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from support import DJ, FakeMusicLibrary, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, made_up_track, set_playlist
 
 from setledger.domain import Recording
 from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem
@@ -27,8 +27,6 @@ from setledger.operations import (
 )
 from setledger.settings import Settings
 from setledger.storage import Archive, open_archive
-
-TODAY = date(2026, 12, 28)
 
 ANTHEM = made_up_track("Anthem", "Artist A")
 ANTHEM_EDIT = made_up_track("Anthem - Radio Edit", "Artist A")
