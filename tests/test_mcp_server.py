@@ -25,6 +25,9 @@ from setledger.operations import import_from_history
 from setledger.settings import default_path as settings_path
 from setledger.storage import default_path, open_archive
 
+# On Windows, an asyncio event loop opens a connection to its own machine, which the network block would refuse.
+pytestmark = pytest.mark.allow_hosts(["127.0.0.1", "::1"])
+
 
 def _tools() -> dict[str, Tool]:
     async def listing() -> list[Tool]:

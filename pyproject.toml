@@ -64,7 +64,8 @@ docstring-code-format = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["-q", "-n", "auto", "--strict-markers", "--strict-config"]
+# The socket options block the network in every test. Unix sockets stay, as event loops use them on Linux and macOS.
+addopts = ["-q", "-n", "auto", "--strict-markers", "--strict-config", "--disable-socket", "--allow-unix-socket"]
 xfail_strict = true
 filterwarnings = ["error"]
 
@@ -123,6 +124,7 @@ dev = [
     "pytest>=9.1.1",
     "pytest-cov==7.1.0",
     "pytest-randomly>=5.1.0",
+    "pytest-socket>=0.8.1",
     "pytest-xdist>=3.9.0",
     "responses>=0.26.3",
     "ruff==0.17.8",
