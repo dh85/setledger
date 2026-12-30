@@ -53,7 +53,7 @@ Never commit with `--no-verify`. If the hook says gitleaks is missing, run `mise
 
 If shellcheck or actionlint is missing, run `mise install aqua:rhysd/actionlint shellcheck`. Without shellcheck, actionlint skips the shell in the workflows and still passes, so don't run it alone. When either finds something, fix it. If it's a false alarm, ask the maintainer before excusing it: for shellcheck, with a `# shellcheck disable=<code>` comment that gives the reason, and for actionlint's own rules, with an entry in `.github/actionlint.yaml` that does.
 
-There are four mutation runs:
+There are four mutation runs. All leave out tests marked `generates_sequences` (see `.claude/rules/testing.md`):
 
 - **While working**, `scripts/mutants.py --changed` gives quick feedback. It retests only the mutants of functions whose own code changed since the last run, and those not caught then, apart from the harmless ones. It leaves changes to tests, test helpers, `pyproject.toml` and `uv.lock` for the next of the runs below, so it doesn't notice a test that no longer catches what it did. It leaves them any mutant that took too long too, as it may not be caught.
 - **Before opening a PR**, `scripts/mutants.py` with no option tests every mutant from a clean start, in a few minutes. Only this finds another function's mutant that the change let survive, which the PR's CI would miss. Do it again after a later commit that changes a lot of code. A PR that changes only Markdown, YAML, `scripts/benchmark.py`, `scripts/secret_rules.py` and `scripts/smoke.py` doesn't need it.

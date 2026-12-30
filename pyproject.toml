@@ -68,6 +68,9 @@ testpaths = ["tests"]
 # .claude/rules/testing.md fails on every system, not only on Windows.
 addopts = ["-q", "-n", "auto", "--strict-markers", "--strict-config", "--disable-socket"]
 xfail_strict = true
+markers = [
+    "generates_sequences: a test that generates sequences of operations, left out of mutation runs (see [tool.mutmut])",
+]
 filterwarnings = ["error"]
 
 [tool.coverage.run]
@@ -91,7 +94,9 @@ do_not_mutate = ["src/setledger/migrations/*"]
 disable_mutation_types = ["string.lower", "string.upper"]
 # mutmut runs tests itself, many times over, so it needs one process and a fixed order.
 # Warnings stay warnings there: as errors, they break mutmut's forked test runs and caught mutants show as suspicious.
-pytest_add_cli_args = ["-n", "0", "-p", "no:randomly", "-W", "default"]
+# Tests that generate sequences of operations are left out, as a mutant that only a random case catches would be caught in
+# one run and not in the next. An example test has to catch it instead.
+pytest_add_cli_args = ["-n", "0", "-p", "no:randomly", "-W", "default", "-m", "not generates_sequences"]
 # A mutant may run for (its tests' recorded time + 1 s) times this in wall time, and twice that in CPU time, before
 # it counts as a timeout. The default, 15, let a mutant stuck in a loop run for over a minute. A timeout counts as
 # caught, so too tight a limit would hide a mutant that survives: the recorded time leaves out fixture setup, and 5
