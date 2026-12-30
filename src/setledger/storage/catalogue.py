@@ -6,6 +6,7 @@ Archive's methods of the same names say what each function does.
 
 import itertools
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from sqlalchemy import ColumnElement, delete, exists, or_, select
 from sqlalchemy.dialects.sqlite import insert
@@ -23,6 +24,31 @@ from setledger.storage.models import (
     SongRow,
     TrackRow,
 )
+
+
+@dataclass(frozen=True)
+class GroupedRecording:
+    """A new recording grouped automatically into another's song."""
+
+    recording: domain.Recording
+    with_recording: domain.Recording
+
+
+@dataclass(frozen=True)
+class MergedRecording:
+    """A recording that turned out to be the same as another, which has taken its place."""
+
+    gone: int
+    """The identity it had. A recording added later can be given the same one."""
+    into: domain.Recording
+    taken_out: bool
+    """Whether that took the other out of the song it was in, as the DJ's answers keep it apart from that song."""
+    left: tuple[domain.Recording, ...]
+    """A recording of each song that either was in and the one they now are isn't."""
+
+
+type SongChange = GroupedRecording | MergedRecording
+"""What storing a track did to the songs, besides adding a recording."""
 
 
 def group_songs(session: Session) -> list[tuple[domain.Recording, domain.Recording]]:
@@ -140,8 +166,7 @@ def recording(
     session: Session,
     provider: str,
     item: music_library.Item,
-    grouped: list[tuple[RecordingRow, RecordingRow]],
-    separated: list[tuple[domain.Recording, domain.Recording]],
+    changes: list[SongChange],
 ) -> RecordingRow | None:
     """The recording a track plays, added when it's new.
 
@@ -150,9 +175,8 @@ def recording(
     appears, or joins the recording that has it. A track with neither, as every local file is, is matched by its
     details.
 
-    A new recording is grouped into the song of the first recording it's one song with automatically, and added to
-    grouped with that recording. Otherwise it's its own song. One that joins another and so leaves a song is added to
-    separated, as _merge says. None for an item that isn't a track.
+    A new recording is grouped into the song of the first recording it's one song with automatically. Otherwise it's its
+    own song. Each grouping and merge is added to changes as it happens. None for an item that isn't a track.
     """
     if not isinstance(item, music_library.Track):
         return None
@@ -176,7 +200,7 @@ def recording(
                 found = known_id.recording
                 found.isrc = isrc
             else:
-                separated.extend(_merge(session, known_id.recording, into=found))
+                changes.append(_merge(session, known_id.recording, into=found))
     elif item.id is None:
         found = _with_the_same_details(session, item)
     if found is None:
@@ -199,7 +223,8 @@ def recording(
             alone = found.song
             found.song = same.song
             session.delete(alone)
-            grouped.append((found, same))
+            session.flush()
+            changes.append(GroupedRecording(as_recording(found), as_recording(same)))
     else:
         # Met again on another release, such as a compilation, it's still as old as its earliest.
         found.release_date = domain.earliest_release([found.release_date, item.release_date])
@@ -248,17 +273,14 @@ def _isrc(isrc: str | None) -> str | None:
     return (isrc or "").strip().upper() or None
 
 
-def _merge(
-    session: Session, recording: RecordingRow, *, into: RecordingRow
-) -> list[tuple[domain.Recording, domain.Recording]]:
+def _merge(session: Session, recording: RecordingRow, *, into: RecordingRow) -> MergedRecording:
     """Make every track, provider ID and kept-apart pair of a recording another's, and delete the recording.
 
     Their songs are grouped, unless the DJ has kept any of their recordings apart. Then the recording left goes in the
-    first of these holding nothing it's kept apart from: its song, the deleted recording's, or a song of its own. It's
-    returned with a recording of each song that either was in and it now isn't: one it's kept apart from, if there is
-    one.
+    first of these holding nothing it's kept apart from: its song, the deleted recording's, or a song of its own. Of
+    each song it's not in that either was, the recording returned is one it's kept apart from, if there is one.
     """
-    songs = into.song_id, recording.song_id
+    gone, songs = recording.id, (into.song_id, recording.song_id)
     for track in session.scalars(select(TrackRow).where(TrackRow.recording_id == recording.id)):
         track.recording = into
     for link in session.scalars(select(RecordingIdRow).where(RecordingIdRow.recording_id == recording.id)):
@@ -286,11 +308,12 @@ def _merge(
     left = [plain_recordings(session, RecordingRow.song_id == song) for song in songs if song != into.song_id]
     now_apart = session.scalars(select(KeptApartRow).where(_kept_apart_pairs_of(into.id)))
     kept_apart = {recording_id for pair in now_apart for recording_id in (pair.recording_id, pair.other_recording_id)}
-    return [
-        (as_recording(into), next((other for other in others if other.id in kept_apart), others[0]))
-        for others in left
-        if others
-    ]
+    return MergedRecording(
+        gone=gone,
+        into=as_recording(into),
+        taken_out=into.song_id != songs[0],
+        left=tuple(next((other for other in others if other.id in kept_apart), others[0]) for others in left if others),
+    )
 
 
 def _kept_apart_from_its_song(session: Session, recording: RecordingRow) -> bool:

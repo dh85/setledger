@@ -2353,7 +2353,7 @@ def test_a_grouping_is_still_listed_to_undo_when_the_recording_it_was_grouped_wi
 ) -> None:
     library = FakeMusicLibrary()
     _import_next(archive, library, _ALBUM)
-    _import_next(archive, library, _RADIO_EDIT)
+    _import_next(archive, library, _RADIO_EDIT, made_up_track("Anthem - Remastered", "Artist A"))
     [grouped] = _import_next(archive, library, _SINGLE).grouped
     ungroup(archive, grouped.recording.id)
     library.add(set_playlist("DD Rock 2025.04.01"), [made_up_track("Anthem (Extended Mix)", "Artist A")])
@@ -2361,7 +2361,7 @@ def test_a_grouping_is_still_listed_to_undo_when_the_recording_it_was_grouped_wi
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    still_one_song = frozenset({"Anthem - Radio Edit", "Anthem (Extended Mix)"})
+    still_one_song = frozenset({"Anthem - Radio Edit", "Anthem - Remastered", "Anthem (Extended Mix)"})
     assert _songs(archive) == {still_one_song, frozenset({"Anthem (Album Version)"})}
     # It was grouped with the album's recording, and is listed with one that's still in its song.
     assert [(found.recording.title, found.with_recording.title) for found in summary.grouped] == [
@@ -2414,6 +2414,73 @@ def test_recordings_taken_apart_whose_songs_then_turn_out_to_be_one_are_not_repo
 
     assert _songs(archive) == {frozenset({"Anthem A", "Anthem C"})}
     assert summary.separated == ()
+
+
+def test_a_recording_taken_out_of_a_song_is_still_reported_when_the_one_left_there_turns_out_to_be_a_third(
+    archive: Archive,
+) -> None:
+    library = _single_kept_apart_from_the_radio_edit_and_its_song(archive)
+    other_edit = dataclasses.replace(_RADIO_EDIT, id="other-edit", title="Anthem (Radio Edit)", isrc="GBAAA2500002")
+    _import_next(archive, library, other_edit)
+
+    summary = _import_next(
+        archive, library, _SINGLE_WITH_ITS_ISRC, dataclasses.replace(_RADIO_EDIT, isrc="GBAAA2500002")
+    )
+
+    assert _songs(archive) == {frozenset({"Anthem (Radio Edit)"}), frozenset({"Anthem (Album Version)"})}
+    by_title = {recording.title: recording for recording in _song_recordings(archive)}
+    assert summary.separated == (Separated(by_title["Anthem (Album Version)"], by_title["Anthem (Radio Edit)"]),)
+
+
+def test_a_recording_taken_into_a_song_the_dj_made_is_not_listed_as_grouped_automatically(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    _import_next(archive, library, _RADIO_EDIT)
+    [grouped] = _import_next(archive, library, _SINGLE, made_up_track("Anthem - Demo", "Artist A")).grouped
+    ungroup(archive, grouped.recording.id)
+    single_and_demo = frozenset({"Anthem", "Anthem - Demo"})
+    import_from_history(archive, FakeMusicLibrary(), DJ(near_misses={single_and_demo: True}), TODAY)
+
+    summary = _import_next(archive, library, _ALBUM, _SINGLE_WITH_ITS_ISRC)
+
+    assert _songs(archive) == {
+        frozenset({"Anthem - Radio Edit"}),
+        frozenset({"Anthem (Album Version)", "Anthem - Demo"}),
+    }
+    assert summary.grouped == ()
+
+
+@pytest.mark.parametrize("one_set", [True, False], ids=["in one set", "in two sets"])
+def test_a_grouping_of_a_recording_that_turns_out_to_be_another_is_not_listed_even_when_its_number_is_reused(
+    archive: Archive, one_set: bool
+) -> None:
+    library = FakeMusicLibrary()
+    _import_next(archive, library, _RADIO_EDIT, _ALBUM)
+    # The single is the last recording added, so the ballad takes its number once it's gone.
+    then: list[Item] = [_SINGLE_WITH_ITS_ISRC, made_up_track("Ballad", "Artist B")]
+    if one_set:
+        library.add(set_playlist("DD Rock 2025.04.01"), [_SINGLE, *then])
+    else:
+        library.add(set_playlist("DD Rock 2025.04.01"), [_SINGLE])
+        library.add(set_playlist("DD Rock 2025.04.02"), then)
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert _songs(archive) == {frozenset({"Anthem - Radio Edit", "Anthem (Album Version)"}), frozenset({"Ballad"})}
+    assert summary.grouped == ()
+
+
+def test_a_grouping_with_a_recording_that_turns_out_to_be_another_is_listed_with_that_one(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    _import_next(archive, library, _SINGLE)
+    extended_mix = made_up_track("Anthem (Extended Mix)", "Artist A")
+
+    # The extended mix is grouped with the single, and then the album's recording, which the single turns out to be.
+    summary = _import_next(archive, library, extended_mix, _ALBUM, _SINGLE_WITH_ITS_ISRC)
+
+    assert [(found.recording.title, found.with_recording.title) for found in summary.grouped] == [
+        ("Anthem (Extended Mix)", "Anthem (Album Version)"),
+        ("Anthem (Album Version)", "Anthem (Extended Mix)"),
+    ]
 
 
 def test_a_recording_two_others_turn_out_to_be_is_reported_once_as_taken_out_of_a_song(archive: Archive) -> None:

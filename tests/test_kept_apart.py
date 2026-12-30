@@ -5,7 +5,7 @@ import itertools
 import shutil
 import tempfile
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from hypothesis import HealthCheck, example, given, settings
@@ -35,11 +35,11 @@ class _Import:
 
 
 @dataclass(frozen=True)
-class _SameRecording:
-    """An import of a set where one track comes with another's ISRC, so it turns out to be the same recording."""
+class _SameRecordings:
+    """An import where tracks come with others' ISRCs, so they turn out to be the same recordings, a set for each."""
 
-    track: int
-    same_as: int
+    pairs: list[tuple[int, int]]
+    """Each track with the one it's the same as."""
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class _Link:
     """The recording whose song it's linked to, counted round the archive's recordings."""
 
 
-type _Change = _Import | _SameRecording | _Ungroup | _Link
+type _Change = _Import | _SameRecordings | _Ungroup | _Link
 
 _tracks = st.integers(0, len(_TITLES) - 1)
 _imports = st.builds(
@@ -68,7 +68,7 @@ _imports = st.builds(
 _changes = st.lists(
     st.one_of(
         _imports,
-        st.builds(_SameRecording, _tracks, _tracks),
+        st.builds(_SameRecordings, st.lists(st.tuples(_tracks, _tracks), min_size=1, max_size=3)),
         st.builds(_Ungroup, st.integers(0, 7)),
         st.builds(_Link, st.integers(0, 1), st.integers(0, 7)),
     ),
@@ -96,9 +96,23 @@ def _local_file(title: str) -> Track:
     return dataclasses.replace(made_up_track(title), id=None, artists=(Artist(None, None),), local=True)
 
 
-def _import(archive: Archive, library: FakeMusicLibrary, tracks: list[Item], dj: DJ) -> None:
-    library.add(set_playlist(f"DD Rock 2025.01.{len(library.listed) + 1:02}"), tracks)
-    import_from_history(archive, library, dj, TODAY)
+def _import(archive: Archive, library: FakeMusicLibrary, dj: DJ, *new_sets: list[Item]) -> None:
+    for tracks in new_sets:
+        set_date = date(2025, 1, 1) + timedelta(days=len(library.listed))
+        library.add(set_playlist(f"DD Rock {set_date:%Y.%m.%d}"), tracks)
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    # What the summary says is so once the import is done, however its merges changed what it did before them.
+    now = {recording.id: recording for recording in _recordings(archive)}
+    grouped = [(found.recording, found.with_recording) for found in summary.grouped]
+    separated = [(found.recording, found.from_recording) for found in summary.separated]
+    for reported in itertools.chain(*grouped, *separated):
+        assert reported.title == now[reported.id].title
+    assert all(first.id != second.id and now[first.id].song == now[second.id].song for first, second in grouped)
+    assert all(now[first.id].song != now[second.id].song for first, second in separated)
+    for pairs in (grouped, separated):
+        assert len({(first.id, second.id) for first, second in pairs}) == len(pairs)
 
 
 def _recordings(archive: Archive) -> list[Recording]:
@@ -111,10 +125,12 @@ def _change(archive: Archive, library: FakeMusicLibrary, change: _Change) -> Non
     match change:
         case _Import(streamed, local_files, near_misses):
             tracks: list[Item] = [*map(_streamed, streamed), *map(_local_file, local_files)]
-            _import(archive, library, tracks, _AnsweringInTurn(near_misses))
-        case _SameRecording(track, same_as):
-            isrc = f"GBAAA250000{same_as}"
-            _import(archive, library, [_streamed(same_as, isrc), _streamed(track, isrc)], DJ())
+            _import(archive, library, _AnsweringInTurn(near_misses), tracks)
+        case _SameRecordings(pairs):
+            new_sets: list[list[Item]] = [
+                [_streamed(track, f"GBAAA250000{same_as}") for track in (same_as, track)] for track, same_as in pairs
+            ]
+            _import(archive, library, DJ(), *new_sets)
         case _Ungroup(recording):
             ungroup(archive, recordings[recording % len(recordings)].id)
         case _Link(local_file, recording):
@@ -131,7 +147,7 @@ def _change(archive: Archive, library: FakeMusicLibrary, change: _Change) -> Non
 # A track turns out to be one grouped with what it was ungrouped from.
 @example(
     first=_Import([1], [], [None]),
-    changes=[_Import([0], [], [None]), _Ungroup(1), _Import([3], [], [None]), _SameRecording(0, 3)],
+    changes=[_Import([0], [], [None]), _Ungroup(1), _Import([3], [], [None]), _SameRecordings([(0, 3)])],
 )
 # A local file is linked again to the song it was ungrouped from.
 @example(first=_Import([0], ["my edit"], [None]), changes=[_Link(0, 0), _Ungroup(1), _Link(0, 0)])
