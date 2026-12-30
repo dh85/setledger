@@ -10,6 +10,7 @@ from support import (
     FakeMusicLibrary,
     Interrupted,
     anthem_grouped_with_its_radio_edit,
+    every_set,
     made_up_track,
     one_song,
     set_playlist,
@@ -18,7 +19,7 @@ from support import (
 from setledger.cli.main import main
 from setledger.domain import Status
 from setledger.music_library import SourceError
-from setledger.operations import corrected_names, sets
+from setledger.operations import corrected_names
 from setledger.storage import open_archive
 
 
@@ -39,7 +40,9 @@ def test_import_asks_about_each_new_venue_name_in_the_terminal_and_stores_the_co
     printed = capsys.readouterr().out
     assert printed.index("DD Rock") < printed.index("Pepsi Blues")
     with open_archive() as archive:
-        assert [(found.venue, found.status) for found in sets(archive, date.today())] == [("DD Rock", Status.PERFORMED)]
+        assert [(found.venue, found.status) for found in every_set(archive, date.today())] == [
+            ("DD Rock", Status.PERFORMED)
+        ]
 
 
 def test_import_asks_again_until_the_answer_is_yes_or_no(
@@ -51,7 +54,7 @@ def test_import_asks_again_until_the_answer_is_yes_or_no(
 
     assert capsys.readouterr().out.count('Is "Pepsi Blues" a standard venue name?') == 1
     with open_archive() as archive:
-        assert [found.venue for found in sets(archive, date.today())] == ["DD Rock"]
+        assert [found.venue for found in every_set(archive, date.today())] == ["DD Rock"]
 
 
 def test_import_with_no_answer_stores_nothing_and_exits_with_an_error(
@@ -65,7 +68,7 @@ def test_import_with_no_answer_stores_nothing_and_exits_with_an_error(
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.startswith("setledger import: error:")
     with open_archive() as archive:
-        assert sets(archive, date.today()) == []
+        assert every_set(archive, date.today()) == []
 
 
 def test_import_again_asks_nothing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -95,7 +98,7 @@ def test_import_resolves_an_odd_name_as_a_set_from_the_terminal(
 
     capsys.readouterr()
     with open_archive() as archive:
-        assert [(found.venue, found.set_date, found.theme) for found in sets(archive, date.today())] == [
+        assert [(found.venue, found.set_date, found.theme) for found in every_set(archive, date.today())] == [
             ("DD Rock", date(2020, 12, 24), "Xmas")
         ]
         assert [(found.name, found.corrected) for found in corrected_names(archive)] == [
@@ -131,7 +134,7 @@ def test_import_asks_for_an_odd_names_details_again_when_the_dj_does_not_confirm
 
     capsys.readouterr()
     with open_archive() as archive:
-        assert [found.set_date for found in sets(archive, date.today())] == [date(2020, 12, 24)]
+        assert [found.set_date for found in every_set(archive, date.today())] == [date(2020, 12, 24)]
 
 
 def test_import_lets_the_dj_leave_an_odd_name_for_later_after_starting_to_correct_it(
@@ -146,7 +149,7 @@ def test_import_lets_the_dj_leave_an_odd_name_for_later_after_starting_to_correc
 
     assert '"DD Rock 24.12.2020"' in capsys.readouterr().out.rsplit("Imported", 1)[1]
     with open_archive() as archive:
-        assert sets(archive, date.today()) == []
+        assert every_set(archive, date.today()) == []
 
 
 def test_import_with_no_answer_to_an_odd_name_stores_nothing_and_exits_with_an_error(
@@ -162,7 +165,7 @@ def test_import_with_no_answer_to_an_odd_name_stores_nothing_and_exits_with_an_e
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.startswith("setledger import: error:")
     with open_archive() as archive:
-        assert sets(archive, date.today()) == []
+        assert every_set(archive, date.today()) == []
 
 
 def test_import_that_cannot_read_the_music_library_exits_with_an_error(capsys: pytest.CaptureFixture[str]) -> None:
@@ -195,7 +198,7 @@ def test_import_stopped_at_a_prompt_stores_nothing_and_exits_as_interrupted(
     assert exit_info.value.code == 130
     assert capsys.readouterr().err.startswith("setledger import: error:")
     with open_archive() as archive:
-        assert sets(archive, date.today()) == []
+        assert every_set(archive, date.today()) == []
 
 
 def test_import_stopped_while_reading_playlists_keeps_what_was_imported_and_exits_as_interrupted(
@@ -213,7 +216,7 @@ def test_import_stopped_while_reading_playlists_keeps_what_was_imported_and_exit
     assert exit_info.value.code == 130
     assert capsys.readouterr().err.startswith("setledger import: error:")
     with open_archive() as archive:
-        assert len(sets(archive, date.today())) == 2
+        assert len(every_set(archive, date.today())) == 2
 
 
 def test_import_with_a_data_folder_it_cannot_make_exits_with_an_error(capsys: pytest.CaptureFixture[str]) -> None:
@@ -245,7 +248,7 @@ def test_import_stopped_between_set_playlists_keeps_the_sets_before_it_and_exits
 
     assert exit_info.value.code == status
     with open_archive() as archive:
-        assert len(sets(archive, date.today())) == len(library.playlists()) - 1
+        assert len(every_set(archive, date.today())) == len(library.playlists()) - 1
 
 
 def test_import_with_no_answer_to_a_near_miss_exits_with_an_error_and_keeps_the_sets(
@@ -261,7 +264,7 @@ def test_import_with_no_answer_to_a_near_miss_exits_with_an_error_and_keeps_the_
 
     assert exit_info.value.code == 1
     with open_archive() as archive:
-        assert len(sets(archive, date.today())) == 2
+        assert len(every_set(archive, date.today())) == 2
 
 
 @pytest.mark.parametrize(("argv", "answers"), [(["import"], ""), (["ungroup", "2"], "y\n"), (["restore"], "1\ny\n")])

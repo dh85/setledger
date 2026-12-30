@@ -5,12 +5,12 @@ import re
 from datetime import date
 
 import pytest
-from support import DJ, TODAY, FakeMusicLibrary, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, every_set, made_up_track, set_playlist
 from support import library as _library
 from support import recordings as _recordings
 
 from setledger.music_library import UnavailableItem
-from setledger.operations import DuplicateSet, import_from_history, sets
+from setledger.operations import DuplicateSet, import_from_history
 from setledger.storage import Archive
 
 
@@ -55,7 +55,7 @@ def test_two_playlists_for_one_set_are_a_duplicate_set_question_and_neither_is_s
             ("playlist-DD Rock 2025.01.07", "playlist-DD Rock 2025.01.07 (Xmas)"),
         )
     ]
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 14)]
     # Named, so the DJ can see which playlists wait on the answer.
     assert summary.duplicates == ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)")
     assert again.duplicate_sets == dj.duplicate_sets
@@ -74,7 +74,7 @@ def test_the_playlist_the_dj_chooses_for_a_duplicate_set_is_stored_and_the_other
     again = DJ()
     later = import_from_history(archive, library, again, TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert (found.theme, [track.title for track in _recordings(found)]) == ("Xmas", ["Other"])
     assert (summary.performed, summary.duplicates, summary.not_chosen) == (1, (), ("DD Rock 2025.01.07",))
     # Once the set is archived, the other playlist names an archived set: it's reported, not asked about again.
@@ -94,7 +94,7 @@ def test_a_duplicate_set_after_one_left_for_later_is_still_resolved(archive: Arc
     summary = import_from_history(archive, library, dj, TODAY)
 
     assert [question.set_date for question in dj.duplicate_sets] == [date(2025, 1, 7), date(2025, 1, 14)]
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 14)]
     assert (summary.duplicates, summary.not_chosen) == (
         ("DD Rock 2025.01.07", "DD Rock 2025.01.07 (Xmas)"),
         ("DD Rock 2025.01.14 (Xmas)",),
@@ -116,7 +116,7 @@ def test_the_others_for_a_duplicate_set_wait_with_it_when_the_chosen_playlist_is
 
     summary = import_from_history(archive, library, dj, TODAY)
 
-    assert sets(archive, TODAY) == []
+    assert every_set(archive, TODAY) == []
     # Neither chosen playlist was imported, so the DJ is asked to choose again, not told to delete the others.
     assert summary.not_chosen == ()
     assert summary.duplicates == ("DD Rock 2025.01.07", "Pepsi Blues 2025.01.08 (Xmas)")
@@ -130,7 +130,7 @@ def test_two_playlists_with_one_name_for_a_duplicate_set_are_chosen_between_by_p
 
     summary = import_from_history(archive, library, dj, TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [track.title for track in _recordings(found)] == ["Other"]
     assert summary.not_chosen == ("DD Rock 2025.01.07",)
     # Told apart by their IDs, in the same order at every import.
@@ -157,7 +157,7 @@ def test_choosing_a_position_with_no_playlist_in_the_duplicate_set_question_is_r
     with pytest.raises(ValueError, match=re.escape("DD Rock 2025.01.07, DD Rock 2025.01.07 (Xmas)")):
         import_from_history(archive, library, DJ(chooses={("DD Rock", date(2025, 1, 7)): answer}), TODAY)
 
-    assert sets(archive, TODAY) == []
+    assert every_set(archive, TODAY) == []
 
 
 def test_a_new_playlist_naming_an_archived_set_is_left_out_as_a_duplicate(archive: Archive) -> None:
@@ -170,7 +170,7 @@ def test_a_new_playlist_naming_an_archived_set_is_left_out_as_a_duplicate(archiv
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [track.title for track in _recordings(found)] == ["Anthem"]
     assert (summary.already_archived, summary.duplicates, summary.set_already_archived) == (
         1,

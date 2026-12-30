@@ -14,6 +14,7 @@ from support import (
     anthem_and_its_radio_edit,
     archive_from_before_songs,
     backups,
+    every_set,
     local_file,
     made_up_track,
     set_playlist,
@@ -32,7 +33,6 @@ from setledger.operations import (
     import_from_history,
     link_local_file,
     recordings_of_its_song,
-    sets,
     ungroup,
 )
 from setledger.storage import Archive, RecordingNotFound, SongNotFound, open_archive
@@ -197,12 +197,12 @@ def test_a_recording_grouped_after_one_was_taken_out_of_its_song_joins_the_song_
 
 def test_undoing_a_recording_that_is_its_own_song_changes_nothing(archive: Archive) -> None:
     import_from_history(archive, _anthem_and_its_demo(), DJ(), TODAY)
-    before = sets(archive, TODAY)
+    before = every_set(archive, TODAY)
 
     undone = ungroup(archive, song_recordings(archive)[0].id)
 
     assert not undone.was_grouped
-    assert sets(archive, TODAY) == before
+    assert every_set(archive, TODAY) == before
 
 
 def test_a_recordings_song_is_shown_with_the_other_recordings_of_it(archive: Archive) -> None:
@@ -210,7 +210,7 @@ def test_a_recordings_song_is_shown_with_the_other_recordings_of_it(archive: Arc
     original, radio_edit = song_recordings(archive)
 
     assert recordings_of_its_song(archive, radio_edit.id) == (radio_edit, [original])
-    assert sets(archive, TODAY)[1].tracks[0] == radio_edit
+    assert every_set(archive, TODAY)[1].tracks[0] == radio_edit
 
 
 def test_a_recording_that_is_its_own_song_is_shown_with_no_others(archive: Archive) -> None:

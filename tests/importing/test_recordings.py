@@ -3,12 +3,12 @@
 import dataclasses
 
 import pytest
-from support import DJ, TODAY, local_file, made_up_track, song_recordings
+from support import DJ, TODAY, every_set, local_file, made_up_track, song_recordings
 from support import library as _library
 from support import recordings as _recordings
 
 from setledger.music_library import Artist, Track
-from setledger.operations import Grouped, ImportSummary, import_from_history, link_local_file, sets
+from setledger.operations import Grouped, ImportSummary, import_from_history, link_local_file
 from setledger.storage import Archive
 
 
@@ -19,7 +19,7 @@ def test_a_recording_on_two_releases_is_one_recording_matched_by_its_isrc(archiv
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in every_set(archive, TODAY))
     assert first == second
     assert first is not None
     assert first.isrc == "GBAAA2500001"
@@ -31,7 +31,7 @@ def test_a_recording_with_no_isrc_is_matched_by_its_provider_id(archive: Archive
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in every_set(archive, TODAY))
     assert first == second
 
 
@@ -42,7 +42,7 @@ def test_different_recordings_stay_apart(archive: Archive) -> None:
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in every_set(archive, TODAY))
     assert first is not None
     assert second is not None
     assert first.id != second.id
@@ -56,7 +56,7 @@ def test_artists_are_matched_by_provider_id_and_kept_in_credited_order(archive: 
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     duet_artists, solo_artists, other_artists = (recording.artists for recording in _recordings(found))
     assert [artist.name for artist in duet_artists] == ["Artist A", "Artist B"]
     assert solo_artists == duet_artists[1:]
@@ -72,7 +72,7 @@ def test_an_artist_with_no_provider_id_is_kept_by_name(archive: Archive) -> None
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     first, second = _recordings(found)
     assert first is not None
     assert second is not None
@@ -90,7 +90,7 @@ def test_a_recording_keeps_its_details(archive: Archive) -> None:
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    [recording] = _recordings(sets(archive, TODAY)[0])
+    [recording] = _recordings(every_set(archive, TODAY)[0])
     assert recording is not None
     assert (recording.title, recording.isrc, recording.duration_ms, recording.release_date) == (
         "Anthem",
@@ -134,7 +134,7 @@ def test_a_recording_met_again_on_another_release_keeps_its_earliest_release_dat
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    released = [_recordings(found)[0].release_date for found in sets(archive, TODAY)]
+    released = [_recordings(found)[0].release_date for found in every_set(archive, TODAY)]
     assert released == [kept, kept]
 
 
@@ -149,7 +149,7 @@ def test_two_recordings_found_to_be_one_keep_the_earliest_release_date(archive: 
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    recordings = [_recordings(found)[0] for found in sets(archive, TODAY)]
+    recordings = [_recordings(found)[0] for found in every_set(archive, TODAY)]
     assert len({recording.id for recording in recordings}) == 1
     assert recordings[0].release_date == "1991"
 
@@ -162,7 +162,7 @@ def test_the_same_id_from_another_provider_is_another_recording_and_artist(archi
 
     import_from_history(archive, elsewhere, DJ(), TODAY)
 
-    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in every_set(archive, TODAY))
     assert first is not None
     assert second is not None
     assert first.id != second.id
@@ -179,7 +179,7 @@ def test_a_recording_first_seen_without_its_isrc_keeps_one_identity_once_the_isr
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    recordings = [_recordings(found)[0] for found in sets(archive, TODAY)]
+    recordings = [_recordings(found)[0] for found in every_set(archive, TODAY)]
     assert recordings[0] is not None
     assert len({recording.id for recording in recordings if recording}) == 1
     assert recordings[0].isrc == "GBAAA2500001"
@@ -197,7 +197,7 @@ def test_a_known_provider_id_keeps_its_recording_when_its_new_isrc_is_another_re
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    played = [_recordings(found)[0] for found in sets(archive, TODAY)]
+    played = [_recordings(found)[0] for found in every_set(archive, TODAY)]
     assert [(recording.title, recording.isrc) for recording in played if recording] == [
         ("Ballad", "GBAAA2500002"),
         ("Anthem", "GBAAA2500001"),
@@ -227,7 +227,7 @@ def test_a_known_provider_id_keeps_its_recording_when_its_new_isrc_is_no_recordi
 
     [anthem] = song_recordings(archive)
     assert anthem.isrc == "GBAAA2500001"
-    assert [_recordings(found) for found in sets(archive, TODAY)] == [[anthem]] * 6
+    assert [_recordings(found) for found in every_set(archive, TODAY)] == [[anthem]] * 6
 
 
 @pytest.mark.parametrize("written", ["gbaaa2500001", " GBAAA2500001 "])
@@ -239,7 +239,7 @@ def test_an_isrc_matches_however_it_is_written(archive: Archive, written: str) -
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in every_set(archive, TODAY))
     assert first == second
 
 
@@ -251,7 +251,7 @@ def test_an_empty_isrc_matches_nothing(archive: Archive) -> None:
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in every_set(archive, TODAY))
     assert first is not None
     assert second is not None
     assert first.id != second.id
@@ -272,7 +272,7 @@ def test_a_recording_seen_without_its_isrc_and_then_under_another_id_with_it_is_
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    archived = sets(archive, TODAY)
+    archived = every_set(archive, TODAY)
     anthems = [_recordings(found)[0] for found in archived]
     assert len({anthem.id for anthem in anthems if anthem}) == 1
     assert {anthem.isrc for anthem in anthems if anthem} == {"GBAAA2500001"}
@@ -287,7 +287,7 @@ def test_a_local_file_played_again_is_the_same_recording(archive: Archive) -> No
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (found.tracks[0] for found in sets(archive, TODAY))
+    first, second = (found.tracks[0] for found in every_set(archive, TODAY))
     assert first == second
 
 
@@ -336,7 +336,7 @@ def test_a_streamed_track_with_no_id_is_matched_by_its_isrc(archive: Archive) ->
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    [first], [second, third] = (_recordings(found) for found in sets(archive, TODAY))
+    [first], [second, third] = (_recordings(found) for found in every_set(archive, TODAY))
     assert first == second
     assert third is not None
     # The same details don't make it the same recording when its ISRC says otherwise.
@@ -361,7 +361,7 @@ def test_a_streamed_track_with_no_id_or_isrc_is_matched_by_its_details(
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    first, second = (_recordings(found)[0] for found in sets(archive, TODAY))
+    first, second = (_recordings(found)[0] for found in every_set(archive, TODAY))
     assert first == second
 
 
@@ -397,7 +397,7 @@ def test_a_streamed_track_with_no_id_or_isrc_is_the_first_added_of_several_recor
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    original, remake, played = (_recordings(found)[0] for found in sets(archive, TODAY))
+    original, remake, played = (_recordings(found)[0] for found in every_set(archive, TODAY))
     assert original != remake
     assert played == original
 

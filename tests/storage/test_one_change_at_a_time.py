@@ -12,13 +12,14 @@ from support import (
     TODAY,
     FakeMusicLibrary,
     anthem_and_its_radio_edit,
+    every_set,
     import_running_in_another_process,
     made_up_track,
     set_playlist,
 )
 
 from setledger.music_library import Item, SourceError
-from setledger.operations import backups, import_from_history, recordings_of_its_song, restore, sets, ungroup
+from setledger.operations import backups, import_from_history, recordings_of_its_song, restore, ungroup
 from setledger.storage import Archive, ArchiveInUse, StorageError, open_archive
 
 
@@ -46,7 +47,7 @@ def test_a_second_import_is_refused_while_one_runs_and_changes_nothing(archive: 
     import_from_history(archive, library, DJ(), TODAY)
 
     assert len(refused) == 1
-    assert [found.venue for found in sets(archive, TODAY)] == ["DD Rock"]
+    assert [found.venue for found in every_set(archive, TODAY)] == ["DD Rock"]
     assert len(_backups(archive)) == 1
 
 
@@ -68,7 +69,7 @@ def test_a_restore_is_refused_while_an_import_runs_and_changes_nothing(archive: 
     with archive.hold(), pytest.raises(ArchiveInUse):
         restore(archive, empty)
 
-    assert len(sets(archive, TODAY)) == 2
+    assert len(every_set(archive, TODAY)) == 2
     assert backups(archive) == [empty]
 
 
@@ -96,7 +97,7 @@ def test_an_import_and_an_ungrouping_are_refused_while_a_restore_runs(
     restore(archive, empty)
 
     assert refused == ["import", "ungrouping"]
-    assert sets(archive, TODAY) == []
+    assert every_set(archive, TODAY) == []
 
 
 def test_a_second_import_is_refused_at_once_not_left_waiting(archive: Archive) -> None:
@@ -147,7 +148,7 @@ def test_an_import_that_cannot_lock_the_archive_is_a_storage_error_naming_the_lo
         import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY)
 
     assert not isinstance(refusal.value, ArchiveInUse)
-    assert sets(archive, TODAY) == []
+    assert every_set(archive, TODAY) == []
 
 
 def test_an_import_that_cannot_write_to_the_lock_file_is_refused_as_it_could_not_keep_others_out(
@@ -160,7 +161,7 @@ def test_an_import_that_cannot_write_to_the_lock_file_is_refused_as_it_could_not
     with pytest.raises(StorageError, match=re.escape(str(lock))):
         import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY)
 
-    assert sets(archive, TODAY) == []
+    assert every_set(archive, TODAY) == []
 
 
 def test_an_import_in_another_process_keeps_out_an_import_and_an_ungrouping_until_it_is_killed(
@@ -176,7 +177,7 @@ def test_an_import_in_another_process_keeps_out_an_import_and_an_ungrouping_unti
             import_from_history(archive, later, DJ(), TODAY)
         with pytest.raises(ArchiveInUse):
             ungroup(archive, grouped.recording.id)
-        assert "Pepsi Blues" not in {found.venue for found in sets(archive, TODAY)}
+        assert "Pepsi Blues" not in {found.venue for found in every_set(archive, TODAY)}
         assert recordings_of_its_song(archive, grouped.recording.id)[1] != []
         assert len(_backups(archive)) == backups
 

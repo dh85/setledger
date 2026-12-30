@@ -210,7 +210,7 @@ def anthem_grouped_with_its_radio_edit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def one_song() -> bool:
     with open_archive() as archive:
-        first, second = (found.tracks[0] for found in sets(archive, date.today()))
+        first, second = (found.tracks[0] for found in every_set(archive, date.today()))
     assert isinstance(first, Recording)
     assert isinstance(second, Recording)
     return first.song == second.song
@@ -222,9 +222,15 @@ def recordings(found: domain.Set) -> list[Recording]:
     return [track for track in found.tracks if isinstance(track, Recording)]
 
 
+def every_set(archive: Archive, today: date) -> list[domain.Set]:
+    """Every set the archive holds with its tracks, by set date and then venue, to see what a test stored."""
+    found = sets(archive, today)
+    return sorted(found, key=lambda one: (one.set_date, one.venue))
+
+
 def song_recordings(archive: Archive) -> list[Recording]:
     """Every recording the archive's sets hold, once each, by where it first comes."""
-    found = [track for each in sets(archive, TODAY) for track in each.tracks if isinstance(track, Recording)]
+    found = [track for each in every_set(archive, TODAY) for track in each.tracks if isinstance(track, Recording)]
     return list(dict.fromkeys(found))
 
 

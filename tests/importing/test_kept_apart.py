@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
-from support import DJ, TODAY, FakeMusicLibrary, made_up_track, set_playlist, song_recordings
+from support import DJ, TODAY, FakeMusicLibrary, every_set, made_up_track, set_playlist, song_recordings
 from support import library as _library
 from support import local_file as _local_file
 from support import songs as _songs
@@ -24,7 +24,6 @@ from setledger.operations import (
     Separated,
     import_from_history,
     link_local_file,
-    sets,
     ungroup,
 )
 from setledger.storage import Archive, SongNotFound, open_archive
@@ -124,7 +123,7 @@ def _import(archive: Archive, library: FakeMusicLibrary, dj: DJ, *new_sets: list
 
 
 def _recordings(archive: Archive) -> list[Recording]:
-    found = {track for each in sets(archive, TODAY) for track in each.tracks if isinstance(track, Recording)}
+    found = {track for each in every_set(archive, TODAY) for track in each.tracks if isinstance(track, Recording)}
     return sorted(found, key=lambda recording: recording.id)
 
 
@@ -642,7 +641,7 @@ def test_a_recording_grouped_after_an_isrc_merge_in_the_same_set_joins_the_merge
     summary = import_from_history(archive, library, DJ(), TODAY)
 
     assert summary.performed == 2
-    _, merged, extended_mix = sets(archive, TODAY)[1].tracks
+    _, merged, extended_mix = every_set(archive, TODAY)[1].tracks
     assert isinstance(merged, Recording)
     assert isinstance(extended_mix, Recording)
     assert extended_mix.song == merged.song

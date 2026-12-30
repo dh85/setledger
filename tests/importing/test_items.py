@@ -4,13 +4,13 @@ import dataclasses
 from datetime import date
 
 import pytest
-from support import DJ, TODAY, made_up_track
+from support import DJ, TODAY, every_set, made_up_track
 from support import library as _library
 
 from setledger import domain
 from setledger.domain import Recording, UnknownTrack
 from setledger.music_library import Artist, Episode, UnavailableItem
-from setledger.operations import KeepEpisode, LeadArtistTwice, ReplaceUnavailable, SongTwice, import_from_history, sets
+from setledger.operations import KeepEpisode, LeadArtistTwice, ReplaceUnavailable, SongTwice, import_from_history
 from setledger.storage import Archive
 
 
@@ -24,7 +24,7 @@ def test_an_item_that_is_not_a_track_keeps_its_position(archive: Archive) -> Non
 
     import_from_history(archive, library, DJ(), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [_described(track) for track in found.tracks] == [
         "Intro",
         "unknown track",
@@ -46,7 +46,7 @@ def _described(item: Recording | domain.Episode | UnknownTrack) -> str:
 def test_an_episode_with_no_title_is_kept_as_an_episode(archive: Archive) -> None:
     import_from_history(archive, _library(("DD Rock 2025.01.07", [Episode(None)])), DJ(), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert found.tracks == (domain.Episode(None),)
 
 
@@ -73,7 +73,7 @@ def test_an_episode_the_dj_calls_a_mistake_is_left_out_of_the_set(archive: Archi
 
     summary = import_from_history(archive, library, DJ(mistakes=frozenset({("DD Rock 2025.01.07", 2)})), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [_described(track) for track in found.tracks] == ["Intro", "Outro"]
     assert summary.left_out_as_mistakes == ("DD Rock 2025.01.07",)
 
@@ -85,7 +85,7 @@ def test_an_episode_the_dj_keeps_keeps_its_position(archive: Archive) -> None:
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [_described(track) for track in found.tracks] == ["Intro", "episode: A podcast episode", "Outro"]
     assert summary.left_out_as_mistakes == ()
 
@@ -167,7 +167,7 @@ def test_a_song_the_dj_says_was_played_twice_keeps_every_position(archive: Archi
 
     summary = import_from_history(archive, _library(("DD Rock 2025.01.07", [anthem, anthem])), DJ(), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [_described(track) for track in found.tracks] == ["Anthem", "Anthem"]
     assert summary.left_out_as_mistakes == ()
 
@@ -178,7 +178,7 @@ def test_a_position_the_dj_calls_a_mistake_for_a_song_twice_is_left_out(archive:
 
     summary = import_from_history(archive, library, DJ(songs_twice={"DD Rock 2025.01.07": frozenset({3})}), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [_described(track) for track in found.tracks] == ["Anthem", "Ballad", "Outro"]
     assert (summary.performed, summary.left_out_as_mistakes) == (1, ("DD Rock 2025.01.07",))
 
@@ -194,7 +194,7 @@ def test_a_song_twice_left_for_later_leaves_its_set_out_and_asks_again(archive: 
     assert summary.songs_twice_for_later == ("DD Rock 2025.01.07",)
     assert summary.performed == 1
     assert len(again.asked_songs_twice) == 1
-    assert len(sets(archive, TODAY)) == 2
+    assert len(every_set(archive, TODAY)) == 2
 
 
 def test_a_set_left_for_later_for_a_song_twice_is_not_called_imported_with_unknown_tracks(archive: Archive) -> None:
@@ -216,7 +216,7 @@ def test_unknown_tracks_a_song_twice_and_an_episode_in_one_set_each_keep_their_p
 
     summary = import_from_history(archive, library, dj, TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [_described(track) for track in found.tracks] == ["Anthem", "unknown track", "episode: Played", "Anthem"]
     assert [question.positions for question in dj.asked_songs_twice] == [(1, 4, 6)]
     assert [question.position for question in dj.asked_episodes] == [3, 5]
@@ -244,7 +244,7 @@ def test_leaving_out_a_position_a_song_twice_does_not_hold_or_every_one_it_holds
     with pytest.raises(ValueError, match="Anthem"):
         import_from_history(archive, library, DJ(songs_twice={"DD Rock 2025.01.07": left_out}), TODAY)
 
-    assert sets(archive, TODAY) == []
+    assert every_set(archive, TODAY) == []
 
 
 def test_a_lead_artist_twice_in_a_performed_set_is_only_a_warning_in_the_summary(archive: Archive) -> None:
@@ -263,7 +263,7 @@ def test_a_lead_artist_twice_in_a_performed_set_is_only_a_warning_in_the_summary
 
     summary = import_from_history(archive, library, dj, TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert len(found.tracks) == 4
     assert summary.lead_artists_twice == (
         LeadArtistTwice("DD Rock 2025.01.07", "Artist A"),
@@ -311,7 +311,7 @@ def test_unavailable_items_the_dj_cannot_replace_are_kept_as_unknown_tracks_and_
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert found.tracks[1] == UnknownTrack()
     assert summary.performed == 1
     assert summary.with_unknown_tracks == ("DD Rock 2025.01.07",)
@@ -324,7 +324,7 @@ def test_a_set_playlist_whose_unavailable_items_the_dj_will_replace_waits_for_th
 
     summary = import_from_history(archive, library, DJ(replaces=frozenset({"DD Rock 2025.01.07"})), TODAY)
 
-    assert sets(archive, TODAY) == []
+    assert every_set(archive, TODAY) == []
     assert (summary.performed, summary.to_replace) == (0, ("DD Rock 2025.01.07",))
 
 
@@ -336,7 +336,7 @@ def test_the_set_playlists_after_one_left_to_replace_are_still_imported(archive:
 
     import_from_history(archive, library, DJ(replaces=frozenset({"DD Rock 2025.01.07"})), TODAY)
 
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 14)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 14)]
 
 
 def test_a_set_playlist_is_imported_once_the_dj_has_replaced_its_unavailable_items(archive: Archive) -> None:
@@ -347,7 +347,7 @@ def test_a_set_playlist_is_imported_once_the_dj_has_replaced_its_unavailable_ite
 
     summary = import_from_history(archive, library, dj, TODAY)
 
-    [found] = sets(archive, TODAY)
+    [found] = every_set(archive, TODAY)
     assert [_described(track) for track in found.tracks] == ["Intro", "Replacement"]
     assert (summary.performed, dj.asked_to_replace) == (1, [])
 

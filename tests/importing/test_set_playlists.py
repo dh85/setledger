@@ -3,13 +3,13 @@
 import dataclasses
 from datetime import date
 
-from support import DJ, TODAY, FakeMusicLibrary, made_up_track, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, every_set, made_up_track, set_playlist
 from support import library as _library
 from support import recordings as _recordings
 
 from setledger.domain import Status
 from setledger.music_library import UnreadableListing
-from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history, sets
+from setledger.operations import ConfirmVenueNames, ImportSummary, import_from_history
 from setledger.storage import Archive
 
 
@@ -25,7 +25,7 @@ def test_imports_each_set_playlist_with_its_tracks_in_playlist_order(archive: Ar
 
     assert [
         (found.venue, found.set_date, found.theme, [track.title for track in _recordings(found)])
-        for found in sets(archive, TODAY)
+        for found in every_set(archive, TODAY)
     ] == [
         ("DD Rock", date(2025, 10, 31), "Halloween", ["Thriller", "Zombie", "Ghost"]),
         ("Pepsi Blues", date(2025, 11, 4), None, ["Blue Song"]),
@@ -41,7 +41,7 @@ def test_a_set_dated_before_today_is_performed_and_one_dated_today_or_later_is_p
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    assert [found.status for found in sets(archive, TODAY)] == [Status.PERFORMED, Status.PLANNED, Status.PLANNED]
+    assert [found.status for found in every_set(archive, TODAY)] == [Status.PERFORMED, Status.PLANNED, Status.PLANNED]
     assert (summary.performed, summary.planned) == (1, 2)
 
 
@@ -73,7 +73,7 @@ def test_only_playlists_the_dj_owns_whose_names_strictly_name_a_set_are_imported
 
     import_from_history(archive, library, dj, TODAY)
 
-    assert [(found.set_date, found.theme) for found in sets(archive, TODAY)] == [
+    assert [(found.set_date, found.theme) for found in every_set(archive, TODAY)] == [
         (date(2025, 1, 7), None),
         (date(2025, 1, 14), "Xmas"),
     ]
@@ -98,7 +98,7 @@ def test_playlists_with_no_date_and_playlists_the_dj_does_not_own_are_only_count
 
     summary = import_from_history(archive, library, dj, TODAY)
 
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 7)]
     assert (summary.undated, summary.not_owned) == (8, 2)
     assert dj.asked == [ConfirmVenueNames(("DD Rock",))]
     assert dj.odd_names == []
@@ -133,7 +133,7 @@ def test_a_set_at_another_venue_on_the_same_set_date_is_a_different_set(archive:
     summary = import_from_history(archive, library, DJ(), TODAY)
 
     assert summary.performed == 1
-    assert [found.venue for found in sets(archive, TODAY)] == ["DD Rock", "Pepsi Blues"]
+    assert [found.venue for found in every_set(archive, TODAY)] == ["DD Rock", "Pepsi Blues"]
 
 
 def test_a_set_playlist_renamed_after_its_import_is_left_as_it_was_and_new_sets_still_import(
@@ -148,7 +148,7 @@ def test_a_set_playlist_renamed_after_its_import_is_left_as_it_was_and_new_sets_
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7), date(2025, 2, 1)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 7), date(2025, 2, 1)]
     assert (summary.performed, summary.already_archived) == (1, 1)
 
 
@@ -163,7 +163,7 @@ def test_a_set_playlist_that_cannot_be_read_is_left_out_and_named_and_the_rest_a
 
     summary = import_from_history(archive, library, DJ(), TODAY)
 
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7), date(2025, 1, 21)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 7), date(2025, 1, 21)]
     assert summary.performed == 2
     [unreadable] = summary.unreadable
     assert unreadable.name == "DD Rock 2025.01.14"
@@ -179,7 +179,7 @@ def test_a_set_playlist_that_could_not_be_read_is_imported_once_it_can_be(archiv
     summary = import_from_history(archive, library, DJ(), TODAY)
 
     assert (summary.performed, summary.unreadable) == (1, ())
-    assert [found.set_date for found in sets(archive, TODAY)] == [date(2025, 1, 7)]
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 7)]
 
 
 def test_a_set_playlist_renamed_to_a_new_venue_name_after_its_import_asks_nothing(archive: Archive) -> None:
