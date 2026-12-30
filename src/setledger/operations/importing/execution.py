@@ -14,6 +14,7 @@ from setledger.operations.importing.results import (
     ImportSummary,
     LeadArtistTwice,
     Reading,
+    Separated,
     Unreadable,
 )
 from setledger.operations.importing.selection import ImportPlan, NamedSet, plan_import
@@ -72,6 +73,7 @@ class _ImportRun:
         self._today = today
         self._plan = plan
         self._grouped = grouped
+        self._separated: list[Separated] = []
         self._imported: list[NamedSet] = []
         self._corrected: list[CorrectedName] = []
         self._unreadable: list[Unreadable] = []
@@ -122,6 +124,7 @@ class _ImportRun:
         # Only a set that's stored is reported, so one left for later isn't called imported.
         self._imported.append((name, playlist))
         self._grouped.extend(Grouped(recording, with_recording) for recording, with_recording in stored.grouped)
+        self._separated.extend(Separated(recording, left) for recording, left in stored.separated)
         if positions:
             self._with_unknown_tracks.append(playlist.name)
         if len(kept) < len(items):
@@ -168,6 +171,7 @@ class _ImportRun:
             odd_names_for_later=_names(plan.odd_names.for_later),
             corrected=tuple(sorted(self._corrected, key=lambda found: found.name)),
             grouped=tuple(self._grouped),
+            separated=tuple(self._separated),
             near_misses_for_later=self.near_misses_for_later,
             overruled=tuple(self.overruled),
         )

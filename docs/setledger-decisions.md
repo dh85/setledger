@@ -42,7 +42,7 @@ So the archive must hold enough to rebuild a set's playlist in Spotify: each tra
     - a recording with no similar recording is its own song, without a question;
     - titles and artists that are identical once standard version suffixes ("Remastered", "Radio Edit", "Extended Mix") are removed are grouped automatically, and listed in a summary the DJ can undo;
     - live versions and covers are never grouped;
-    - only near-misses are put to the DJ, in batches, and the answers are remembered.
+    - only near-misses are put to the DJ, in batches, and the answers are remembered. Recordings the DJ keeps apart are never in one song, even when one turns out to be a recording already grouped with the other, unless they later link a local file to that song (#150).
 
 ## The eight-set rule
 

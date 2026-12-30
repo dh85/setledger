@@ -115,6 +115,15 @@ def summary_lines(summary: ImportSummary) -> list[str]:
             f"setledger ungroup {found.recording.id}"
             for found in summary.grouped
         )
+    if summary.separated:
+        lines.append(
+            "Some recordings turned out to be the same as others. That left these as different songs, "
+            "as your answers keep them apart:"
+        )
+        lines.extend(
+            f'  "{recording_text(found.recording)}" and "{recording_text(found.from_recording)}"'
+            for found in summary.separated
+        )
     if summary.near_misses_for_later:
         count = summary.near_misses_for_later
         lines.append(f"Left {count} near-miss{'' if count == 1 else 'es'} for later, to answer at the next import.")

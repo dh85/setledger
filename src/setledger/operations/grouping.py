@@ -112,7 +112,8 @@ def recordings_of_its_song(archive: ArchiveReader, recording: int) -> tuple[doma
 
 
 def ungroup(archive: Archive, recording: int) -> Ungrouped:
-    """Undo a grouping: make the recording its own song, never to be grouped again with the song it was in.
+    """Undo a grouping: make the recording its own song, never to be grouped automatically with the song
+    it was in again.
 
     The archive is backed up first, since nothing else undoes it, unless the recording is its own song already. A
     recording the archive doesn't hold is refused with RecordingNotFound. While an import, a restore or another
@@ -125,7 +126,8 @@ def ungroup(archive: Archive, recording: int) -> Ungrouped:
 
 
 def link_local_file(archive: Archive, recording: int, song: int) -> None:
-    """Make a local file a recording of a song, so it counts as that song.
+    """Make a local file a recording of a song, so it counts as that song. If the DJ had kept it apart from any of the
+    song's recordings, this newer answer replaces that one.
 
     A recording that isn't a local file is refused with a ValueError, and one the archive doesn't hold with
     RecordingNotFound. A song the archive doesn't hold is refused with SongNotFound.

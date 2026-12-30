@@ -30,6 +30,7 @@ from setledger.operations import (
     OddName,
     Reading,
     ReplaceUnavailable,
+    Separated,
     SongTwice,
     ThemeSpelling,
     VenueSpelling,
@@ -2030,6 +2031,62 @@ def test_a_local_file_can_be_linked_to_another_song_after_one(archive: Archive) 
     assert [recording.song for recording in _song_recordings(archive)] == [anthem.song, ballad.song, ballad.song]
 
 
+def _anthem_its_demo_and_a_local_file(archive: Archive) -> tuple[Recording, Recording, Recording]:
+    library = _anthem_and_a_local_file()
+    library.add(set_playlist("DD Rock 2025.01.21"), [made_up_track("Anthem - Demo", "Artist A")])
+    import_from_history(archive, library, DJ(), TODAY)
+    anthem, local, demo = _song_recordings(archive)
+    return anthem, local, demo
+
+
+@pytest.mark.parametrize("song", ["Anthem", "Anthem - Demo"], ids=["archived before the file", "archived after it"])
+def test_linking_a_local_file_to_a_song_it_was_kept_apart_from_replaces_that_answer(
+    archive: Archive, song: str
+) -> None:
+    anthem, local, demo = _anthem_its_demo_and_a_local_file(archive)
+    linked, other = (anthem, demo) if song == "Anthem" else (demo, anthem)
+    link_local_file(archive, local.id, linked.song)
+    ungroup(archive, local.id)
+
+    link_local_file(archive, local.id, linked.song)
+
+    assert _songs(archive) == {frozenset({linked.title, "anthem (my edit)"}), frozenset({other.title})}
+    # Nothing keeps the file apart from that song now, so in the other's song it doesn't keep that apart either.
+    link_local_file(archive, local.id, other.song)
+    dj = DJ(near_misses={frozenset({"Anthem", "Anthem - Demo"}): True})
+    import_from_history(archive, FakeMusicLibrary(), dj, TODAY)
+    assert _songs(archive) == {frozenset({"Anthem", "Anthem - Demo", "anthem (my edit)"})}
+
+
+def test_linking_a_local_file_to_a_song_leaves_what_the_songs_other_recordings_are_kept_apart_from(
+    archive: Archive,
+) -> None:
+    anthem, local, _ = _anthem_its_demo_and_a_local_file(archive)
+    pair = frozenset({"Anthem", "Anthem - Demo"})
+    import_from_history(archive, FakeMusicLibrary(), DJ(near_misses={pair: False}), TODAY)
+
+    link_local_file(archive, local.id, anthem.song)
+
+    dj = DJ()
+    import_from_history(archive, FakeMusicLibrary(), dj, TODAY)
+    assert dj.asked_near_misses == []
+
+
+@pytest.mark.parametrize("links", [1, 2], ids=["linked once", "linked to the same song twice"])
+def test_linking_a_local_file_to_a_song_leaves_it_kept_apart_from_others(archive: Archive, links: int) -> None:
+    anthem, local, demo = _anthem_its_demo_and_a_local_file(archive)
+    link_local_file(archive, local.id, demo.song)
+    ungroup(archive, local.id)
+
+    for _ in range(links):
+        link_local_file(archive, local.id, anthem.song)
+
+    # The file's answer keeps the anthem, now its song, apart from the demo, so there's nothing to ask.
+    dj = DJ()
+    import_from_history(archive, FakeMusicLibrary(), dj, TODAY)
+    assert dj.asked_near_misses == []
+
+
 def test_only_a_local_file_can_be_linked_to_a_song(archive: Archive) -> None:
     import_from_history(archive, _anthem_and_its_demo(), DJ(), TODAY)
     anthem, demo = _song_recordings(archive)
@@ -2128,6 +2185,124 @@ def test_a_recording_merged_into_another_keeps_what_it_was_kept_apart_from(archi
     assert (radio.title, anthem.isrc, edit.title) == ("Anthem - Radio Edit", "GBAAA2500001", "Ballad - Radio Edit")
     assert len({radio.song, ballad.song, anthem.song, edit.song}) == 4
     assert summary.grouped == ()
+
+
+def _import_next(archive: Archive, library: FakeMusicLibrary, *tracks: Item) -> ImportSummary:
+    """Import a new set holding the tracks, dated after the library's others."""
+    library.add(set_playlist(f"DD Rock 2025.03.{len(library.listed) + 1:02}"), list(tracks))
+    return import_from_history(archive, library, DJ(), TODAY)
+
+
+_RADIO_EDIT = made_up_track("Anthem - Radio Edit", "Artist A")
+_SINGLE = made_up_track("Anthem", "Artist A")
+# The album's recording, which the single turns out to be once it's given the ISRC.
+_ALBUM = dataclasses.replace(_SINGLE, id="album-anthem", title="Anthem (Album Version)", isrc="GBAAA2500001")
+_SINGLE_WITH_ITS_ISRC = dataclasses.replace(_SINGLE, isrc="GBAAA2500001")
+
+
+def _songs(archive: Archive) -> set[frozenset[str]]:
+    """The titles of each song's recordings."""
+    by_song: dict[int, set[str]] = {}
+    for recording in _song_recordings(archive):
+        by_song.setdefault(recording.song, set()).add(recording.title)
+    return {frozenset(titles) for titles in by_song.values()}
+
+
+def _single_kept_apart_from_the_radio_edit_and_its_song(archive: Archive) -> FakeMusicLibrary:
+    """The single is kept apart from the radio edit, which the album's recording has been grouped with since."""
+    library = FakeMusicLibrary()
+    _import_next(archive, library, _RADIO_EDIT)
+    [grouped] = _import_next(archive, library, _SINGLE).grouped
+    ungroup(archive, grouped.recording.id)
+    _import_next(archive, library, _ALBUM)
+    assert _songs(archive) == {frozenset({"Anthem - Radio Edit", "Anthem (Album Version)"}), frozenset({"Anthem"})}
+    return library
+
+
+def test_a_recording_merged_into_one_grouped_with_what_it_was_kept_apart_from_takes_it_out_of_that_song(
+    archive: Archive,
+) -> None:
+    library = _single_kept_apart_from_the_radio_edit_and_its_song(archive)
+
+    _import_next(archive, library, _SINGLE_WITH_ITS_ISRC)
+
+    assert _songs(archive) == {frozenset({"Anthem - Radio Edit"}), frozenset({"Anthem (Album Version)"})}
+
+
+def _anthem_and_anthem_a(archive: Archive, *apart: tuple[str, str]) -> FakeMusicLibrary:
+    """Anthem and Anthem C are one song, and Anthem A and Anthem B another. The DJ has kept the given titles apart.
+
+    Anthem has no ISRC yet, and turns out to be Anthem A's recording once it's given the ISRC.
+    """
+    library = FakeMusicLibrary()
+    titles = ["Anthem", "Anthem A", "Anthem B", "Anthem C"]
+    for number, title in enumerate(titles, 1):
+        isrc = "GBAAA2500001" if title == "Anthem A" else None
+        library.add(
+            set_playlist(f"DD Rock 2025.01.{number:02}"),
+            [dataclasses.replace(made_up_track(title, "Artist A"), isrc=isrc)],
+        )
+    one_song = [("Anthem", "Anthem C"), ("Anthem A", "Anthem B")]
+    answers = {frozenset(pair): True for pair in one_song} | {frozenset(pair): False for pair in apart}
+    import_from_history(archive, library, DJ(near_misses=answers), TODAY)
+    assert _songs(archive) == {frozenset(pair) for pair in one_song}
+    return library
+
+
+@pytest.mark.parametrize(
+    ("apart", "songs", "taken_out_of"),
+    [
+        pytest.param([], [("Anthem A", "Anthem B", "Anthem C")], [], id="nothing kept apart"),
+        pytest.param(
+            [("Anthem", "Anthem B")],
+            [("Anthem B",), ("Anthem A", "Anthem C")],
+            ["Anthem B"],
+            id="kept apart in its song",
+        ),
+        pytest.param(
+            [("Anthem A", "Anthem C")],
+            [("Anthem A", "Anthem B"), ("Anthem C",)],
+            ["Anthem C"],
+            id="kept apart in the other's song",
+        ),
+        pytest.param(
+            [("Anthem B", "Anthem C")],
+            [("Anthem A", "Anthem B"), ("Anthem C",)],
+            ["Anthem C"],
+            id="the others kept apart",
+        ),
+        pytest.param(
+            [("Anthem", "Anthem B"), ("Anthem A", "Anthem C")],
+            [("Anthem A",), ("Anthem B",), ("Anthem C",)],
+            ["Anthem B", "Anthem C"],
+            id="kept apart in both songs",
+        ),
+    ],
+)
+def test_a_merged_recording_goes_in_the_first_song_holding_nothing_it_is_kept_apart_from(
+    archive: Archive, apart: list[tuple[str, str]], songs: list[tuple[str, ...]], taken_out_of: list[str]
+) -> None:
+    library = _anthem_and_anthem_a(archive, *apart)
+
+    summary = _import_next(archive, library, _SINGLE_WITH_ITS_ISRC)
+
+    assert _songs(archive) == {frozenset(titles) for titles in songs}
+    # Each song it was in and isn't now is reported, by a recording left there.
+    by_title = {recording.title: recording for recording in _song_recordings(archive)}
+    assert summary.separated == tuple(Separated(by_title["Anthem A"], by_title[title]) for title in taken_out_of)
+
+
+def test_a_recording_kept_apart_from_one_it_turns_out_to_be_stays_apart_from_the_rest_of_that_song(
+    archive: Archive,
+) -> None:
+    library = FakeMusicLibrary()
+    _import_next(archive, library, _RADIO_EDIT, _ALBUM)
+    [grouped] = _import_next(archive, library, _SINGLE).grouped
+    ungroup(archive, grouped.recording.id)
+
+    _import_next(archive, library, _SINGLE_WITH_ITS_ISRC)
+
+    assert _songs(archive) == {frozenset({"Anthem - Radio Edit"}), frozenset({"Anthem (Album Version)"})}
 
 
 def test_a_near_miss_answered_for_a_recording_merged_into_another_is_not_asked_again(archive: Archive) -> None:
