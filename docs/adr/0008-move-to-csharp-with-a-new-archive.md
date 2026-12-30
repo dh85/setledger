@@ -16,7 +16,7 @@ The C# version starts with an empty archive under another filename, and never re
 
 ## Consequences
 
-- The DJ is asked the import's questions again, and any `ungroup` is lost. A track Spotify has removed since the Python import comes back as an unknown track.
-- Going back is easy until Python is removed: its archive is untouched, and lacks only the sets imported since.
+- The DJ is asked the import's questions again, and any `ungroup` is lost. A track Spotify has removed since the Python import is an unavailable item this time: its set waits until the DJ replaces it, or agrees to keep it as an unknown track.
+- Going back is easy until Python is removed: its archive is untouched, and lacks only what's been done in C#: the sets imported, the answers given and any `ungroup`.
 - Python takes no new features meanwhile, so importing through Claude (#112) and everything after it waits for the cutover.
 - Behaviour must match, not the database file. It's checked with ported tests and with answers recorded from the Python version.

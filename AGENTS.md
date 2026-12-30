@@ -1,5 +1,7 @@
 # AGENTS.md
 
+**Python features are frozen** while the move to C# is tried out (`docs/csharp-migration.md`). Don't start a feature ticket, even one labelled `ready-for-agent`. Python takes only fixes for bugs that could damage the archive or stop the DJ using it.
+
 ## Change workflow
 
 Every change gets a GitHub issue (see `docs/agents/issue-tracker.md`) and its own branch, never `main`. Dependabot PRs are the exception: the PR is the record. Size the rest to the change:

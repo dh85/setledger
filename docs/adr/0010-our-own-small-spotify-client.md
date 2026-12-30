@@ -15,5 +15,5 @@ ADR 0005 still holds: the client is an adapter behind the music library interfac
 ## Consequences
 
 - We own the login: PKCE, a listener on `127.0.0.1` for the redirect, renewing the token, and keeping it in a file only the user can read.
-- Every request has a timeout. A rate limit is reported with the wait Spotify asked for, and never waited out silently.
+- Every request has a timeout. A rate limit is reported with the wait Spotify asked for, and never waited out silently. Spotify's own errors (500, 502, 503 and 504) get a short, bounded retry.
 - It's tested over a fake HTTP handler with made-up JSON. The login is also tried by hand on each system.
