@@ -53,7 +53,8 @@ def migrated_archive(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """An empty archive at the latest schema, migrated once per test session (once per xdist worker).
 
     Migrating from 0001 is most of what opening a new archive costs, so tests copy this one rather than migrate their
-    own. The migration tests in tests/test_storage.py still build theirs from scratch or from earlier revisions.
+    own. The migration tests in tests/storage/test_migrations.py still build theirs from scratch or from earlier
+    revisions.
     """
     path = tmp_path_factory.mktemp("migrated") / "archive.db"
     with open_archive(path):
