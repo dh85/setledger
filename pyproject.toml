@@ -71,7 +71,8 @@ filterwarnings = ["error"]
 [tool.coverage.run]
 branch = true
 source = ["setledger"]
-# Alembic loads migrations by path, so coverage would report them as never run. tests/test_storage.py checks them.
+# Alembic loads migrations by path, so coverage would report them as never run. tests/storage/test_migrations.py checks
+# them.
 omit = ["src/setledger/migrations/*"]
 
 [tool.coverage.report]
@@ -81,7 +82,7 @@ show_missing = true
 [tool.mutmut]
 source_paths = ["src/"]
 # Alembic loads migrations by path, so mutmut can't tell which tests run them. Their check is instead
-# tests/test_storage.py, which fails when the models and the latest migration disagree.
+# tests/storage/test_migrations.py, which fails when the models and the latest migration disagree.
 do_not_mutate = ["src/setledger/migrations/*"]
 # Changing only a string's case is mostly harmless, as in SQL, and mutmut also changes every string's text, so a string no
 # test checks is still found.

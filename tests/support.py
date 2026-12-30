@@ -1,4 +1,6 @@
-"""Test helpers: a made-up music library, what an import stores from one, logging in to Spotify, and how a run fails."""
+"""Test helpers: a made-up music library, what an import stores from one, reading from and logging in to Spotify, and how
+a run fails.
+"""
 
 import contextlib
 import dataclasses
@@ -19,6 +21,7 @@ from pathlib import Path
 import platformdirs
 import pytest
 import responses
+import spotipy
 from alembic import command
 from alembic.config import Config
 from spotify_json import API, page, serve_pages, track
@@ -52,6 +55,7 @@ from setledger.operations import (
     import_from_history,
     sets,
 )
+from setledger.spotify import SpotifyMusicLibrary
 from setledger.storage import Archive, open_archive
 
 # Windows has no POSIX modes: there the user's cache folder is kept private by its access control list instead.
@@ -69,6 +73,39 @@ TODAY = date(2026, 12, 28)
 
 # The signed-in DJ's user ID, in a music library made up for a test.
 DJ_ID = "dj"
+
+# Where Spotify gives the signed-in user's profile, and lists their playlists.
+PROFILE = f"{API}/me/"
+PLAYLISTS = f"{API}/me/playlists"
+
+
+def source() -> SpotifyMusicLibrary:
+    """The Spotify adapter, to use while `responses` is active."""
+    return SpotifyMusicLibrary(spotipy.Spotify(auth="test-token", retries=0))
+
+
+# Pages in the wrong shape, whether of a playlist's items or of playlists.
+MALFORMED_PAGES = {
+    "not JSON": "<html>Service Unavailable</html>",
+    "not a mapping": [],
+    "no items": {"next": None},
+    "items not a list": {"items": {}, "next": None},
+    "no next": {"items": []},
+    "empty next": {"items": [], "next": ""},
+    "next not a string": {"items": [], "next": 50},
+    "next on another host": {"items": [], "next": "https://example.com/v1/playlists/x/items?offset=50"},
+    "next on a look-alike host": {"items": [], "next": "https://api.spotify.com.example.com/v1/items?offset=50"},
+    "next over http": {"items": [], "next": f"http://api.spotify.com/v1/playlists/{PLAYLIST_ID}/items?offset=50"},
+    "next outside the API": {"items": [], "next": "https://api.spotify.com/v2/playlists/x/items?offset=50"},
+}
+
+MISSING = object()
+
+
+# Tests import this as _with, the name they had for it, as Python doesn't allow a function called with.
+def with_fields(item: dict[str, object], **fields: object) -> dict[str, object]:
+    """The item with some fields changed. A field given as MISSING is left out."""
+    return {key: value for key, value in (item | fields).items() if value is not MISSING}
 
 
 def made_up_track(title: str, *artists: str) -> Track:
@@ -94,7 +131,7 @@ def set_playlist(name: str, owner: str = DJ_ID) -> Playlist:
 
 
 class FakeMusicLibrary:
-    """Made-up playlists, as a MusicLibrary. Kept honest by tests/test_music_library_contract.py.
+    """Made-up playlists, as a MusicLibrary. Kept honest by tests/music_library/test_music_library_contract.py.
 
     A playlist given when it's made is found by that name, and is in no list of playlists.
     """
@@ -203,6 +240,17 @@ def backups(archive: Archive) -> list[Path]:
     """The backups beside the archive, oldest first, in the folder named exactly `backups`."""
     [folder] = [found for found in archive.path.parent.iterdir() if found.name == "backups"]
     return sorted(folder.iterdir())
+
+
+# Tests import this as _backups, the name they had for it, as the one above is called backups.
+def backups_in(folder: Path) -> list[Path]:
+    """The backups in the folder named exactly `backups`, oldest first. There may be none."""
+    return sorted(backup for found in folder.iterdir() if found.name == "backups" for backup in found.iterdir())
+
+
+def tables(database: Path) -> set[str]:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        return {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
 class DJ:
