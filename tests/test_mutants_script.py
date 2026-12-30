@@ -3,11 +3,14 @@
 The project uses this one's settings, and its tests run as SetLedger's do under mutmut (tests/mutation_runs.py).
 """
 
+import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -54,16 +57,21 @@ class Project:
         self.folder = folder
         self.source = folder / "src" / "made_up" / "__init__.py"
         self.tests = folder / "tests" / "test_numbers.py"
-        for path in (self.source, self.tests, folder / "scripts" / "mutants.py"):
+
+    @classmethod
+    def create(cls, folder: Path) -> Project:
+        project = cls(folder)
+        for path in (project.source, project.tests, folder / "scripts" / "mutants.py"):
             path.parent.mkdir(parents=True)
-        self.source.write_text(SOURCE, encoding="utf-8")
-        self.tests.write_text(TESTS, encoding="utf-8")
+        project.source.write_text(SOURCE, encoding="utf-8")
+        project.tests.write_text(TESTS, encoding="utf-8")
         shutil.copy(SCRIPT, folder / "scripts")
         shutil.copy(ROOT / "pyproject.toml", folder)
         shutil.copy(ROOT / "tests" / "mutation_runs.py", folder / "tests")
         (folder / "uv.lock").touch()
         (folder / "tests" / "harmless_mutants.toml").touch()
         (folder / "tests" / "conftest.py").write_text('pytest_plugins = ["mutation_runs"]\n', encoding="utf-8")
+        return project
 
     def edit(self, before: str, after: str) -> None:
         """Change the project's tests."""
@@ -71,15 +79,35 @@ class Project:
         assert text.count(before) == 1
         self.tests.write_text(text.replace(before, after), encoding="utf-8")
 
-    def run(self, *options: str) -> Run:
+    def start(self, *options: str) -> subprocess.Popen[str]:
         # Without what the test run around this one set for its own processes.
         ours = ("PYTEST", "COV", "MUTANT", "SETLEDGER", "PY_IGNORE")
         environment = {name: value for name, value in os.environ.items() if not name.startswith(ours)}
         command = [sys.executable, "scripts/mutants.py", *options]
-        result = subprocess.run(
-            command, cwd=self.folder, env=environment, capture_output=True, encoding="utf-8", check=False
+        # In a session of its own, so that it can be stopped along with the processes it starts.
+        return subprocess.Popen(
+            command,
+            cwd=self.folder,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            start_new_session=True,
         )
-        return Run(result.returncode, result.stdout + result.stderr)
+
+    def run(self, *options: str) -> Run:
+        with self.start(*options) as script:
+            output, _ = script.communicate()
+        return Run(script.returncode, output)
+
+    def results(self) -> dict[str, int | None]:
+        """Each mutant's exit code so far, as mutmut keeps them."""
+        meta = self.folder / "mutants" / "src" / "made_up" / "__init__.py.meta"
+        try:
+            return json.loads(meta.read_text(encoding="utf-8"))["exit_code_by_key"]
+        except ValueError:
+            # Caught while mutmut was writing it.
+            return {}
 
 
 class Run:
@@ -94,14 +122,19 @@ class Run:
         return int(found[1])
 
 
-@pytest.fixture
-def project(tmp_path: Path) -> Project:
-    """A made-up project whose mutants have all been tested, and caught."""
-    made_up = Project(tmp_path / "project")
-    first = made_up.run()
+@pytest.fixture(scope="session")
+def tested_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A made-up project whose mutants have all been tested, and caught. Tests change a copy of it, as a run is slow."""
+    folder = tmp_path_factory.mktemp("made_up") / "project"
+    first = Project.create(folder).run()
     assert first.passed, first.output
     assert first.tested == 4
-    return made_up
+    return folder
+
+
+@pytest.fixture
+def project(tested_project: Path, tmp_path: Path) -> Project:
+    return Project(shutil.copytree(tested_project, tmp_path / "project"))
 
 
 def test_a_new_test_retests_no_mutant_that_was_caught(project: Project) -> None:
@@ -240,3 +273,37 @@ def test_a_run_while_working_leaves_a_changed_test_for_the_pull_requests_run(pro
 
 def test_a_full_run_tests_every_mutant(project: Project) -> None:
     assert project.run().tested == 4
+
+
+def test_a_test_put_back_after_a_stopped_run_is_noticed(project: Project) -> None:
+    project.edit("check(add_one(double(0)), 1)", "add_one(double(0))")
+    assert not project.run("--pull-request").passed
+    weak = project.tests.read_text(encoding="utf-8")
+    project.edit("add_one(double(0))", "check(add_one(double(0)), 1)")
+    # Keeps the run going on double's mutants, once add_one's are caught.
+    project.edit("from made_up", "import os\nimport time\n\nfrom made_up")
+    project.edit(
+        "check(double(5), 10)",
+        'time.sleep(60 * ("double" in os.environ["MUTANT_UNDER_TEST"]))\n    check(double(5), 10)',
+    )
+    with project.start("--pull-request") as script:
+        while [code for mutant, code in project.results().items() if "add_one" in mutant] != [1, 1]:
+            assert script.poll() is None, "the run ended before it could be stopped"
+            time.sleep(0.02)
+        os.killpg(script.pid, signal.SIGKILL)
+    project.tests.write_text(weak, encoding="utf-8")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "+ return number + 2" in run.output
+
+
+def test_a_note_from_an_older_script_has_every_mutant_tested(project: Project) -> None:
+    note = project.folder / "mutants" / "untested-changes.json"
+    note.write_text('{"watched": {}, "conftests": {}, "functions": []}', encoding="utf-8")
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+    assert run.tested == 4

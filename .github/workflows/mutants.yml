@@ -20,6 +20,7 @@ on:
       - tests/conftest.py
       - tests/support.py
       - tests/spotify_json.py
+      - tests/mutation_runs.py
       - src/setledger/migrations/**
   schedule:
     - cron: "23 2 * * *"

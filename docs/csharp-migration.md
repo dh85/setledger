@@ -1,6 +1,6 @@
 # Moving SetLedger to C#: requirements
 
-Agreed on 2026-12-30 while grilling the move from Python to C# (#161). It feeds the spec: the next steps are `/to-spec` and then `/to-tickets`. Terms are defined in `GLOSSARY.md`, which doesn't change. The decisions that are hard to reverse are in ADRs 0008 to 0010.
+Agreed on 2026-12-30 while grilling the move from Python to C# (#161). It fed the spec (#163). Terms are defined in `GLOSSARY.md`, which doesn't change. The decisions that are hard to reverse are in ADRs 0008 to 0010.
 
 Status: **no-go, decided by the maintainer on 2026-12-30,** before the spike was finished. SetLedger stays in Python, whose long mutation runs are being fixed there instead (#156). As item 7 says, the freeze on Python features has ended and ADRs 0008 to 0010 are rejected. The rest is kept as a record of what was considered.
 

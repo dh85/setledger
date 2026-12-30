@@ -96,12 +96,19 @@ pytest_add_cli_args = ["-n", "0", "-p", "no:randomly", "-W", "default"]
 timeout_multiplier = 5.0
 # For `scripts/mutants.py --pull-request` and `--changed`, which keep the last run's results and retest only the
 # mutants of functions that changed. mutmut can't see what other files do to a result, so any of these changing
-# retests every mutant: the test helpers and the migrations, which are Python files mutmut doesn't mutate, mise.toml,
-# which picks the Python version, and the files it watches itself, such as pyproject.toml, uv.lock and conftest.py.
+# retests every mutant: the test helpers, the plugin that records which test caught each mutant, and the migrations,
+# which are Python files mutmut doesn't mutate, mise.toml, which picks the Python version, and the files it watches
+# itself, such as pyproject.toml, uv.lock and conftest.py.
 # With --changed, a change to any of these waits for the next --pull-request run.
 # .github/workflows/mutants.yml lists all of these too, to refresh main's results when one changes: keep them the same.
 on_dependency_change = "rerun"
-cache_invalidation_files = ["tests/support.py", "tests/spotify_json.py", "src/setledger/migrations/*", "mise.toml"]
+cache_invalidation_files = [
+    "tests/support.py",
+    "tests/spotify_json.py",
+    "tests/mutation_runs.py",
+    "src/setledger/migrations/*",
+    "mise.toml",
+]
 # By content, not by git: git compares with the last full run's commit, so an uncommitted edit to one of these would
 # retest every mutant on every run until committed. Compared by content, it retests them once.
 use_git_change_detection = false

@@ -107,7 +107,8 @@ CONFIRMED_TIMEOUTS = ROOT / "mutants" / "confirmed-timeouts.json"
 # some of the tests.
 COVERAGE_KNOWN = ROOT / "mutants" / "coverage-known.json"
 
-# What each test file held at the last run: a digest of each test, and one of everything else in the file.
+# What each test file held at the last run, even one that was stopped: a digest of each test, and one of everything else
+# in the file.
 TESTS = ROOT / "mutants" / "tests.json"
 # Where the digest of everything else goes, which no test can be called.
 SHARED = ""
@@ -141,10 +142,16 @@ def discard_damaged(mutants: Path) -> None:
     """
     for path in [*mutants.glob("*.json"), *mutants.rglob("*.meta")]:
         try:
-            json.loads(path.read_text(encoding="utf-8"))
-        except ValueError:
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if path == UNTESTED:
+                # Missing from the note an older version of this script left.
+                value["mutants"]
+        except ValueError, KeyError:
             if path.suffix != ".meta":
-                print(f"{path.relative_to(ROOT)} was damaged, probably by a run that was stopped: testing every mutant")
+                print(
+                    f"{path.relative_to(ROOT)} was damaged by a run that was stopped, or is from an older version of this "
+                    "script: testing every mutant"
+                )
                 shutil.rmtree(mutants)
                 return
             path.unlink()
@@ -483,11 +490,16 @@ def run() -> int:
         shutil.rmtree(ROOT / "mutants", ignore_errors=True)
     else:
         discard_damaged(ROOT / "mutants")
+    # Taken before the changes are looked for, so a file edited from then on counts as changed next time.
+    tests = test_digests()
     if (ROOT / "mutants").exists():
         keep_only_results(ROOT / "mutants")
         if stats.exists():
             take_in_test_changes(stats, leave=options.changed)
         forget_uncaught()
+        # Before the run too. mutmut keeps each result as it goes, so if the run is stopped, some are from these tests, and
+        # putting a test back as it was must count as a change. What these changes put in doubt is forgotten or noted by now.
+        save(TESTS, tests)
     # With no results kept, mutmut finds which functions every test covers.
     finds_coverage = not stats.exists()
     if COVERAGE_KNOWN.exists():
@@ -495,7 +507,7 @@ def run() -> int:
     else:
         coverage_known = {function_of(mutant) for mutant in exit_codes()}
     # Taken before the run, so a file edited while it runs counts as changed next time.
-    sources, tests = source_digests(), test_digests()
+    sources = source_digests()
     runs_before = len(mutant_runs())
     # Say why every mutant was retested, when a file mutmut can't track changed, since that run takes minutes.
     retested_all = [line.strip() for line in mutmut("run").splitlines() if "rerunning all mutants" in line]
