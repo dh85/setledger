@@ -23,12 +23,20 @@ SAMPLES = 200
 TOKEN_CHARACTERS = string.ascii_letters + string.digits + "-_"
 
 
+def token(start: str, length: int) -> str:
+    """A made-up token. One that contains "false" or ends in "null" is redrawn, as gitleaks ignores those values."""
+    while True:
+        value = start + "".join(secrets.choice(TOKEN_CHARACTERS) for _ in range(length - len(start)))
+        if "false" not in value.lower() and not value.lower().endswith("null"):
+            return value
+
+
 def access_token() -> str:
-    return "BQ" + "".join(secrets.choice(TOKEN_CHARACTERS) for _ in range(252))
+    return token("BQ", 254)
 
 
 def refresh_token() -> str:
-    return "AQ" + "".join(secrets.choice(TOKEN_CHARACTERS) for _ in range(129))
+    return token("AQ", 131)
 
 
 # Each makes one line of a file.
@@ -39,9 +47,11 @@ CREDENTIALS: dict[str, Callable[[], str]] = {
     "refresh token in a token file": lambda: json.dumps({"refresh_token": refresh_token(), "scope": ""}),
     "refresh token on its own": refresh_token,
     "client secret in a setting": lambda: f'SPOTIPY_CLIENT_SECRET = "{secrets.token_hex(16)}"',
+    "client secret in os.environ": lambda: f'os.environ["SPOTIPY_CLIENT_SECRET"] = "{secrets.token_hex(16)}"',
     "client secret in JSON": lambda: json.dumps({"client_secret": secrets.token_hex(16)}),
     "client secret in C#": lambda: f'var clientSecret = "{secrets.token_hex(16)}";',
     "API key in a setting": lambda: f"export LASTFM_API_KEY={secrets.token_hex(16)}",
+    "API key in typed Python": lambda: f'api_key: str = "{secrets.token_hex(16)}"',
     "API key in a URL": lambda: f"https://ws.audioscrobbler.com/2.0/?api_key={secrets.token_hex(16)}&format=json",
 }
 HARMLESS: dict[str, Callable[[], str]] = {

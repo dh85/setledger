@@ -76,8 +76,7 @@ jobs:
         with:
           install_args: gitleaks
       - run: python3 scripts/secret_rules.py
-      # --redact, as anyone can read this log. Without --diff-merges, git shows no changes for a merge commit.
-      - run: gitleaks git . --config .gitleaks.toml --log-opts="--diff-merges=first-parent HEAD" --redact --verbose --no-banner
+      - run: scripts/secret_scan.sh
 
   # The status main requires. It passes only if every job above succeeded: a failed, cancelled or skipped one fails it.
   checks:
