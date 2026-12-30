@@ -14,10 +14,11 @@ def test_a_mutant_is_known_by_its_function_whatever_its_number() -> None:
 
 def test_the_tests_that_killed_most_of_a_functions_mutants_run_first_and_the_rest_keep_their_order() -> None:
     killers = read_killers(
-        "setledger.x_main\ttests/test_cli.py::test_b\n"
-        "setledger.x_main\ttests/test_cli.py::test_c\n"
-        "setledger.x_main\ttests/test_cli.py::test_c\n"
-        "setledger.x__summary\ttests/test_cli.py::test_a\n"
+        "setledger.x_main__mutmut_1\t\n"
+        "setledger.x_main__mutmut_1\ttests/test_cli.py::test_b\n"
+        "setledger.x_main__mutmut_2\ttests/test_cli.py::test_c\n"
+        "setledger.x_main__mutmut_3\ttests/test_cli.py::test_c\n"
+        "setledger.x__summary__mutmut_1\ttests/test_cli.py::test_a\n"
     )
 
     order = killers_first([f"tests/test_cli.py::test_{name}" for name in "abcd"], killers["setledger.x_main"])

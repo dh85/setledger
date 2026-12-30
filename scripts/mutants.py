@@ -5,7 +5,9 @@ another survive, so this deletes the results first, as main's nightly run on CI 
 retest only the mutants of what changed since:
 
 --pull-request is what a pull request's CI runs, and what to run after each commit to one that's open. A change to
-a file mutmut can't track, such as uv.lock or pyproject.toml, retests every mutant (see pyproject.toml).
+a file mutmut can't track, such as uv.lock or pyproject.toml, retests every mutant (see pyproject.toml). A changed or
+removed test retests the mutants it caught, and a new one those that weren't caught. Any other change in a test file,
+such as to a helper, a fixture or an import, retests every mutant its tests cover.
 
 --changed is for quick feedback while working. It retests only the mutants of functions whose own code changed and
 those not caught last time, unless they're known to be harmless. It leaves a change to a test, a test helper, uv.lock or
@@ -24,6 +26,7 @@ Every run keeps .mutant-killers.tsv: which tests killed each function's mutants,
 """
 
 import argparse
+import ast
 import contextlib
 import hashlib
 import json
@@ -33,9 +36,10 @@ import sqlite3
 import subprocess
 import sys
 import tomllib
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,10 +49,12 @@ KILLS = ROOT / "mutants" / "kills.tsv"
 LOCK = ROOT / ".mutants.lock"
 # The exit status when another run is going: EX_TEMPFAIL, to try again later.
 BUSY = 75
-# mutmut's exit codes for a mutant stopped for taking too long, for one that was caught, for one whose function no test is
-# known to run, and for one that ran its tests without being caught. Any other is a run that went wrong.
+# mutmut's exit codes for a mutant stopped for taking too long, for one a test failed for, for one that was caught, for
+# one whose function no test is known to run, and for one that ran its tests without being caught. Any other is a run that
+# went wrong.
 TIMEOUT_CODES = {-24, 24, 36, 152, 255}
-CAUGHT_CODES = {1, 3, *TIMEOUT_CODES}
+FAILED_TEST_CODE = 1
+CAUGHT_CODES = {FAILED_TEST_CODE, 3, *TIMEOUT_CODES}
 NO_TESTS_CODES = {5, 33}
 SURVIVED_CODE = 0
 # Few enough not to slow each other down.
@@ -86,7 +92,7 @@ SOURCES = ROOT / "mutants" / "sources.json"
 
 
 # What --changed runs have left for the next --pull-request run: the hashes of the files mutmut watches from when every
-# mutant was last tested, and the functions covered by tests that have changed since.
+# mutant was last tested, and the mutants to test again because of tests that have changed since.
 UNTESTED = ROOT / "mutants" / "untested-changes.json"
 
 # The mutants that survived the last run and are known to be harmless, so that --changed needn't test them again: no test
@@ -100,6 +106,11 @@ CONFIRMED_TIMEOUTS = ROOT / "mutants" / "confirmed-timeouts.json"
 # The functions there were when mutmut last found which functions every test covers. Of a newer one it may know only
 # some of the tests.
 COVERAGE_KNOWN = ROOT / "mutants" / "coverage-known.json"
+
+# What each test file held at the last run: a digest of each test, and one of everything else in the file.
+TESTS = ROOT / "mutants" / "tests.json"
+# Where the digest of everything else goes, which no test can be called.
+SHARED = ""
 
 # What decides how mutmut mutates a file, besides the file: its settings and its version.
 MUTATION_SETTINGS = ("pyproject.toml", "uv.lock")
@@ -162,6 +173,7 @@ def keep_only_results(mutants: Path) -> None:
         KILLS,
         SOURCES,
         UNTESTED,
+        TESTS,
         HARMLESS_LAST_TIME,
         CONFIRMED_TIMEOUTS,
         COVERAGE_KNOWN,
@@ -202,56 +214,158 @@ def function_of(mutant: str) -> str:
     return mutant.rsplit("__mutmut_", 1)[0]
 
 
-def leave_for_later(stats: Path) -> None:
-    """Have mutmut keep the results it would test again because of a changed test, test helper, dependency or setting,
-    and note them, so that the next --pull-request run tests them again.
+def test_digests() -> dict[str, dict[str, str]]:
+    """A digest of each test in each test file, and of everything else in the file, by path from the project's folder."""
+    paths = sorted((ROOT / "tests").rglob("test_*.py"))
+    return {path.relative_to(ROOT).as_posix(): digests_in(path.read_bytes()) for path in paths}
 
-    A test in a file that changed is forgotten, so mutmut takes it as new: it finds which functions the test covers now,
-    and tries it on their mutants that weren't caught. A mutant that was caught stays so. mutmut notices by itself when
-    its own settings in pyproject.toml change, and still retests what they affect.
+
+def digests_in(source: bytes) -> dict[str, str]:
+    """A digest of each test function with its decorators, by name, and of everything else.
+
+    They're of the syntax tree, so comments and layout don't count. A test the file uses elsewhere counts as shared.
+    """
+    tree = ast.parse(source)
+    used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    parts: defaultdict[str, list[str]] = defaultdict(list)
+    for statement in tree.body:
+        is_test = (
+            isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef)
+            and statement.name.startswith("test")
+            and statement.name not in used
+        )
+        parts[statement.name if is_test else SHARED].append(ast.dump(statement))
+    return {name: hashlib.sha256("\n".join(part).encode()).hexdigest() for name, part in parts.items()}
+
+
+def file_of(test: str) -> str:
+    return test.split("::", 1)[0]
+
+
+@dataclass(frozen=True)
+class ChangedTests:
+    """The tests that aren't as they were at the last run: new, changed or removed."""
+
+    # The files whose every test may have changed, because something they share did.
+    files: set[str]
+    # The files that are gone, and all their tests with them.
+    gone: set[str]
+    # The others, as mutmut names them, but without any parameters.
+    tests: set[str]
+
+    def in_changed_file(self, test: str) -> bool:
+        return file_of(test) in self.files
+
+    def __contains__(self, test: str) -> bool:
+        return file_of(test) in self.files | self.gone or test.split("[", 1)[0] in self.tests
+
+
+def changed_tests(hashes: dict[str, str]) -> ChangedTests:
+    """What changed since the last run, given mutmut's hashes of the test files from then."""
+    before: dict[str, dict[str, str]] = json.loads(TESTS.read_text(encoding="utf-8")) if TESTS.exists() else {}
+    now = test_digests()
+    files, gone, tests = set(), set(), set()
+    for name in {*hashes, *before}:
+        if is_conftest(name):
+            continue
+        if not (ROOT / name).is_file():
+            gone.add(name)
+        elif name not in before:
+            # From a run that didn't record what the file held, so all that's known is whether it changed.
+            if hash_of(ROOT / name) != hashes[name]:
+                files.add(name)
+        elif before[name].get(SHARED) != now[name].get(SHARED):
+            files.add(name)
+        else:
+            both = {*before[name], *now[name]}
+            tests |= {f"{name}::{test}" for test in both if before[name].get(test) != now[name].get(test)}
+    return ChangedTests(files, gone, tests)
+
+
+def kills() -> list[tuple[str, str]]:
+    """Each mutant's runs since the last full run, in order: one with no test as it starts, then one with each test that
+    failed (see tests/mutation_runs.py).
+    """
+    lines = KILLS.read_text(encoding="utf-8").splitlines() if KILLS.exists() else []
+    return [(mutant, test) for mutant, _, test in (line.partition("\t") for line in lines)]
+
+
+def mutant_runs() -> list[str]:
+    """The mutant tested in each run since the last full run, in order."""
+    return [mutant for mutant, test in kills() if not test]
+
+
+def caught_by() -> dict[str, str]:
+    """The test that failed in each mutant's last run, where one is recorded."""
+    return {mutant: test for mutant, test in dict(kills()).items() if test}
+
+
+def results_in_doubt(changed: ChangedTests, tests_by_function: dict[str, list[str]]) -> set[str]:
+    """The mutants whose results may not hold now that those tests have changed.
+
+    A mutant caught by a test that hasn't changed is still caught by it, however the others that cover it change.
+    """
+    covered = {function for function, tests in tests_by_function.items() if any(test in changed for test in tests)}
+    covered_by_file = {
+        function for function in covered if any(map(changed.in_changed_file, tests_by_function[function]))
+    }
+    catching = caught_by()
+
+    def in_doubt(mutant: str, code: int | None) -> bool:
+        function = function_of(mutant)
+        if code == FAILED_TEST_CODE and mutant in catching:
+            return function in covered_by_file or catching[mutant] in changed
+        return function in covered
+
+    return {mutant for mutant, code in exit_codes().items() if in_doubt(mutant, code)}
+
+
+def take_in_test_changes(stats: Path, *, leave: bool) -> None:
+    """Have mutmut take each changed test as new, and test again the mutants whose results that puts in doubt.
+
+    mutmut goes by file, and would test again every mutant that any test in a changed file covers. A test it takes as
+    new, it finds the functions of, and tries on their mutants that weren't caught.
+
+    To leave what's in doubt for the next --pull-request run, note it instead, and have mutmut keep the results it would
+    test again because of a changed test helper, dependency or setting too. mutmut notices by itself when its own
+    settings in pyproject.toml change, and still retests what they affect.
     """
     recorded = json.loads(stats.read_text(encoding="utf-8"))
-    watched, tests = recorded.get("watched_file_hashes", {}), recorded.get("test_file_hashes", {})
-    # Added to the note there is, if any: it holds the hashes from when every mutant was last tested.
-    if UNTESTED.exists():
-        note = json.loads(UNTESTED.read_text(encoding="utf-8"))
-    else:
-        conftests = {name: known for name, known in tests.items() if is_conftest(name)}
-        note = {"watched": watched, "conftests": conftests, "functions": []}
-    now = {name: hash_of(ROOT / name) for name in tests if (ROOT / name).is_file()}
-    changed = {name for name, known in tests.items() if now.get(name) != known and not is_conftest(name)}
-
-    def forgotten(test: str) -> bool:
-        return test.split("::", 1)[0] in changed
-
+    watched, hashes = recorded.get("watched_file_hashes", {}), recorded.get("test_file_hashes", {})
+    changed = changed_tests(hashes)
     tests_by_function = recorded["tests_by_mangled_function_name"]
-    # Noted now, as a test that's gone by the next --pull-request run can't say then which functions it covered.
-    covered = {function for function, covering in tests_by_function.items() if any(map(forgotten, covering))}
-    note["functions"] = sorted({*note["functions"], *covered})
-    save(UNTESTED, note)
+    # Before the changed tests are forgotten, as a test that's gone can't say afterwards what it covered.
+    in_doubt = results_in_doubt(changed, tests_by_function)
+    conftests = {name: known for name, known in hashes.items() if is_conftest(name)}
+    if leave:
+        # Added to the note there is, if any: it holds the hashes from when every mutant was last tested.
+        if UNTESTED.exists():
+            note = json.loads(UNTESTED.read_text(encoding="utf-8"))
+        else:
+            note = {"watched": watched, "conftests": conftests, "mutants": []}
+        note["mutants"] = sorted({*note["mutants"], *in_doubt})
+        save(UNTESTED, note)
+        # With no hashes recorded, mutmut has nothing to compare with, so it retests nothing for them.
+        if watched:
+            recorded["watched_file_hashes"] = {name: hash_of(ROOT / name) for name in watched_files(watched)}
+    else:
+        if UNTESTED.exists():
+            note = json.loads(UNTESTED.read_text(encoding="utf-8"))
+            in_doubt |= set(note["mutants"])
+            recorded["watched_file_hashes"], conftests = note["watched"], note["conftests"]
+        # First, so that a run stopped here forgets them again.
+        forget_results(lambda mutant, _: mutant in in_doubt)
 
     recorded["tests_by_mangled_function_name"] = {
-        function: [test for test in covering if not forgotten(test)] for function, covering in tests_by_function.items()
+        function: [test for test in tests if test not in changed] for function, tests in tests_by_function.items()
     }
     recorded["duration_by_test"] = {
-        test: duration for test, duration in recorded["duration_by_test"].items() if not forgotten(test)
+        test: duration for test, duration in recorded["duration_by_test"].items() if test not in changed
     }
-    recorded["test_file_hashes"] = now
-    # With no hashes recorded, mutmut has nothing to compare with, so it retests nothing for them.
-    if watched:
-        recorded["watched_file_hashes"] = {name: hash_of(ROOT / name) for name in watched_files(watched)}
+    recorded["test_file_hashes"] = {name: hash_of(ROOT / name) for name in hashes if (ROOT / name).is_file()}
+    if not leave:
+        recorded["test_file_hashes"] |= conftests
     save(stats, recorded)
-
-
-def take_up_what_was_left(stats: Path) -> None:
-    """Have mutmut test again what --changed runs left for later."""
-    note = json.loads(UNTESTED.read_text(encoding="utf-8"))
-    recorded = json.loads(stats.read_text(encoding="utf-8"))
-    recorded["watched_file_hashes"] = note["watched"]
-    recorded["test_file_hashes"] = recorded.get("test_file_hashes", {}) | note["conftests"]
-    save(stats, recorded)
-    functions = set(note["functions"])
-    forget_results(lambda mutant, _: function_of(mutant) in functions)
 
 
 def anything_left() -> bool:
@@ -261,7 +375,7 @@ def anything_left() -> bool:
     note = json.loads(UNTESTED.read_text(encoding="utf-8"))
     before = note["watched"] | note["conftests"]
     now = {name: hash_of(ROOT / name) for name in watched_files(before)}
-    return bool(note["functions"]) or before != now
+    return bool(note["mutants"]) or before != now
 
 
 def forget_results(should_forget: Callable[[str, int], bool]) -> None:
@@ -371,10 +485,8 @@ def run() -> int:
         discard_damaged(ROOT / "mutants")
     if (ROOT / "mutants").exists():
         keep_only_results(ROOT / "mutants")
-        if options.changed and stats.exists():
-            leave_for_later(stats)
-        elif UNTESTED.exists() and stats.exists():
-            take_up_what_was_left(stats)
+        if stats.exists():
+            take_in_test_changes(stats, leave=options.changed)
         forget_uncaught()
     # With no results kept, mutmut finds which functions every test covers.
     finds_coverage = not stats.exists()
@@ -383,7 +495,8 @@ def run() -> int:
     else:
         coverage_known = {function_of(mutant) for mutant in exit_codes()}
     # Taken before the run, so a file edited while it runs counts as changed next time.
-    sources = source_digests()
+    sources, tests = source_digests(), test_digests()
+    runs_before = len(mutant_runs())
     # Say why every mutant was retested, when a file mutmut can't track changed, since that run takes minutes.
     retested_all = [line.strip() for line in mutmut("run").splitlines() if "rerunning all mutants" in line]
     for line in retested_all:
@@ -411,6 +524,7 @@ def run() -> int:
     # A mutant's run stopped for taking too long leaves its temporary folder behind (see tests/mutation_runs.py).
     shutil.rmtree(ROOT / "mutants" / "tmp", ignore_errors=True)
     save(SOURCES, sources)
+    save(TESTS, tests)
     # When results are kept, kills.tsv keeps the earlier runs' kills too, so it grows until the next full run. That only
     # weights the order tests run in towards tests that have killed more.
     if KILLS.exists():
@@ -424,6 +538,7 @@ def run() -> int:
         return 1
 
     codes = exit_codes()
+    print(f"Tested {len(set(mutant_runs()[runs_before:]))} of {len(codes)} mutants.")
     missed = [mutant for mutant in results if codes[mutant] not in CAUGHT_CODES]
     changes = changes_made_by(missed)
     harmless = harmless_changes()
