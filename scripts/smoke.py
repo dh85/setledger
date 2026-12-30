@@ -72,7 +72,7 @@ def program(environment: Path, name: str) -> Path:
 
 
 def isolated_variables(home: Path) -> dict[str, str]:
-    """This process's environment variables, with every folder SetLedger uses moved into the given one."""
+    """This process's environment variables, with every folder SetLedger uses moved into the given one, and no colour."""
     # PYTHONPATH could have the installed commands import something that isn't installed.
     variables = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
     # On Windows, platformdirs asks the shell for these folders and ignores LOCALAPPDATA; only its override counts.
@@ -86,6 +86,8 @@ def isolated_variables(home: Path) -> dict[str, str]:
         "WIN_PD_OVERRIDE_LOCAL_APPDATA",
     ):
         variables[name] = str(home)
+    # Python colours --help even into a pipe when FORCE_COLOR is set. This takes priority over it.
+    variables["PYTHON_COLORS"] = "0"
     return variables
 
 
