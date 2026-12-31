@@ -4,7 +4,7 @@ A DJ's archive of sets, and a planner for new ones. For now it's a command-line 
 
 ## Setup
 
-It runs on Linux and macOS, with Python 3.15. CI tests Linux, and the maintainer tests macOS on their own Mac. It's written to run on Windows too, but it isn't tested there, so use WSL if you can. You need [uv](https://docs.astral.sh/uv/), which fetches Python 3.15 if you don't have it. If you use [mise](https://mise.jdx.dev/), this installs the right versions of uv and Python, along with the GitHub CLI:
+It runs on Linux and macOS, with Python 3.15. CI tests Linux, and the maintainer tests macOS on their own Mac. It's written to run on Windows too, but it isn't tested there. You need [uv](https://docs.astral.sh/uv/), which fetches Python 3.15 if you don't have it. If you use [mise](https://mise.jdx.dev/), this installs the right versions of uv and Python, along with the GitHub CLI:
 
 ```sh
 mise install
