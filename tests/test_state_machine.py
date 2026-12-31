@@ -509,8 +509,8 @@ class _SetLedger(RuleBasedStateMachine):
     @rule(provider=_providers)
     def import_again(self, provider: str) -> None:
         # Once a recording is taken out of a song, by the DJ or a merge, the next import can group those left with others
-        # (#195). And one left for a song twice can be imported once its recordings aren't one song. Until neither can
-        # happen, the import after is checked. Nor is there nothing new until sets a restore undid are imported.
+        # (#195). And one left for a song twice can be imported once its recordings aren't one song. After a restore,
+        # the sets it undid are still to be imported. Once none of these is left, the import after is checked.
         while provider in self.next_import_can_change:
             self.import_from(provider, _LATER)
         sets, songs_apart, left_for_later = self.stored, self.songs_apart, set(self.left_for_later)
@@ -852,7 +852,7 @@ class _RecordingAnswers(DJ):
             self.asked_about.append((pair.first, pair.second))
             self._record.near_misses.add(names)
             if names in self._record.undone_answers:
-                self._record.happened.add("asked again for a near-miss answer a restore undid")
+                self._record.happened.add("asked about two recordings a restore undid keeping apart")
             self.answered_a_near_miss |= answer is not None
             if answer:
                 self.said_one_song.append((pair.first, pair.second))
