@@ -52,6 +52,8 @@ type SongChange = GroupedRecording | MergedRecording
 
 
 def group_songs(session: Session) -> list[tuple[domain.Recording, domain.Recording]]:
+    if session.scalar(select(exists().select_from(KeptApartRow))):
+        return []
     grouped: list[tuple[int, int]] = []
     recordings = plain_recordings(session)
     # Kept as groupings in this pass change them, so recordings already one song aren't read to be grouped.
@@ -64,9 +66,9 @@ def group_songs(session: Session) -> list[tuple[domain.Recording, domain.Recordi
                 # Their songs are as an earlier grouping in this pass left them.
                 row, into = session.get_one(RecordingRow, found.id), session.get_one(RecordingRow, known.id)
                 moving = session.scalars(select(RecordingRow.id).where(RecordingRow.song_id == row.song_id)).all()
-                if _group(session, into, row):
-                    grouped.extend((moved, known.id) for moved in moving)
-                    song_of.update(dict.fromkeys(moving, into.song_id))
+                _group(session, into, row)
+                grouped.extend((moved, known.id) for moved in moving)
+                song_of.update(dict.fromkeys(moving, into.song_id))
         earlier.append(found)
     session.flush()
     return [
@@ -83,17 +85,24 @@ def near_misses(
 ) -> list[tuple[domain.Recording, domain.Recording]]:
     """The near-misses between the recordings, given each two songs the DJ has kept apart.
 
+    Two recordings that are one song automatically, but are in different songs, are one too: the DJ's answers left them
+    there, so only the DJ can say.
+
     It takes no session, so the archive isn't held while it compares them.
     """
+    by_artists: dict[frozenset[domain.Artist], list[domain.Recording]] = {}
     by_lead_artist: dict[domain.Artist, list[domain.Recording]] = {}
     for recording in recordings:
         if recording.artists:
+            by_artists.setdefault(frozenset(recording.artists), []).append(recording)
             by_lead_artist.setdefault(recording.artists[0], []).append(recording)
     found: dict[frozenset[int], tuple[domain.Recording, domain.Recording]] = {}
-    for led in by_lead_artist.values():
-        for first, second in itertools.combinations(led, 2):
+    to_compare = [(domain.same_song_automatically, group) for group in by_artists.values()]
+    to_compare += [(domain.near_miss, group) for group in by_lead_artist.values()]
+    for could_be_one_song, group in to_compare:
+        for first, second in itertools.combinations(group, 2):
             songs = frozenset({first.song, second.song})
-            if len(songs) == 2 and songs not in apart and songs not in found and domain.near_miss(first, second):
+            if len(songs) == 2 and songs not in apart and songs not in found and could_be_one_song(first, second):
                 found[songs] = (first, second)
     return sorted(found.values(), key=lambda pair: (pair[0].id, pair[1].id))
 

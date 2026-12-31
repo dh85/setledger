@@ -368,8 +368,6 @@ class _SetLedger(RuleBasedStateMachine):
         self.check_summary(summary, dj)
         self.check_every_near_miss_was_asked_about(dj)
         self.next_import_can_change.discard(provider)
-        if summary.separated:
-            self.next_import_can_change |= {*PROVIDERS}
         # A near-miss answered no can keep a later merge from joining two songs, so it counts too.
         if dj.imported or dj.answered_a_near_miss:
             self.songs_may_have_changed()
@@ -441,10 +439,8 @@ class _SetLedger(RuleBasedStateMachine):
 
     @rule(provider=_providers)
     def import_again(self, provider: str) -> None:
-        # Once a recording is taken out of a song, by the DJ or a merge, or a local file is linked to another song, the
-        # next import can group those left with others (#195). And one left for a song twice can be imported once its
-        # recordings aren't one song. After a restore, the sets it undid are still to be imported. Once none of these is
-        # left, the import after is checked.
+        # A set left for a song twice can be imported once its recordings aren't one song. After a restore, the sets it
+        # undid are still to be imported. Once neither is left, the import after is checked.
         while provider in self.next_import_can_change:
             self.import_from(provider, _LATER)
         sets, songs_apart, left_for_later = self.stored, self.songs_apart, set(self.left_for_later)
@@ -521,7 +517,7 @@ class _SetLedger(RuleBasedStateMachine):
         self.kept_apart |= {frozenset({track_name(recording), track_name(other)}) for other in others}
         if others:
             self.it_was_backed_up(before)
-            self.next_import_can_change |= {*PROVIDERS}
+            self.songs_may_have_changed()
             self.happened.add("ungrouped a recording from others")
 
     # The next two do what once put a kept-apart pair in one song (#150), as random steps seldom come to it.
@@ -554,9 +550,7 @@ class _SetLedger(RuleBasedStateMachine):
         }
         self.kept_apart -= replaced
         if song != song_before:
-            # The file can have been all that kept its old song apart from another, so the next import can group
-            # them (#195). With the fix, only call songs_may_have_changed here.
-            self.next_import_can_change |= {*PROVIDERS}
+            self.songs_may_have_changed()
             self.happened.add("linked a local file to another song")
         if replaced:
             self.happened.add("linked a local file to a song it was kept apart from")
@@ -787,6 +781,8 @@ class _RecordingAnswers(DJ):
             assert frozenset(map(self._record.recording_of, names)) not in already_apart
             self.asked_about.append((pair.first, pair.second))
             self._record.near_misses.add(names)
+            if domain.same_song_automatically(pair.first, pair.second):
+                self._record.happened.add("asked about two recordings that would be grouped but for earlier answers")
             if names in self._record.undone_answers:
                 self._record.happened.add("asked about two recordings a restore undid keeping apart")
             self.answered_a_near_miss |= answer is not None

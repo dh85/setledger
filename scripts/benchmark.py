@@ -67,13 +67,12 @@ TYPICAL = Size("Typical", 500, 2_250, 195)
 LARGE = Size("Large", 2_000, 5_750, 500)
 STRESS = Size("Stress", 10_000, 19_750, 1_700)
 
-# The rows timed, with the most seconds each may take at Large. The two steps of an import that are timed alone have the
-# limit of importing again, which does both.
+# The rows timed, with the most seconds each may take at Large. Finding near-misses is timed alone, with the
+# limit of importing again, which does it too.
 LIMITS = {
     "First import": 120.0,
     "Import again, no changes": 2.0,
     "Import one more set": 2.0,
-    "Group songs, nothing left to group": 2.0,
     "Find near-misses": 2.0,
     "List every set": 1.0,
     "Slowest question about songs": 1.0,
@@ -270,7 +269,6 @@ def benchmark(size: Size, folder: Path) -> Results:
         seconds["Import again, no changes"] = _timed(run_import)
         library.add_one_more_set()
         seconds["Import one more set"] = _timed(run_import)
-        seconds["Group songs, nothing left to group"] = _timed(archive.group_songs)
         seconds["Find near-misses"] = _timed(archive.near_misses)
         seconds["List every set"] = _timed(lambda: sets(archive, TODAY, limit=size.sets + 1))
         questions: list[Callable[[], object]] = [

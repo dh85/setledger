@@ -3,6 +3,7 @@
 import contextlib
 import dataclasses
 import itertools
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from support import library as _library
 from support import songs as _songs
 
 from setledger.domain import Recording
-from setledger.music_library import Artist
+from setledger.music_library import Artist, SourceError
 from setledger.operations import (
     AskingNearMisses,
     Grouped,
@@ -193,6 +194,85 @@ def test_a_recording_grouped_after_one_was_taken_out_of_its_song_joins_the_song_
     original, radio_edit, extended_mix = song_recordings(archive)
     assert extended_mix.song == original.song != radio_edit.song
     assert summary.grouped == (Grouped(extended_mix, original),)
+
+
+def _radio_edit_and_extended_mix_ungrouped_from_anthem(archive: Archive) -> FakeMusicLibrary:
+    """Each was grouped with "Anthem" at a different import and ungrouped, so nothing keeps the two of them apart."""
+    library = FakeMusicLibrary()
+    for name, titles in (
+        ("DD Rock 2025.01.07", ["Anthem", "Anthem (Extended Mix)"]),
+        ("DD Rock 2025.01.14", ["Anthem - Radio Edit"]),
+    ):
+        library.add(set_playlist(name), [made_up_track(title, "Artist A") for title in titles])
+        [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+        ungroup(archive, grouped.recording.id)
+    return library
+
+
+_UNGROUPED = frozenset({"Anthem (Extended Mix)", "Anthem - Radio Edit"})
+
+
+def test_two_recordings_ungrouped_from_one_song_are_put_to_the_dj_and_grouped_if_they_say_so(archive: Archive) -> None:
+    library = _radio_edit_and_extended_mix_ungrouped_from_anthem(archive)
+    dj = DJ(near_misses={_UNGROUPED: True})
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    original, extended_mix, radio_edit = song_recordings(archive)
+    assert dj.asked_pairs() == [_UNGROUPED]
+    assert extended_mix.song == radio_edit.song != original.song
+    assert summary.grouped == ()
+
+
+def test_two_recordings_ungrouped_from_one_song_stay_apart_if_the_dj_says_so_and_are_not_asked_about_again(
+    archive: Archive,
+) -> None:
+    library = _radio_edit_and_extended_mix_ungrouped_from_anthem(archive)
+    import_from_history(archive, library, DJ(near_misses={_UNGROUPED: False}), TODAY)
+    again = DJ()
+
+    import_from_history(archive, library, again, TODAY)
+
+    assert len({recording.song for recording in song_recordings(archive)}) == 3
+    assert again.asked_near_misses == []
+
+
+def test_two_recordings_ungrouped_from_one_song_and_left_for_later_are_counted_and_asked_about_again(
+    archive: Archive,
+) -> None:
+    library = _radio_edit_and_extended_mix_ungrouped_from_anthem(archive)
+    summary = import_from_history(archive, library, DJ(), TODAY)
+    again = DJ()
+
+    import_from_history(archive, library, again, TODAY)
+
+    assert summary.near_misses_for_later == 1
+    assert again.asked_pairs() == [_UNGROUPED]
+
+
+def test_two_recordings_ungrouped_from_one_song_are_asked_about_when_their_lead_artists_differ(
+    archive: Archive,
+) -> None:
+    library = FakeMusicLibrary()
+    # The artists are the same, so all three are grouped without asking, whoever is credited first.
+    for name, tracks in (
+        (
+            "DD Rock 2025.01.07",
+            [
+                made_up_track("Anthem", "Artist A", "Artist B"),
+                made_up_track("Anthem (Extended Mix)", "Artist A", "Artist B"),
+            ],
+        ),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem - Radio Edit", "Artist B", "Artist A")]),
+    ):
+        library.add(set_playlist(name), [*tracks])
+        [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+        ungroup(archive, grouped.recording.id)
+    dj = DJ()
+
+    import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_pairs() == [_UNGROUPED]
 
 
 def test_undoing_a_recording_that_is_its_own_song_changes_nothing(archive: Archive) -> None:
@@ -592,3 +672,114 @@ def test_near_misses_all_said_to_be_one_song_are_none_of_them_overruled(archive:
 
     assert len({recording.song for recording in song_recordings(archive)}) == 1
     assert summary.overruled == ()
+
+
+def test_importing_again_leaves_two_recordings_ungrouped_from_one_song_as_they_are(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    library.add(
+        set_playlist("DD Rock 2025.01.07"),
+        [made_up_track("Anthem", "Artist A"), made_up_track("Anthem (Extended Mix)", "Artist A")],
+    )
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
+    # Grouped with Anthem, and never with the extended mix, so ungrouping it keeps it apart only from Anthem.
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    before = every_set(archive, TODAY)
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert every_set(archive, TODAY) == before
+
+
+def test_importing_again_leaves_recordings_as_they_are_when_a_merge_took_the_one_between_them_out(
+    archive: Archive,
+) -> None:
+    single, album, radio_edit, remaster = (
+        made_up_track(title, "Artist A")
+        for title in ("Anthem", "Anthem (Album Version)", "Anthem - Radio Edit", "Anthem - Remastered")
+    )
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2025.01.07"), [single, remaster])
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    # Both join the single's song, which the remaster is kept apart from only by the single.
+    library.add(set_playlist("DD Rock 2025.01.14"), [album, radio_edit])
+    _, grouped = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    # The single turns out to be the radio edit, kept apart from the album, so it leaves the album's song.
+    library.add(
+        set_playlist("DD Rock 2025.01.21"),
+        [dataclasses.replace(track, isrc="GBAAA2500001") for track in (single, radio_edit)],
+    )
+    dj = DJ()
+    import_from_history(archive, library, dj, TODAY)
+    # Nothing keeps those two apart any more, so the DJ is asked about them in the import that merged the single.
+    assert dj.asked_pairs() == [frozenset({"Anthem (Album Version)", "Anthem - Remastered"})]
+    before = every_set(archive, TODAY)
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert every_set(archive, TODAY) == before
+
+
+def test_importing_again_leaves_recordings_as_they_are_when_the_local_file_between_them_is_linked_elsewhere(
+    archive: Archive,
+) -> None:
+    def link_file_to(title: str) -> int:
+        """Link the local file to that recording's song. Returns the file's recording."""
+        by_title = {recording.title: recording for recording in song_recordings(archive)}
+        link_local_file(archive, by_title["my edit"].id, by_title[title].song)
+        return by_title["my edit"].id
+
+    library = FakeMusicLibrary()
+    single, album = (made_up_track(title, "Artist A") for title in ("Anthem", "Anthem (Album Version)"))
+    library.add(set_playlist("DD Rock 2025.01.07"), [single, album, local_file("my edit")])
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    # So the file is kept apart from the album version.
+    ungroup(archive, link_file_to("Anthem (Album Version)"))
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    # Only the file, now in the radio edit's song, keeps that song apart from the album version. Then it leaves.
+    link_file_to("Anthem - Radio Edit")
+    link_file_to("Anthem")
+    before = every_set(archive, TODAY)
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert every_set(archive, TODAY) == before
+
+
+def test_an_import_stopped_after_a_merge_and_run_again_gives_the_same_songs(archive: Archive, tmp_path: Path) -> None:
+    single, album, radio_edit, remaster = (
+        made_up_track(title, "Artist A")
+        for title in ("Anthem", "Anthem (Album Version)", "Anthem - Radio Edit", "Anthem - Remastered")
+    )
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2025.01.07"), [single, remaster])
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    library.add(set_playlist("DD Rock 2025.01.14"), [album, radio_edit])
+    _, grouped = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    shutil.copyfile(archive.path, tmp_path / "stopped.db")
+    # As in the test above, the single leaves the album's song, and nothing keeps the album and the remaster apart.
+    library.add(
+        set_playlist("DD Rock 2025.01.21"),
+        [dataclasses.replace(track, isrc="GBAAA2500001") for track in (single, radio_edit)],
+    )
+    last = set_playlist("DD Rock 2025.01.28")
+    library.add(last, [made_up_track("Ballad", "Artist A")])
+    import_from_history(archive, library, DJ(), TODAY)
+
+    with open_archive(tmp_path / "stopped.db") as stopped:
+        library.reading_errors[last.id] = SourceError("could not reach the provider")
+        with pytest.raises(SourceError):
+            import_from_history(stopped, library, DJ(), TODAY)
+        library.reading_errors.clear()
+        import_from_history(stopped, library, DJ(), TODAY)
+
+        assert _songs(stopped) == _songs(archive)

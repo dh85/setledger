@@ -273,12 +273,6 @@ def test_an_import_stopped_part_way_and_run_again_gives_the_same_archive(
             with open_archive(stopped_path) as stopped:
                 with pytest.raises(_Stopped):
                     now.import_into(stopped, provider, _Places(stop_at))
-                if summary.separated and import_from_history(stopped, FakeMusicLibrary(), DJ(), TODAY).grouped:
-                    # A merge can leave two recordings not kept apart, which any import then groups before it does
-                    # anything else (#195). The other archive's next import would, but by then it's asked about
-                    # near-misses, so they can differ for good. Remove this with the fix.
-                    event("left out for #195")
-                    continue
                 now.import_into(stopped, provider, _Places())
                 event(f"stopped {place}")
                 assert _held(stopped) == expected
