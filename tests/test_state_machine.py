@@ -31,7 +31,7 @@ from support import DJ, TODAY, FakeMusicLibrary, every_set, local_file, set_play
 
 from setledger import domain
 from setledger.domain import Recording, SetName, Status, UnknownTrack
-from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem
+from setledger.music_library import Artist, Episode, Item, Playlist, Track, UnavailableItem
 from setledger.operations import (
     ConfirmThemes,
     ConfirmVenueNames,
@@ -42,12 +42,14 @@ from setledger.operations import (
     OddName,
     ReplaceUnavailable,
     SongTwice,
+    backups,
     import_from_history,
     link_local_file,
     play_counts,
+    restore,
     ungroup,
 )
-from setledger.storage import open_archive
+from setledger.storage import Archive, Backup, open_archive
 
 pytestmark = pytest.mark.generates_sequences
 
@@ -101,6 +103,34 @@ class _SetPlaylist:
         return name in _STREAMED and name in self.with_isrcs
 
 
+# Why the DJ has left a set for later.
+type _WhyLeft = Literal["unavailable items", "a song twice"]
+
+
+@dataclass(frozen=True)
+class _AsItWas:
+    """The archive's contents at some point, and all the test's record said of them. A restore goes back to both.
+
+    The set playlists aren't in it, as a restore changes nothing in the provider.
+    """
+
+    contents: list[str]
+    sets: dict[SetName, list[str]]
+    change_markers: dict[SetName, str]
+    isrc_given: set[str]
+    kept_apart: set[frozenset[str]]
+    confirmed_venues: set[str]
+    left_for_later: dict[SetName, _WhyLeft]
+    next_import_can_change: set[str]
+
+
+@dataclass(frozen=True)
+class _BackedUp:
+    backup: Backup
+    of: _AsItWas
+    by_a_restore: bool
+
+
 # How the DJ answers about a song twice: played each time, only its first or last position is right, or later.
 type _SongTwiceAnswer = Literal["each", "first", "last", "later"]
 
@@ -151,6 +181,12 @@ def _set_playlists(provider: str, fewest: int) -> st.SearchStrategy[_SetPlaylist
     )
 
 
+def _edited_items(provider: str) -> st.SearchStrategy[list[str]]:
+    return st.lists(
+        st.sampled_from([*_tracks_from(provider), *_LOCAL_FILES, *_EPISODES, _UNAVAILABLE]), max_size=4, unique=True
+    )
+
+
 def _answers(*, can_wait: bool) -> st.SearchStrategy[_Answers]:
     songs_twice: list[_SongTwiceAnswer] = ["each", "first", "last"]
     return st.builds(
@@ -183,7 +219,13 @@ _archived_streamed_and_new_set = (
     .flatmap(lambda machine: st.sampled_from(machine.streamed_tracks()))
     .flatmap(lambda track: st.tuples(st.just(track), _set_playlists(_STREAMED[track].provider, 1)))
 )
-_archived_sets = st.runner().flatmap(lambda machine: st.sampled_from(list(machine.sets)))
+_archived_set_and_edited_items = st.runner().flatmap(
+    lambda machine: st.sampled_from(list(machine.sets)).flatmap(
+        lambda name: st.tuples(st.just(name), st.none() | _edited_items(machine.playlists[name].provider))
+    )
+)
+# Counted back from the newest, which is 0.
+_backups = st.runner().flatmap(lambda machine: st.integers(0, len(machine.backed_up) - 1))
 _set_left_for_later_and_replacement = st.runner().flatmap(
     lambda machine: st.sampled_from(list(machine.left_for_later)).flatmap(
         lambda name: st.tuples(
@@ -191,9 +233,6 @@ _set_left_for_later_and_replacement = st.runner().flatmap(
             st.none() | st.sampled_from([*_tracks_from(machine.playlists[name].provider), *_LOCAL_FILES]),
         )
     )
-)
-_edited_items = st.lists(
-    st.sampled_from([*_STREAMED, *_LOCAL_FILES, *_EPISODES, _UNAVAILABLE]), max_size=4, unique=True
 )
 # Another set, one at a new venue, an odd name and no set at all: each would be asked about or imported if it were new.
 _new_names = st.sampled_from(["DD Rock 2024.06.01", "The Vault 2024.06.01", "DD Rock 1.6.2024", "Old favourites"])
@@ -222,19 +261,23 @@ class _SetLedger(RuleBasedStateMachine):
         self.isrcs: dict[str, str] = {}
         """The ISRC of each streamed track, whether or not the provider has given it yet."""
         self.playlists: dict[SetName, _SetPlaylist] = {}
-        """Every set playlist, as it was when its set was imported, or as it is if that's still to come."""
+        """Every set playlist, as it is in the provider, by the set it was first added for."""
         self.playlist_ids: dict[SetName, str] = {}
         """The provider's ID for each. The two providers use the same ones."""
-        self.left_for_later: dict[SetName, Literal["unavailable items", "a song twice"]] = {}
+        self.left_for_later: dict[SetName, _WhyLeft] = {}
         """Each set the DJ has left for later, and why."""
-        self.changed: set[SetName] = set()
-        """The sets whose playlists were edited or renamed since they were imported."""
         self.sets: dict[SetName, list[str]] = {}
         """What each set should hold, in order."""
+        self.change_markers: dict[SetName, str] = {}
+        """The change marker each set's playlist had when it was imported."""
         self.isrc_given: set[str] = set()
         """The tracks the archive has been given an ISRC for."""
         self.kept_apart: set[frozenset[str]] = set()
         """Each two tracks whose recordings the DJ has kept apart."""
+        self.confirmed_venues: set[str] = set()
+        self.near_misses: set[frozenset[str]] = set()
+        """Each two tracks whose recordings were ever asked about. A restore can undo the answer, but not that they're a
+        near-miss."""
         self.next_import_can_change: set[str] = set()
         """The providers from which an import with nothing new can still change something (see import_again)."""
         self.happened: set[str] = set()
@@ -245,6 +288,15 @@ class _SetLedger(RuleBasedStateMachine):
         """Each two songs the archive keeps apart."""
         self.archived: dict[str, Recording] = {}
         """Each recording the archive's sets hold, by which one the record says it is."""
+        self.contents: list[str] = []
+        """All the archive holds, internal ID numbers included."""
+        self.backed_up: list[_BackedUp] = []
+        """Every backup, newest first."""
+        self.undone_sets: set[SetName] = set()
+        """The sets a restore undid that haven't been imported since."""
+        self.undone_answers: set[frozenset[str]] = set()
+        """Each two tracks a restore undid keeping apart."""
+        self.look()
 
     def teardown(self) -> None:
         for what in self.happened:
@@ -259,7 +311,6 @@ class _SetLedger(RuleBasedStateMachine):
         return sorted({name for names in self.sets.values() for name in names if name in _LENGTHS})
 
     def streamed_tracks(self) -> list[str]:
-        """Never empty, as the first set has more tracks than there are local files, and keeps one of each song."""
         return [name for name in self.tracks() if name in _STREAMED]
 
     def local_files(self) -> list[str]:
@@ -282,6 +333,18 @@ class _SetLedger(RuleBasedStateMachine):
         """The recordings the DJ has kept apart, without any that turned out to be the same one."""
         pairs = {frozenset(map(self.recording_of, pair)) for pair in self.kept_apart}
         return {pair for pair in pairs if len(pair) == 2}
+
+    def as_it_is(self) -> _AsItWas:
+        return _AsItWas(
+            contents=self.contents,
+            sets=dict(self.sets),
+            change_markers=dict(self.change_markers),
+            isrc_given=set(self.isrc_given),
+            kept_apart=set(self.kept_apart),
+            confirmed_venues=set(self.confirmed_venues),
+            left_for_later=dict(self.left_for_later),
+            next_import_can_change=set(self.next_import_can_change),
+        )
 
     # What the archive holds.
 
@@ -315,6 +378,13 @@ class _SetLedger(RuleBasedStateMachine):
                 assert track.isrc == (self.isrcs[name] if name in self.isrc_given else None)
         assert len({track.id for track in found.values()}) == len(found)
         self.archived = found
+        self.contents = _contents(self.archive)
+
+    def it_was_backed_up(self, before: _AsItWas, *, by_a_restore: bool = False) -> None:
+        """Fails unless there's one more backup, and all the earlier ones."""
+        newest, *earlier = backups(self.archive)
+        assert earlier == [backed_up.backup for backed_up in self.backed_up]
+        self.backed_up.insert(0, _BackedUp(newest, before, by_a_restore))
 
     # What the DJ does.
 
@@ -354,13 +424,16 @@ class _SetLedger(RuleBasedStateMachine):
     def import_from(self, provider: str, answers: _Answers) -> None:
         before = {self.recording_of(name) for name in self.tracks()}
         left_before = set(self.left_for_later)
+        as_it_was = self.as_it_is()
         dj = _RecordingAnswers(self, provider, answers)
 
         summary = import_from_history(self.archive, self.libraries[provider], dj, TODAY)
 
         dj.every_set_is_read()
         self.look()
+        self.it_was_backed_up(as_it_was)
         self.check_summary(summary, dj)
+        self.check_every_near_miss_was_asked_about(dj)
         self.next_import_can_change.discard(provider)
         if summary.separated:
             self.next_import_can_change |= {*_PROVIDERS}
@@ -403,58 +476,109 @@ class _SetLedger(RuleBasedStateMachine):
 
         assert name in self.sets
 
-    @rule(name=_archived_sets, items=st.none() | _edited_items, new_name=st.none() | _new_names)
+    @precondition(lambda self: self.sets)
+    @rule(name_and_items=_archived_set_and_edited_items, new_name=st.none() | _new_names)
     def change_an_imported_playlist_and_import_again(
-        self, name: SetName, items: list[str] | None, new_name: str | None
+        self, name_and_items: tuple[SetName, list[str] | None], new_name: str | None
     ) -> None:
         """Edit it, rename it or both. Its set stays as it was imported, and nothing is asked about it."""
+        name, items = name_and_items
         if items is not None or new_name is not None:
-            new_items = None if items is None else [_item(item, self.isrcs.get(item)) for item in items]
-            self.change_playlist(name, new_items, new_name)
-            self.changed.add(name)
+            if items is not None:
+                self.playlists[name] = dataclasses.replace(self.playlists[name], items=items, with_isrcs=items)
+            self.change_playlist(name, None if items is None else self.items(self.playlists[name]), new_name)
             self.happened.add("edited or renamed an imported playlist")
         self.import_again(self.playlists[name].provider)
 
     def change_playlist(self, name: SetName, items: list[Item] | None, new_name: str | None) -> None:
         """Give a set's playlist these items, this name or both in the provider. None leaves either as it is."""
         library = self.libraries[self.playlists[name].provider]
-        playlist_id = self.playlist_ids[name]
-        [at] = [at for at, playlist in enumerate(library.listed) if playlist.id == playlist_id]
-        playlist = library.listed[at]
-        library.listed[at] = dataclasses.replace(
+        playlist = self.listed(name)
+        library.listed[library.listed.index(playlist)] = dataclasses.replace(
             playlist, name=new_name or playlist.name, change_marker=f"{playlist.change_marker} changed"
         )
         if items is not None:
-            library.playlist_items[playlist_id] = items
+            library.playlist_items[playlist.id] = items
+
+    def listed(self, name: SetName) -> Playlist:
+        """A set's playlist, as the provider lists it."""
+        listed = self.libraries[self.playlists[name].provider].listed
+        [playlist] = [playlist for playlist in listed if playlist.id == self.playlist_ids[name]]
+        return playlist
 
     @rule(provider=_providers)
     def import_again(self, provider: str) -> None:
         # Once a recording is taken out of a song, by the DJ or a merge, the next import can group those left with others
-        # (#195). And one left for a song twice can be imported once its recordings aren't one song. Until neither can
-        # happen, the import after is checked.
+        # (#195). And one left for a song twice can be imported once its recordings aren't one song. After a restore,
+        # the sets it undid are still to be imported. Once none of these is left, the import after is checked.
         while provider in self.next_import_can_change:
             self.import_from(provider, _LATER)
         sets, songs_apart, left_for_later = self.stored, self.songs_apart, set(self.left_for_later)
+        as_it_was = self.as_it_is()
         dj = _RecordingAnswers(self, provider, _LATER)
 
         summary = import_from_history(self.archive, self.libraries[provider], dj, TODAY)
 
         dj.every_set_is_read()
         self.look()
+        self.it_was_backed_up(as_it_was)
         assert self.stored == sets
         assert self.songs_apart == songs_apart
         assert self.left_for_later.keys() == left_for_later
         self.check_summary(summary, dj)
+        self.check_every_near_miss_was_asked_about(dj)
         assert (summary.grouped, summary.separated, summary.overruled) == ((), (), ())
         # Nothing asked about is one song already, or two the DJ has kept apart, whichever recordings of them are asked.
         for first, second in dj.asked_about:
             assert first.song != second.song
             assert frozenset({first.song, second.song}) not in songs_apart
 
+    @rule(number=_backups)
+    def restore(self, number: int) -> None:
+        chosen, before = self.backed_up[number], self.as_it_is()
+
+        restore(self.archive, chosen.backup)
+
+        self.sets = dict(chosen.of.sets)
+        self.change_markers = dict(chosen.of.change_markers)
+        self.isrc_given = set(chosen.of.isrc_given)
+        self.kept_apart = set(chosen.of.kept_apart)
+        self.confirmed_venues = set(chosen.of.confirmed_venues)
+        self.left_for_later = dict(chosen.of.left_for_later)
+        self.next_import_can_change = set(chosen.of.next_import_can_change)
+        self.look()
+        assert self.contents == chosen.of.contents
+        self.it_was_backed_up(before, by_a_restore=True)
+        for name in self.playlists.keys() - self.sets.keys():
+            self.next_import_can_change.add(self.playlists[name].provider)
+            # Its new name could be odd, or another set's. Example tests cover what's asked then, so the DJ puts the old
+            # one back. Its items stay as they've been edited.
+            if self.listed(name).name != name.playlist_name():
+                self.change_playlist(name, None, name.playlist_name())
+        self.undone_sets = (self.undone_sets | before.sets.keys()) - self.sets.keys()
+        self.undone_answers = (self.undone_answers | before.kept_apart) - self.kept_apart
+        self.happened.add("restored a backup")
+        if chosen.by_a_restore:
+            self.happened.add("restored a backup a restore made")
+        if self.sets.keys() - before.sets.keys():
+            self.happened.add("a restore brought back a set")
+        if self.sets:
+            self.happened.add("restored a backup that holds a set")
+
+    # So the sets and answers a restore undoes often come back.
+    @rule(number=_backups, answers=_any_answers)
+    def restore_and_import_what_it_undid(self, number: int, answers: _Answers) -> None:
+        self.restore(number)
+        for provider in _PROVIDERS:
+            if self.to_import(provider):
+                self.import_from(provider, answers)
+
+    @precondition(lambda self: self.tracks())
     @rule(track=_archived_tracks)
     def ungroup(self, track: str) -> None:
         recording = self.archived[self.recording_of(track)]
         others = [other for other in self.archived.values() if other.song == recording.song and other != recording]
+        before = self.as_it_is()
 
         undone = ungroup(self.archive, recording.id)
 
@@ -462,11 +586,13 @@ class _SetLedger(RuleBasedStateMachine):
         assert undone.was_grouped == bool(others)
         self.kept_apart |= {frozenset({_name(recording), _name(other)}) for other in others}
         if others:
+            self.it_was_backed_up(before)
             self.next_import_can_change |= {*_PROVIDERS}
             self.happened.add("ungrouped a recording from others")
 
     # The next two do what once put a kept-apart pair in one song (#150), as random steps seldom come to it.
 
+    @precondition(lambda self: self.streamed_tracks())
     @rule(track_and_new_set=_archived_streamed_and_new_set, answers=_any_answers)
     def ungroup_a_track_that_then_turns_out_to_be_others(
         self, track_and_new_set: tuple[str, _SetPlaylist], answers: _Answers
@@ -561,7 +687,8 @@ class _SetLedger(RuleBasedStateMachine):
         assert (summary.performed, summary.planned) == (len(dj.imported) - planned, planned)
         archived_before = {name for name in self.sets if self.playlists[name].provider == dj.provider} - dj.imported
         assert summary.already_archived == len(archived_before)
-        assert summary.changed_since_import == len(archived_before & self.changed)
+        changed = [name for name in archived_before if self.listed(name).change_marker != self.change_markers[name]]
+        assert summary.changed_since_import == len(changed)
         assert sorted(summary.to_replace) == self.left_from(dj.provider, "unavailable items")
         assert sorted(summary.songs_twice_for_later) == self.left_from(dj.provider, "a song twice")
         with_unknown_tracks = [name.playlist_name() for name in dj.imported if _UNAVAILABLE in self.sets[name]]
@@ -582,6 +709,20 @@ class _SetLedger(RuleBasedStateMachine):
         overruled = {(pair.first.id, pair.second.id) for pair in summary.overruled}
         for first, second in dj.said_one_song:
             assert (now[first.id].song != now[second.id].song) == ((first.id, second.id) in overruled)
+
+    def check_every_near_miss_was_asked_about(self, dj: _RecordingAnswers) -> None:
+        """Any two recordings asked about before were asked about again, unless they're one song or kept apart now.
+
+        So each answer a restore undid is asked for again.
+        """
+        now = {recording.id: recording.song for recording in self.archived.values()}
+        asked_about = {frozenset({now[first.id], now[second.id]}) for first, second in dj.asked_about}
+        # By the name of each recording's details, as they're what makes two a near-miss.
+        songs = {_name(recording): recording.song for recording in self.archived.values()}
+        for names in self.near_misses:
+            if names <= songs.keys():
+                pair = frozenset(songs[name] for name in names)
+                assert len(pair) == 1 or pair in self.songs_apart or pair in asked_about
 
     def left_from(self, provider: str, why: str) -> list[str]:
         """The names of the provider's set playlists left for later for that reason, in order."""
@@ -616,6 +757,9 @@ class _SetLedger(RuleBasedStateMachine):
             self.happened.add("archived a planned set")
         for why in self.left_for_later.values():
             self.happened.add(f"left a set for later for {why}")
+        if dj.imported & self.undone_sets:
+            self.happened.add("imported a set a restore undid")
+        self.undone_sets -= dj.imported
         if left_before - self.left_for_later.keys():
             self.happened.add("imported a set that was left for later")
         if summary.grouped:
@@ -645,7 +789,7 @@ class _RecordingAnswers(DJ):
         self._can_replace = itertools.cycle(answers.can_replace)
         self._keep_episodes = itertools.cycle(answers.keep_episodes)
         self._songs_twice = itertools.cycle(answers.songs_twice)
-        self._left: dict[SetName, Literal["unavailable items", "a song twice"]] = {}
+        self._left: dict[SetName, _WhyLeft] = {}
         self.left_out: dict[SetName, set[int]] = {name: set() for name in self._to_import.values()}
         """The positions of each set playlist the DJ says are mistakes."""
         self.imported: set[SetName] = set()
@@ -655,7 +799,9 @@ class _RecordingAnswers(DJ):
         """Whether they said yes or no to any, rather than later."""
 
     def confirm_venue_names(self, question: ConfirmVenueNames) -> frozenset[str]:
-        assert {*question.names} <= {name.venue for name in self._to_import.values()}
+        venues = {name.venue for name in self._to_import.values()}
+        assert {*question.names} == venues - self._record.confirmed_venues
+        self._record.confirmed_venues |= venues
         return super().confirm_venue_names(question)
 
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
@@ -704,6 +850,9 @@ class _RecordingAnswers(DJ):
             names = frozenset({_name(pair.first), _name(pair.second)})
             assert frozenset(map(self._record.recording_of, names)) not in already_apart
             self.asked_about.append((pair.first, pair.second))
+            self._record.near_misses.add(names)
+            if names in self._record.undone_answers:
+                self._record.happened.add("asked about two recordings a restore undid keeping apart")
             self.answered_a_near_miss |= answer is not None
             if answer:
                 self.said_one_song.append((pair.first, pair.second))
@@ -730,9 +879,11 @@ class _RecordingAnswers(DJ):
                 self._record.left_for_later[name] = self._left[name]
                 continue
             self._check_everything_was_asked_about(name)
+            assert name.venue in self._record.confirmed_venues
             playlist = self._record.playlists[name]
             kept = [item for at, item in enumerate(playlist.items, start=1) if at not in self.left_out[name]]
             self._record.sets[name] = kept
+            self._record.change_markers[name] = self._record.listed(name).change_marker
             self._record.isrc_given |= {item for item in kept if playlist.has_isrc(item)}
             self._record.left_for_later.pop(name, None)
             self.imported.add(name)
@@ -758,6 +909,12 @@ class _RecordingAnswers(DJ):
 def _empty_archive(migrated_archive: Path) -> None:
     # Hypothesis makes each state machine itself, so it can't be given the archive.
     _SetLedger.empty_archive = migrated_archive
+
+
+def _contents(archive: Archive) -> list[str]:
+    """Every row of every table. Read directly, as no operation shows them all."""
+    with contextlib.closing(sqlite3.connect(f"{archive.path.as_uri()}?mode=ro", uri=True)) as connection:
+        return list(connection.iterdump())
 
 
 def _item(name: str, isrc: str | None) -> Item:
