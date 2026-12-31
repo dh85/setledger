@@ -1,8 +1,8 @@
 # SetLedger
 
-A DJ's archive of performed sets, and a planner for new ones that avoids repeats and keeps sets fresh. Spotify is the first provider. It also turns a playlist into a track list of now-playing lines for display as TextMeshPro rich text.
+A DJ's archive of performed sets, and a planner for new ones that avoids repeats and keeps sets fresh. Apple Music is its provider (ADR 0008). It also turns a playlist into a track list of now-playing lines for display as TextMeshPro rich text.
 
-The track list, a first import of set playlists into the archive, and asking Claude about sets, songs and plays exist in the code so far. The rest is agreed in `docs/setledger-decisions.md` but not yet built.
+The code still reads Spotify until the move to Apple Music is built. The track list, a first import of set playlists into the archive, and asking Claude about sets, songs and plays exist in the code so far. The rest is agreed in `docs/setledger-decisions.md` but not yet built.
 
 ## Language
 
@@ -48,7 +48,7 @@ A playlist name that holds a date but doesn't name a set exactly as `<venue> <YY
 _Avoid_: Near-miss (a near-miss is a question about grouping recordings into songs)
 
 **Corrected name**:
-The name SetLedger gives a set's playlist when the playlist's own name doesn't name the set exactly. It waits to be pushed to the provider until SetLedger can change its playlists.
+The name SetLedger gives a set's playlist when the playlist's own name doesn't name the set exactly. The DJ renames the playlist to match in Apple Music, which doesn't let SetLedger rename one.
 
 **Venue spelling**:
 Another way a set playlist spells a venue's name, such as a typo or a former name like Double D Rock for DD Rock. The DJ says which venue it is, and SetLedger remembers it, so a playlist still carrying it is recognised.
@@ -66,7 +66,7 @@ One specific version of a song, such as the radio edit, the extended mix or a re
 _Avoid_: Version, mix (as names for this concept)
 
 **Preferred recording**:
-The recording of a song the DJ has chosen to use wherever the song appears, so the song looks the same in every set, in SetLedger and in Spotify.
+The recording of a song the DJ has chosen to use wherever the song appears, so the song looks the same in every set.
 _Avoid_: Canonical version, preferred version, main version
 
 **Kept recording**:
@@ -149,13 +149,13 @@ Every performed set, kept as a trusted record of the songs played, in the order 
 _Avoid_: History (as a name for the store)
 
 **Provider**:
-A music service or piece of DJ software that SetLedger keeps sets in step with. Spotify is the first.
+A music service or piece of DJ software that SetLedger gets sets from. Apple Music is the only one.
 _Avoid_: Source, platform, integration
 
 ### Track lists
 
 **Playlist**:
-A Spotify playlist the signed-in user can read, named by its URL, `spotify:playlist:` URI or bare ID.
+A playlist in the DJ's own library at the provider, found by its exact name. Two can have the same name.
 
 **Item**:
 One entry in a playlist, in playlist order: a track, an episode or an unavailable item.
@@ -174,7 +174,7 @@ A podcast episode in a playlist. Episodes are left out of the track list. On imp
 An item Spotify returns with no content, for example because it was removed. Left out of the track list. On import, the DJ is asked whether they'll replace it in Spotify: if so, the set waits for the next import; if not, its position is kept in the archive as an unknown track, and the import reports it.
 
 **Artists**:
-Every named artist credited on a track, in Spotify's order, joined with `, `. A local file's artist can have no name, and is left out.
+Every named artist credited on a track, in the provider's order, joined with `, `. A local file's artist can have no name, and is left out.
 _Avoid_: Main artist, primary artist
 
 **Now-playing line**:

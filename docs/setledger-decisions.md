@@ -159,7 +159,27 @@ Agreed on 2026-12-31 (#207, and #147 for migrations).
 
     An operation also checks the archive's version once it holds it, and is refused if another process has changed that since it was opened. Asking about the archive needs neither a hold nor a backup, unless opening it has to migrate it. Each operation says for itself when to back up, so there's no shared framework, and syncing and preferred recordings follow this when they're built. Each has a test that it's refused while the archive is held.
 
+## Moving to Apple Music
+
+Agreed on 2026-12-31. Where these differ from an earlier item, these hold. A live proof of concept, still to be run, could change items 67 to 71.
+
+66. **Apple Music replaces Spotify as the only provider** (ADR 0008), and its data is kept as Spotify's was (ADR 0009). SetLedger can't rename, reorder or delete Apple Music playlists, or take tracks out of them, so it lists those changes for the DJ to make. Items 6, 9, 10, 13, 14, 23, 32, 47 and 50, and the sync and preferred-recording specs, assume that it can, and are to be redesigned before they're built.
+67. **The first release only reads.** It imports set playlists by the existing rules, in the terminal. The MCP server changes only where its wording names Spotify.
+68. **A recording's Apple ID is its catalogue ID,** with the ISRC the catalogue gives. A library ID is never a recording's identity, because it changes when a song is removed and added again.
+69. **Each user brings their own Apple developer key.** The team ID, the key ID and the path to the private key file come from environment variables. SetLedger signs a developer token for each run and never stores it or copies the key. The user token is kept in SetLedger's private cache folder, readable only by the user. When it expires, a command in the terminal opens the browser to log in again. The MCP server never logs in (item 58).
+70. **One small HTTP module is shared by every adapter that needs one,** and only it imports HTTPX2, used synchronously. It holds what isn't about any one provider: timeouts of 10 seconds, one pooled client for each run, retries, rate limits, checking URLs, network errors, logging, and a transport that tests can replace. Login, paging, reading responses and the messages the DJ sees stay in the adapter.
+    - Tokens go only to the provider's API, over HTTPS. Redirects aren't followed.
+    - Only reads are retried, at most twice, after a lost connection or a 502, 503 or 504.
+    - After a 429 it waits only if asked to for 10 seconds or less. Otherwise the import stops, keeps the sets already stored and says how long to wait. This replaces item 59.
+    - `--verbose` prints a line for each request: its method, path, status, time and retry number. It never shows a token, a header, a query string or a body.
+71. **`now-playing` takes a playlist's exact name.** If two playlists have that name, it says so and stops. The `spotify-playlist` command goes.
+72. **The archive starts afresh from Apple Music.** First, any set that's only in Spotify is copied to Apple Music. Then the DJ moves the old data folder somewhere safe, because an import skips a set that's already archived.
+73. **The change is one spec, in an order that keeps `main` working:** the HTTP module, the Apple Music adapter under the existing contract tests, the commands, then removing Spotify. It comes before importing through Claude, and #52 and #58 close with Spotify's removal.
+74. **SetLedger runs on macOS and Linux only,** WSL included. The code that allows for Windows is removed in an issue of its own.
+
 ## Still open
+
+- After the proof of concept: songs with no catalogue entry, music videos, telling the DJ's own playlists from shared ones, noticing changed playlists, and the test and performance limits.
 
 - What the middle and last slots should aim for: the DJ writes these descriptions before step 7.
 - What the DJ plays from at venues, Spotify or DJ software. Needed for step 8, and it settles the risk ADR 0003 leaves open. Steps 2 to 7 go ahead before it's answered.
