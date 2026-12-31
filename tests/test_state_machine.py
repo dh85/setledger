@@ -554,7 +554,8 @@ class _SetLedger(RuleBasedStateMachine):
         }
         self.kept_apart -= replaced
         if song != song_before:
-            # The file can have been all that kept its old song apart from another.
+            # The file can have been all that kept its old song apart from another, so the next import can group
+            # them (#195). With the fix, only call songs_may_have_changed here.
             self.next_import_can_change |= {*PROVIDERS}
             self.happened.add("linked a local file to another song")
         if replaced:
