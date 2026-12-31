@@ -19,6 +19,7 @@ from generated import (
     ISRCS,
     LENGTHS,
     STREAMED,
+    UNAVAILABLE,
     SetPlaylist,
     as_item,
     set_playlists,
@@ -112,6 +113,8 @@ def _where_isrc_appears(isrc: str, isrcs: dict[str, str], provider: str) -> SetP
 
 def _sets(provider: str, fewest: int = 1) -> st.SearchStrategy[tuple[SetPlaylist, _SetAnswers]]:
     playlists = set_playlists(provider, fewest)
+    # As many again with an unavailable item, or few imports would stop at the question about them.
+    playlists |= playlists.map(lambda playlist: dataclasses.replace(playlist, items=[*playlist.items, UNAVAILABLE]))
     if provider == "fake":
         playlists |= st.just(_DEMO_NIGHT)
     return playlists.flatmap(lambda playlist: st.tuples(st.just(playlist), _set_answers(playlist)))
