@@ -753,6 +753,39 @@ def test_importing_again_leaves_recordings_as_they_are_when_the_local_file_betwe
     assert every_set(archive, TODAY) == before
 
 
+def test_two_recordings_only_a_local_file_kept_apart_are_asked_about_once_a_link_replaces_the_djs_last_answer(
+    archive: Archive,
+) -> None:
+    def link_file_to(title: str) -> int:
+        """Link the local file to that recording's song. Returns the file's recording."""
+        by_title = {recording.title: recording for recording in song_recordings(archive)}
+        link_local_file(archive, by_title["my edit"].id, by_title[title].song)
+        return by_title["my edit"].id
+
+    library = FakeMusicLibrary()
+    radio_edit = dataclasses.replace(made_up_track("Anthem - Radio Edit", "Artist A"), isrc="GBAAA2500001")
+    ballad = made_up_track("Ballad", "Artist A")
+    library.add(
+        set_playlist("DD Rock 2025.01.07"),
+        [made_up_track("Anthem", "Artist A"), radio_edit, ballad, local_file("my edit")],
+    )
+    import_from_history(archive, library, DJ(), TODAY)
+    # The DJ's only answer keeps the file apart from Ballad.
+    ungroup(archive, link_file_to("Ballad"))
+    link_file_to("Anthem")
+    # Ballad turns out to be the radio edit, which leaves Anthem's song, as the file is in it.
+    library.add(set_playlist("DD Rock 2025.01.14"), [dataclasses.replace(ballad, isrc="GBAAA2500001")])
+    import_from_history(archive, library, DJ(), TODAY)
+    # This replaces that answer, so nothing at all is kept apart.
+    link_file_to("Anthem - Radio Edit")
+    dj = DJ()
+
+    summary = import_from_history(archive, library, dj, TODAY)
+
+    assert dj.asked_pairs() == [frozenset({"Anthem", "Anthem - Radio Edit"})]
+    assert summary.grouped == ()
+
+
 def test_an_import_stopped_after_a_merge_and_run_again_gives_the_same_songs(archive: Archive, tmp_path: Path) -> None:
     single, album, radio_edit, remaster = (
         made_up_track(title, "Artist A")

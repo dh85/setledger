@@ -40,8 +40,8 @@ def import_from_history(
     with archive.hold():
         archive.backup()
         plan = plan_import(archive, library, ask)
-        # Recordings archived before songs are grouped as a new one would be. Once the DJ has kept any apart, two that
-        # match can be separate because of their answers, so they're asked about with the near-misses instead.
+        # Recordings archived before songs are grouped as a new one would be. In any other archive, two that match can be
+        # separate because of the DJ's answers, so they're asked about with the near-misses instead.
         grouped = [Grouped(recording, with_recording) for recording, with_recording in archive.group_songs()]
         run = _ImportRun(archive, library, ask, today, plan, grouped)
         for number, (name, playlist) in enumerate(plan.sets, start=1):

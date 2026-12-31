@@ -18,8 +18,8 @@ between two songs may then be shown by another pair of their recordings, but the
 about the same two songs, and their answer is kept the same way."""
 changes = [
     [
-        "earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])",
-        "earlier = by_artists.setdefault(None, [])",
+        "firsts = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])",
+        "firsts = by_artists.setdefault(None, [])",
     ],
     [
         "by_artists.setdefault(frozenset(recording.artists), []).append(recording)",
@@ -32,24 +32,6 @@ changes = [
     [
         "others = plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)",
         "others = plain_recordings(session, RecordingRow.id != recording.id)",
-    ],
-]
-
-[[harmless]]
-reason = """group_songs keeps each recording's song as its groupings change, only so that recordings already one \
-song aren't grouped again. It only finds any to group in an archive from before songs, where each recording starts \
-as its own song. Being one song automatically means the same artists, markers and version-free title, so it holds \
-through a third recording: each recording is compared first with the earliest it's one song with, which is never moved, \
-and is grouped into its song. Every other one it could then be grouped with was moved there too. So with the songs it \
-keeps wrong, both are left with no song, which reads as one song, and the same recordings are grouped."""
-changes = [
-    [
-        "song_of.update(dict.fromkeys(moving, into.song_id))",
-        "song_of.update(dict.fromkeys(moving, None))",
-    ],
-    [
-        "song_of.update(dict.fromkeys(moving, into.song_id))",
-        "song_of.update(dict.fromkeys(moving, ))",
     ],
 ]
 

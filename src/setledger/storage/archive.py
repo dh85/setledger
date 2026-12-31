@@ -134,8 +134,9 @@ class Archive(ArchiveReader):
                 session.rollback()
 
     def group_songs(self) -> list[tuple[domain.Recording, domain.Recording]]:
-        """Group every two songs whose recordings are one song automatically, unless the DJ has kept any recordings
-        apart. Then only the DJ can say whether two songs left separate are one, and near_misses finds them.
+        """Group every two songs whose recordings are one song automatically, in an archive from before songs: one where
+        every recording is its own song and the DJ has kept none apart. In any other, only the DJ can say whether two
+        songs left separate are one, and near_misses finds them.
 
         Each recording grouped into another song, with the recording of that song it was grouped with, by identity.
         """

@@ -8,7 +8,7 @@ import itertools
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, delete, exists, or_, select
+from sqlalchemy import ColumnElement, delete, exists, func, or_, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -52,24 +52,22 @@ type SongChange = GroupedRecording | MergedRecording
 
 
 def group_songs(session: Session) -> list[tuple[domain.Recording, domain.Recording]]:
-    if session.scalar(select(exists().select_from(KeptApartRow))):
+    # Linking a local file can delete the DJ's last answer, so none left doesn't show that none was given. But the file
+    # then shares a song, as no recording from before songs does.
+    recordings_of_one_song = select(RecordingRow.song_id).group_by(RecordingRow.song_id).having(func.count() > 1)
+    if session.scalar(select(or_(exists().select_from(KeptApartRow), recordings_of_one_song.exists()))):
         return []
     grouped: list[tuple[int, int]] = []
-    recordings = plain_recordings(session)
-    # Kept as groupings in this pass change them, so recordings already one song aren't read to be grouped.
-    song_of = {recording.id: recording.song for recording in recordings}
     by_artists: dict[frozenset[int], list[domain.Recording]] = {}
-    for found in recordings:
-        earlier = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])
-        for known in earlier:
-            if song_of[found.id] != song_of[known.id] and domain.same_song_automatically(found, known):
-                # Their songs are as an earlier grouping in this pass left them.
-                row, into = session.get_one(RecordingRow, found.id), session.get_one(RecordingRow, known.id)
-                moving = session.scalars(select(RecordingRow.id).where(RecordingRow.song_id == row.song_id)).all()
-                _group(session, into, row)
-                grouped.extend((moved, known.id) for moved in moving)
-                song_of.update(dict.fromkeys(moving, into.song_id))
-        earlier.append(found)
+    for found in plain_recordings(session):
+        # The first recording of each song so far. The rest are one song automatically with whatever it is.
+        firsts = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])
+        same = next((first for first in firsts if domain.same_song_automatically(found, first)), None)
+        if same is None:
+            firsts.append(found)
+        else:
+            _group(session, session.get_one(RecordingRow, same.id), session.get_one(RecordingRow, found.id))
+            grouped.append((found.id, same.id))
     session.flush()
     return [
         (
