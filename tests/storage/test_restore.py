@@ -58,6 +58,21 @@ def _read_by_another_program(archive: Archive, *, for_seconds: float) -> Generat
             finished.join()
 
 
+def _press_ctrl_c_once_held_back(on_ctrl_c: object, pressed: list[float]) -> None:
+    """Press Ctrl-C soon after a restore starts holding it back, and add when.
+
+    Pressed any sooner, on a slow machine, it could land in a callback where Python discards the KeyboardInterrupt. A
+    restore that never holds it back still gets one, after 5 seconds, so its test fails instead of hanging.
+    """
+    give_up = time.monotonic() + 5
+    while signal.getsignal(signal.SIGINT) is on_ctrl_c and time.monotonic() < give_up:
+        time.sleep(0.01)
+    # Long enough for the restore to find the archive busy and be waiting.
+    time.sleep(0.1)
+    pressed.append(time.monotonic())
+    _thread.interrupt_main()
+
+
 def test_the_backups_are_listed_newest_first_by_when_each_was_made(archive: Archive) -> None:
     folder = archive.path.parent / "backups"
     folder.mkdir()
@@ -293,13 +308,15 @@ def test_ctrl_c_while_a_restore_waits_for_another_program_stops_it_at_once_and_l
     with _read_by_another_program(archive, for_seconds=10):
         # The shortest of three, so a pause of the machine's own doesn't count.
         for _ in range(3):
-            started = time.monotonic()
-            threading.Timer(0.3, _thread.interrupt_main).start()
+            pressed: list[float] = []
+            pressing = threading.Thread(target=_press_ctrl_c_once_held_back, args=(on_ctrl_c, pressed))
+            pressing.start()
             with pytest.raises(KeyboardInterrupt):
                 restore(archive, empty)
-            waits.append(time.monotonic() - started)
+            pressing.join()
+            waits.append(time.monotonic() - pressed[0])
 
-    assert min(waits) < 0.9
+    assert min(waits) < 0.6
     assert _venues(archive) == ["DD Rock"]
     assert signal.getsignal(signal.SIGINT) is on_ctrl_c
 
