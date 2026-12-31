@@ -19,9 +19,10 @@ MUTANTS_TIMEOUT = 480
 # scripts/mutants.py's exit status when another run is going. That run tests the changes, or the next stop does.
 MUTANTS_BUSY = 75
 
-# Files that can't change a mutant's result, as no test reads them. A pull request's mutation run on CI is skipped for the
-# same ones (.github/workflows/mutants.yml), so change both.
+# Files that can't change a mutant's result, as no test reads them. A pull request's mutation run on CI is skipped for
+# the same ones, except that a change to its own workflow, .github/workflows/mutants.yml, runs it. Change both lists.
 EXEMPT_SUFFIXES = {".md", ".yml", ".yaml"}
+EXEMPT_FOLDER = ".claude/hooks/"
 EXEMPT_SCRIPTS = {"scripts/benchmark.py", "scripts/secret_rules.py", "scripts/smoke.py"}
 
 CHECKS = (
@@ -47,7 +48,11 @@ def changed_files(cwd: str, *paths: str) -> list[str]:
 
 
 def can_change_mutants(file: str) -> bool:
-    return Path(file).suffix not in EXEMPT_SUFFIXES and file not in EXEMPT_SCRIPTS
+    return not (
+        Path(file).suffix in EXEMPT_SUFFIXES
+        or file in EXEMPT_SCRIPTS
+        or (file.startswith(EXEMPT_FOLDER) and file.endswith(".py"))
+    )
 
 
 def changed_mutants(cwd: str) -> tuple[int | None, str]:

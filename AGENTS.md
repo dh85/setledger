@@ -60,7 +60,7 @@ There are four mutation runs. All leave out tests marked `generates_sequences` (
 - **After every later commit**, `--pull-request` is the run a PR's CI does. It keeps the last run's results, and retests what `--changed` does and what that left. It also retests the mutants that a changed or removed test caught, every mutant a test file covers when anything else in it changed, such as a helper or an import, and every mutant when `pyproject.toml`, `uv.lock` or a test helper changed.
 - **Every night**, CI runs every mutant on `main`. It also does so after a merge that changes a file that makes the next PR retest every mutant, such as `uv.lock` or `tests/support.py`.
 
-Markdown, YAML, `scripts/benchmark.py`, `scripts/secret_rules.py` and `scripts/smoke.py` can't change a mutant's result, so no mutation run is needed when nothing else changed:
+Markdown, YAML, `.claude/hooks/*.py`, `scripts/benchmark.py`, `scripts/secret_rules.py` and `scripts/smoke.py` can't change a mutant's result, so no mutation run is needed when nothing else changed:
 
 - **Locally**, since the last run that passed. A Markdown commit after a passing run needs no new one, whatever else the PR changes.
 - **On CI**, in the whole PR. A change to `mutants.yml` still runs it there, to try the workflow out.
