@@ -4,7 +4,7 @@ import contextlib
 import re
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -145,9 +145,24 @@ def test_a_backup_that_cannot_be_made_is_a_storage_error_and_nothing_is_imported
     assert every_set(archive, TODAY) == []
 
 
-def test_a_backup_that_fails_part_way_leaves_nothing_in_the_backups_folder(archive: Archive) -> None:
-    archive.close()
-    archive.path.write_text("not a database any more", encoding="utf-8")
+def _spoiled_just_before_its_backup(monkeypatch: pytest.MonkeyPatch, spoil: Callable[[Path], object]) -> None:
+    """The archive is spoiled once an import has started, as one that's spoiled already is refused before its backup."""
+    back_up = Archive.backup
+
+    def spoiled(self: Archive) -> Path:
+        self.close()
+        spoil(self.path)
+        return back_up(self)
+
+    monkeypatch.setattr(Archive, "backup", spoiled)
+
+
+def test_a_backup_that_fails_part_way_leaves_nothing_in_the_backups_folder(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _spoiled_just_before_its_backup(
+        monkeypatch, lambda path: path.write_text("not a database any more", encoding="utf-8")
+    )
 
     with pytest.raises(StorageError, match=re.escape(str(archive.path))):
         import_from_history(archive, _library(), DJ(), TODAY)
@@ -156,11 +171,15 @@ def test_a_backup_that_fails_part_way_leaves_nothing_in_the_backups_folder(archi
     assert list(folder.iterdir()) == []
 
 
-def test_a_backup_that_cannot_read_the_archive_reports_sqlites_reason(archive: Archive) -> None:
-    archive.close()
-    # Something that can't be opened as a database at all, so the backup fails before it writes anything.
-    archive.path.unlink()
-    archive.path.mkdir()
+def test_a_backup_that_cannot_read_the_archive_reports_sqlites_reason(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def replaced_with_a_folder(path: Path) -> None:
+        # Something that can't be opened as a database at all, so the backup fails before it writes anything.
+        path.unlink()
+        path.mkdir()
+
+    _spoiled_just_before_its_backup(monkeypatch, replaced_with_a_folder)
 
     with pytest.raises(StorageError) as raised:
         import_from_history(archive, _library(), DJ(), TODAY)

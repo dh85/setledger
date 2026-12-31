@@ -14,7 +14,7 @@ from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import URL, Connection, Table, create_engine, inspect
 from sqlalchemy.sql.schema import SchemaItem
-from support import archive_from_before_songs, every_set, tables
+from support import archive_at, archive_from_before_songs, every_set, tables
 from support import backups_in as _backups
 
 import setledger
@@ -138,6 +138,22 @@ def test_an_archive_from_a_newer_setledger_is_a_storage_error_and_is_left_alone(
     assert _backups(tmp_path) == []
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("from-a-newer-setledger",)]
+
+
+def test_an_older_archive_that_refers_to_something_it_does_not_hold_is_a_storage_error_naming_it(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "archive.db"
+    archive_at(database, "0004")
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.execute("INSERT INTO sets (id, venue_id, set_date) VALUES (1, 9, '2025-01-07')")
+        connection.commit()
+
+    with pytest.raises(StorageError, match=re.escape(str(database))):
+        open_archive(database)
+
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("0004",)]
 
 
 def test_a_migration_stopped_part_way_leaves_nothing_and_runs_again_next_time(

@@ -1,7 +1,7 @@
 """The archive: its public interface, and opening it."""
 
-from collections.abc import Iterable, Sequence
-from contextlib import AbstractContextManager
+import contextlib
+from collections.abc import Generator, Iterable, Sequence
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -16,7 +16,7 @@ from setledger.storage import names as known_names
 from setledger.storage.backups import Backup
 from setledger.storage.database import StorageError, default_path
 from setledger.storage.hold import hold
-from setledger.storage.migrate import check_restorable, migrate
+from setledger.storage.migrate import at_latest_schema, check_restorable, migrate
 from setledger.storage.reader import ArchiveReader
 from setledger.storage.sets import StoredSet
 
@@ -24,17 +24,17 @@ from setledger.storage.sets import StoredSet
 def open_archive(path: Path | None = None) -> Archive:
     """The archive at the path, by default in the user's data folder, migrated to the latest schema.
 
-    An existing archive is backed up before it's migrated.
+    An existing archive is backed up before it's migrated. While something else is changing the archive, one that needs
+    migrating waits a few seconds for that to end, and then it's refused with ArchiveInUse.
     """
     if path is None:
         try:
             path = default_path()
         except OSError as error:
             raise StorageError(f"could not make the archive's folder {error.filename}: {error.strerror}") from error
-    existed = path.exists()
     archive = Archive(path)
     try:
-        migrate(path, existed=existed)
+        migrate(path)
     except DatabaseError as error:
         archive.close()
         raise StorageError(f"could not open the archive {path}: {error.orig}") from error
@@ -60,14 +60,28 @@ class Archive(ArchiveReader):
     def close(self) -> None:
         self.engine.dispose()
 
-    def hold(self) -> AbstractContextManager[None]:
+    @contextlib.contextmanager
+    def hold(self) -> Generator[None]:
         """Hold the archive while an operation changes it: until then, a second hold on it, in this process or another,
         is refused at once with ArchiveInUse. Reading the archive needs no hold.
 
         Every operation that changes the archive holds it throughout, and backs it up before its first change (item 65 of
-        docs/setledger-decisions.md). Migrating it, as opening it can, doesn't hold it yet (#147).
+        docs/setledger-decisions.md). Opening the archive holds it too, if it needs migrating.
+
+        An archive that's no longer at the latest schema is refused with a StorageError. Another process can migrate it,
+        or restore an older backup, after it's opened and before it's held, such as while the DJ answers a prompt.
         """
-        return hold(self.path)
+        with hold(self.path):
+            try:
+                changed = not at_latest_schema(self.engine)
+            except DatabaseError as error:
+                raise StorageError(f"could not use the archive {self.path}: {error.orig}") from error
+            if changed:
+                raise StorageError(
+                    "the archive was changed to another version of SetLedger's while this was waiting, "
+                    "so nothing was changed: run it again"
+                )
+            yield
 
     def backup(self) -> Path:
         """Copy the archive, with SQLite's backup function, into the backups folder beside it.

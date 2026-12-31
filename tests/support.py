@@ -557,3 +557,38 @@ def import_that_never_finishes(database: str) -> None:
     library.add(second, [made_up_track("Unread Song", "Artist D")])
     with open_archive(Path(database)) as archive:
         import_from_history(archive, library, DJ(), TODAY)
+
+
+def opened_by_two_processes_at_once(database: Path) -> list[str]:
+    """How many sets each of two processes finds, opening the archive at the same moment."""
+    script = "import sys, support; support.open_when_told(sys.argv[1])"
+    with contextlib.ExitStack() as stack:
+        both = [
+            stack.enter_context(
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(database)],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    env=os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)},
+                )
+            )
+            for _ in range(2)
+        ]
+        # Each has started and imported everything, so neither gets ahead of the other.
+        for process in both:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "ready\n"
+        for process in both:
+            assert process.stdin is not None
+            process.stdin.write("open\n")
+            process.stdin.flush()
+        return [process.communicate()[0].strip() for process in both]
+
+
+def open_when_told(database: str) -> None:
+    """What opened_by_two_processes_at_once runs in each. It says how many sets it found."""
+    print("ready", flush=True)
+    sys.stdin.readline()
+    with open_archive(Path(database)) as archive:
+        print(f"{len(every_set(archive, TODAY))} sets")

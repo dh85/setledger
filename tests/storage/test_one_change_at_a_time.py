@@ -1,9 +1,12 @@
 """Only one operation changes an archive at a time, whichever process starts it."""
 
+import _thread
 import contextlib
 import re
 import sqlite3
+import threading
 import time
+from collections.abc import Generator
 from pathlib import Path
 
 import pytest
@@ -12,10 +15,13 @@ from support import (
     TODAY,
     FakeMusicLibrary,
     anthem_and_its_radio_edit,
+    archive_from_before_songs,
+    backups_in,
     every_set,
     import_running_in_another_process,
     local_file,
     made_up_track,
+    opened_by_two_processes_at_once,
     set_playlist,
     song_recordings,
 )
@@ -158,6 +164,103 @@ def test_the_archive_can_be_changed_again_once_an_import_has_failed(archive: Arc
     [grouped] = import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY).grouped
 
     assert ungroup(archive, grouped.recording.id).was_grouped
+
+
+@contextlib.contextmanager
+def _held(database: Path) -> Generator[sqlite3.Connection]:
+    """Something else is changing the archive, which may be at an older version, until the connection is closed."""
+    lock = database.with_name(f"{database.name}.lock")
+    # Any thread may close it, so a timer can.
+    with contextlib.closing(sqlite3.connect(lock, check_same_thread=False)) as holding:
+        holding.execute("BEGIN IMMEDIATE")
+        yield holding
+
+
+def test_opening_an_archive_that_needs_migrating_is_refused_while_something_else_changes_it(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    archive_from_before_songs(database)
+    before = database.read_bytes()
+
+    with _held(database), pytest.raises(ArchiveInUse):
+        open_archive(database)
+
+    assert database.read_bytes() == before
+    assert backups_in(tmp_path) == []
+
+
+def test_an_up_to_date_archive_is_opened_at_once_while_something_else_changes_it(new_archive: Path) -> None:
+    with _held(new_archive), open_archive(new_archive) as archive:
+        assert every_set(archive, TODAY) == []
+
+
+def test_opening_an_archive_that_needs_migrating_waits_for_a_change_about_to_finish(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    archive_from_before_songs(database)
+
+    with _held(database) as holding:
+        finished = threading.Timer(0.5, holding.close)
+        finished.start()
+        try:
+            with open_archive(database) as archive:
+                assert len(every_set(archive, TODAY)) == 1
+        finally:
+            finished.join()
+
+
+def test_ctrl_c_while_opening_an_archive_waits_for_something_else_stops_it_at_once(tmp_path: Path) -> None:
+    database = tmp_path / "archive.db"
+    archive_from_before_songs(database)
+    waits: list[float] = []
+
+    with _held(database):
+        # The shortest of three, so a pause of the machine's own doesn't count.
+        for _ in range(3):
+            started = time.monotonic()
+            threading.Timer(0.3, _thread.interrupt_main).start()
+            with pytest.raises(KeyboardInterrupt):
+                open_archive(database)
+            waits.append(time.monotonic() - started)
+
+    assert min(waits) < 0.9
+
+
+def test_two_processes_opening_a_new_archive_at_once_both_succeed(tmp_path: Path) -> None:
+    assert opened_by_two_processes_at_once(tmp_path / "archive.db") == ["0 sets", "0 sets"]
+
+    assert backups_in(tmp_path) == []
+
+
+def test_two_processes_opening_an_archive_that_needs_migrating_at_once_both_succeed_and_back_it_up_once(
+    tmp_path: Path,
+) -> None:
+    archive_from_before_songs(tmp_path / "archive.db")
+
+    assert opened_by_two_processes_at_once(tmp_path / "archive.db") == ["1 sets", "1 sets"]
+
+    assert len(backups_in(tmp_path)) == 1
+
+
+def test_an_ungrouping_is_refused_and_changes_nothing_once_the_archive_is_at_another_version(archive: Archive) -> None:
+    [grouped] = import_from_history(archive, anthem_and_its_radio_edit(), DJ(), TODAY).grouped
+    # As when a newer SetLedger opened the archive while the DJ was deciding.
+    with contextlib.closing(sqlite3.connect(archive.path)) as connection:
+        connection.execute("UPDATE alembic_version SET version_num = 'from-a-newer-setledger'")
+        connection.commit()
+    before, made = archive.path.read_bytes(), backups(archive)
+
+    with pytest.raises(StorageError, match="another version"):
+        ungroup(archive, grouped.recording.id)
+
+    assert archive.path.read_bytes() == before
+    assert backups(archive) == made
+
+
+def test_an_archive_that_cannot_be_read_once_it_is_held_is_a_storage_error_naming_it(archive: Archive) -> None:
+    archive.close()
+    archive.path.write_text("not a database any more", encoding="utf-8")
+
+    with pytest.raises(StorageError, match=re.escape(str(archive.path))):
+        import_from_history(archive, FakeMusicLibrary(), DJ(), TODAY)
 
 
 def _lock_file(archive: Archive) -> Path:
