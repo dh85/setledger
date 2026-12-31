@@ -26,7 +26,7 @@ from generated import (
     track_name,
     tracks_from,
 )
-from hypothesis import assume, event, given, settings
+from hypothesis import event, given, settings
 from hypothesis import strategies as st
 from support import DJ, TODAY, FakeMusicLibrary, every_set, set_playlist, song_recordings
 
@@ -211,8 +211,8 @@ class _History:
         return import_from_history(archive, library, _AnswersAlike(answers, self.songs, places), TODAY)
 
 
-# Each case opens two archives and runs up to six imports, so there are fewer than usual.
-@settings(max_examples=30, deadline=None)
+# Each case stops an import at up to seven places, each in an archive of its own, so there are fewer than usual.
+@settings(max_examples=14, deadline=None)
 @given(
     data=st.data(),
     isrcs=st.fixed_dictionaries({name: st.sampled_from(ISRCS) for name in STREAMED}),
@@ -247,41 +247,45 @@ def test_an_import_stopped_part_way_and_run_again_gives_the_same_archive(
 
     # Hypothesis runs every case in one test, so each needs a folder of its own.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        paths = Path(folder) / "never stopped.db", Path(folder) / "stopped.db"
-        shutil.copyfile(migrated_archive, paths[0])
-        with open_archive(paths[0]) as archive:
+        path, before = Path(folder) / "archive.db", Path(folder) / "before.db"
+        shutil.copyfile(migrated_archive, path)
+        with open_archive(path) as archive:
             for at, (playlist, _) in enumerate(earlier, start=1):
                 _History(dict(named[:at]), isrcs, songs).import_into(archive, playlist.provider, _Places())
                 if data.draw(st.sampled_from([True, True, False]), label="ungroups or links"):
                     _ungroup_or_link(archive, data)
             start = _held(archive)
-        shutil.copyfile(*paths)
+        shutil.copyfile(path, before)
 
-        with open_archive(paths[0]) as never_stopped, open_archive(paths[1]) as stopped:
+        with open_archive(path) as never_stopped:
             places = _Places()
             summary = now.import_into(never_stopped, provider, places)
-            place = data.draw(st.sampled_from(sorted(set(places.passed))), label="stopped when")
-            at = data.draw(
-                st.sampled_from([at for at, passed in enumerate(places.passed) if passed == place]), label="at"
-            )
+            expected = _held(never_stopped)
+        _note_what_happened(start, summary)
 
-            with pytest.raises(_Stopped):
-                now.import_into(stopped, provider, _Places(stop_at=at))
-            if summary.separated:
-                # A merge can leave two recordings not kept apart, which any import then groups before it does anything
-                # else (#195). The other archive's next import would, but by then it's asked about near-misses, so they
-                # can differ for good. Remove this with the fix.
-                assume(not import_from_history(stopped, FakeMusicLibrary(), DJ(), TODAY).grouped)
-            now.import_into(stopped, provider, _Places())
+        # Once at each kind of place it came to, as some are rare.
+        for number, place in enumerate(sorted(set(places.passed))):
+            positions = [at for at, passed in enumerate(places.passed) if passed == place]
+            stop_at = data.draw(st.sampled_from(positions), label=f"stopped {place}, at")
+            stopped_path = Path(folder) / f"stopped-{number}.db"
+            shutil.copyfile(before, stopped_path)
+            with open_archive(stopped_path) as stopped:
+                with pytest.raises(_Stopped):
+                    now.import_into(stopped, provider, _Places(stop_at))
+                if summary.separated and import_from_history(stopped, FakeMusicLibrary(), DJ(), TODAY).grouped:
+                    # A merge can leave two recordings not kept apart, which any import then groups before it does
+                    # anything else (#195). The other archive's next import would, but by then it's asked about
+                    # near-misses, so they can differ for good. Remove this with the fix.
+                    event("left out for #195")
+                    continue
+                now.import_into(stopped, provider, _Places())
+                event(f"stopped {place}")
+                assert _held(stopped) == expected
 
-            _note_what_happened(place, start, summary)
-            assert _held(stopped) == _held(never_stopped)
 
-
-def _note_what_happened(place: str, start: _Held, summary: ImportSummary) -> None:
+def _note_what_happened(start: _Held, summary: ImportSummary) -> None:
     """What the case reached, for --hypothesis-show-statistics."""
     reached = {
-        f"stopped {place}": True,
         "started with sets": start.sets,
         "started with groupings": any(len(song) > 1 for song in start.songs),
         "started with recordings kept apart": start.kept_apart,
