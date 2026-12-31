@@ -148,15 +148,19 @@ def ungroup(session: Session, recording: int) -> tuple[domain.Recording, bool]:
     return as_recording(found), bool(others)
 
 
-def link_local_file(session: Session, recording: int, song: int) -> None:
+def is_linked(session: Session, recording: int, song: int) -> bool:
     found = session.get(RecordingRow, recording)
     if found is None:
         raise RecordingNotFound(f"the archive holds no recording {recording}")
     if not found.local:
         raise ValueError(f"recording {recording}, {found.title!r}, isn't a local file")
-    linked = session.get(SongRow, song)
-    if linked is None:
+    if session.get(SongRow, song) is None:
         raise SongNotFound(f"the archive holds no song {song}")
+    return found.song_id == song
+
+
+def link_local_file(session: Session, recording: int, song: int) -> None:
+    found = session.get_one(RecordingRow, recording)
     # The link is the DJ's newer answer about the file and that song's recordings.
     of_the_song = select(RecordingRow.id).where(RecordingRow.song_id == song, RecordingRow.id != recording)
     session.execute(
@@ -166,7 +170,7 @@ def link_local_file(session: Session, recording: int, song: int) -> None:
         )
     )
     alone = found.song
-    found.song = linked
+    found.song = session.get_one(SongRow, song)
     _drop_if_empty(session, alone)
 
 

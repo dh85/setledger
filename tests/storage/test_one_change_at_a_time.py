@@ -1,4 +1,4 @@
-"""Only one import, ungrouping or restore runs on an archive at a time, whichever process starts it."""
+"""Only one operation changes an archive at a time, whichever process starts it."""
 
 import contextlib
 import re
@@ -14,12 +14,21 @@ from support import (
     anthem_and_its_radio_edit,
     every_set,
     import_running_in_another_process,
+    local_file,
     made_up_track,
     set_playlist,
+    song_recordings,
 )
 
 from setledger.music_library import Item, SourceError
-from setledger.operations import backups, import_from_history, recordings_of_its_song, restore, ungroup
+from setledger.operations import (
+    backups,
+    import_from_history,
+    link_local_file,
+    recordings_of_its_song,
+    restore,
+    ungroup,
+)
 from setledger.storage import Archive, ArchiveInUse, StorageError, open_archive
 
 
@@ -60,6 +69,23 @@ def test_an_ungrouping_is_refused_while_an_import_runs_and_changes_nothing(archi
 
     assert recordings_of_its_song(archive, grouped.recording.id)[1] != []
     assert len(_backups(archive)) == backups
+
+
+def test_linking_a_local_file_is_refused_while_an_import_runs_and_changes_nothing(archive: Archive) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2025.01.07"), [made_up_track("Anthem", "Artist A"), local_file("my edit")])
+    import_from_history(archive, library, DJ(), TODAY)
+    anthem, file = song_recordings(archive)
+    # An answer that linking them again would replace.
+    link_local_file(archive, file.id, anthem.song)
+    ungroup(archive, file.id)
+    before, made = archive.path.read_bytes(), backups(archive)
+
+    with archive.hold(), pytest.raises(ArchiveInUse):
+        link_local_file(archive, file.id, anthem.song)
+
+    assert archive.path.read_bytes() == before
+    assert backups(archive) == made
 
 
 def test_a_restore_is_refused_while_an_import_runs_and_changes_nothing(archive: Archive) -> None:

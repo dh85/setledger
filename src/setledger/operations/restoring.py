@@ -12,8 +12,8 @@ def restore(archive: Archive, backup: Backup) -> None:
     """Put a backup back as the archive, undoing everything since it was made.
 
     The archive as it was is backed up first, so a restore can be undone too. A backup that can't be restored is refused
-    with a StorageError, and the archive is unchanged. While an import, an ungrouping or another restore runs on the
-    archive, it's refused with ArchiveInUse.
+    with a StorageError, and the archive is unchanged. While something else is changing the archive, it's
+    refused with ArchiveInUse.
     """
     with archive.hold():
         archive.restore(backup)

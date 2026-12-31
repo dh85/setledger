@@ -402,6 +402,8 @@ def test_only_a_local_file_can_be_linked_to_a_song(archive: Archive) -> None:
         link_local_file(archive, demo.id, anthem.song)
 
     assert song_recordings(archive)[1].song == demo.song
+    # Only the import's.
+    assert len(backups(archive)) == 1
 
 
 def test_a_local_file_cannot_be_linked_to_a_song_the_archive_does_not_hold(archive: Archive) -> None:
@@ -412,6 +414,8 @@ def test_a_local_file_cannot_be_linked_to_a_song_the_archive_does_not_hold(archi
         link_local_file(archive, local.id, 99)
     with pytest.raises(RecordingNotFound, match="98"):
         link_local_file(archive, 98, local.song)
+    # Only the import's.
+    assert len(backups(archive)) == 1
 
 
 def test_recordings_archived_before_songs_are_grouped_automatically_at_the_next_import(tmp_path: Path) -> None:
@@ -659,6 +663,30 @@ def test_undoing_a_recording_that_is_its_own_song_makes_no_backup(archive: Archi
     ungroup(archive, song_recordings(archive)[0].id)
 
     assert len(backups(archive)) == 1
+
+
+def test_linking_a_local_file_backs_up_the_archive_first(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_a_local_file(), DJ(), TODAY)
+    before = every_set(archive, TODAY)
+    anthem, local = song_recordings(archive)
+
+    link_local_file(archive, local.id, anthem.song)
+
+    _, newest = backups(archive)
+    with open_archive(newest) as backup:
+        assert every_set(backup, TODAY) == before
+
+
+def test_linking_a_local_file_to_the_song_it_is_in_makes_no_backup(archive: Archive) -> None:
+    import_from_history(archive, _anthem_and_a_local_file(), DJ(), TODAY)
+    anthem, local = song_recordings(archive)
+    link_local_file(archive, local.id, anthem.song)
+    made, before = backups(archive), every_set(archive, TODAY)
+
+    link_local_file(archive, local.id, anthem.song)
+
+    assert backups(archive) == made
+    assert every_set(archive, TODAY) == before
 
 
 def test_near_misses_all_said_to_be_one_song_are_none_of_them_overruled(archive: Archive) -> None:

@@ -857,6 +857,6 @@ def test_error_message_for_an_import_while_another_runs(capsys: pytest.CaptureFi
         main(["import"], library=FakeMusicLibrary())
 
     assert capsys.readouterr().err == (
-        "setledger import: error: another import, ungrouping or restore is changing the archive, so nothing was changed: "
+        "setledger import: error: something else is changing the archive, so nothing was changed: "
         "try again when it has finished\n"
     )
