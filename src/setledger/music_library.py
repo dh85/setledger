@@ -10,12 +10,13 @@ class Playlist:
 
     id: str
     name: str
-    owner: str
-    """The provider's ID for the user who owns the playlist."""
     owned: bool
-    """Whether the DJ owns it, rather than only following it."""
-    change_marker: str
-    """Changes whenever the playlist does, so an unchanged marker means an unchanged playlist."""
+    """Whether it's the DJ's own, rather than one they only follow."""
+    change_marker: str | None
+    """Changes whenever the playlist does, so an unchanged marker means an unchanged playlist.
+
+    None when it's unknown. It's never empty.
+    """
 
 
 @dataclass(frozen=True)

@@ -131,9 +131,8 @@ def _playlist(raw: object, user: str) -> Playlist:
     return Playlist(
         id=identifier,
         name=_string(raw, "name", "name"),
-        owner=owner,
         owned=owner == user,
-        change_marker=_string(raw, "snapshot_id", "snapshot_id"),
+        change_marker=_detail(raw, "snapshot_id", "snapshot_id") or None,
     )
 
 

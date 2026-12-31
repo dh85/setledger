@@ -70,8 +70,11 @@ class ArchiveReader:
         with self._session() as session:
             return known_names.odd_name_answers(session, provider)
 
-    def playlist_change_markers(self, provider: str) -> dict[str, str]:
-        """Each archived set's playlist, by the provider's ID, with its change marker when it was last read."""
+    def playlist_change_markers(self, provider: str) -> dict[str, str | None]:
+        """Each archived set's playlist, by the provider's ID, with its change marker when it was last read.
+
+        None when it was unknown.
+        """
         with self._session() as session:
             return sets.playlist_change_markers(session, provider)
 

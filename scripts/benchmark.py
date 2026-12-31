@@ -188,7 +188,7 @@ class MadeUpLibrary:
     def _add(self, rng: random.Random, set_date: date, items: list[Track] | list[Item]) -> None:
         theme = rng.choice(("Xmas", "Halloween", "Summer")) if rng.random() < 0.1 else None
         name = SetName(f"Venue {rng.randrange(VENUES) + 1}", set_date, theme).playlist_name()
-        playlist = Playlist(id=f"playlist-{name}", name=name, owner="dj", owned=True, change_marker="1")
+        playlist = Playlist(id=f"playlist-{name}", name=name, owned=True, change_marker="1")
         self._playlists.append(playlist)
         self._items[playlist.id] = list(items)
 

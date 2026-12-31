@@ -87,7 +87,7 @@ class FakeSpotify:
         *,
         name: str = "A playlist",
         owner: str | None = None,
-        snapshot: str = "snapshot1",
+        snapshot: str | None = "snapshot1",
     ) -> None:
         """Give the user a playlist, owned by them unless another owner is named. A None item is an unavailable item."""
         self.playlists[playlist_id] = list(items)

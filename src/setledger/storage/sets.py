@@ -34,11 +34,11 @@ def has_set(session: Session, name: SetName) -> bool:
     return found is not None
 
 
-def playlist_change_markers(session: Session, provider: str) -> dict[str, str]:
+def playlist_change_markers(session: Session, provider: str) -> dict[str, str | None]:
     rows = session.execute(
         select(PlaylistRow.provider_id, PlaylistRow.change_marker).where(PlaylistRow.provider == provider)
     )
-    return dict(rows.all())
+    return {provider_id: marker or None for provider_id, marker in rows}
 
 
 def add_set(
@@ -56,7 +56,7 @@ def add_set(
             provider=provider,
             provider_id=playlist.id,
             name=playlist.name,
-            change_marker=playlist.change_marker,
+            change_marker=playlist.change_marker or "",
             name_to_push=corrected,
         )
     ]

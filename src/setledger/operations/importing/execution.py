@@ -146,7 +146,7 @@ class _ImportRun:
             planned=statuses.count(Status.PLANNED),
             already_archived=sum(playlist.id in plan.archived for playlist in plan.owned),
             changed_since_import=sum(
-                playlist.id in plan.archived and plan.archived[playlist.id] != playlist.change_marker
+                playlist.id in plan.archived and _changed(plan.archived[playlist.id], playlist.change_marker)
                 for playlist in plan.owned
             ),
             unconfirmed_venue=_names(plan.unconfirmed_venue),
@@ -262,6 +262,11 @@ def _mistaken_repeats(
             )
         mistakes |= answer
     return mistakes
+
+
+def _changed(marker_at_import: str | None, marker_now: str | None) -> bool:
+    """Whether a playlist is known to have changed since its import. An unknown change marker says nothing about that."""
+    return marker_at_import is not None and marker_now is not None and marker_at_import != marker_now
 
 
 def _names(playlists: list[Playlist]) -> tuple[str, ...]:
