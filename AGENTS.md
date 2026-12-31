@@ -24,7 +24,7 @@ GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging 
 
 ## Checks
 
-CI runs all of these, and `main` requires them, though on a pull request its mutation run is the `--pull-request` one below, and the mutation script's tests run only when they're needed. CI tests only Linux and Windows, so run them on a Mac before opening one and after every later commit, with `--pull-request` for the mutation run after a later commit: those runs are the only macOS check.
+CI runs all of these, and `main` requires them, though on a pull request its mutation run is the `--pull-request` one below, and the mutation script's tests run only when they're needed. CI tests only Linux, so run them on a Mac before opening one and after every later commit, with `--pull-request` for the mutation run after a later commit: those runs are the only macOS check. Nothing tests Windows, but keep the code and tests that allow for it.
 
 ```sh
 uv run ruff check && uv run ruff format --check
