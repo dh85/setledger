@@ -58,6 +58,35 @@ def _read_by_another_program(archive: Archive, *, for_seconds: float) -> Generat
             finished.join()
 
 
+@contextlib.contextmanager
+def _ctrl_c_pressed_once_held_back() -> Generator[list[float]]:
+    """Press Ctrl-C soon after a restore starts holding it back, and add when to the list.
+
+    Pressed any sooner, on a slow machine, it could land in a callback where Python discards the KeyboardInterrupt. If
+    the restore ends first, it's never pressed, as it would stop another test.
+    """
+    on_ctrl_c = signal.getsignal(signal.SIGINT)
+    ended = threading.Event()
+    pressed: list[float] = []
+
+    def press() -> None:
+        while signal.getsignal(signal.SIGINT) is on_ctrl_c:
+            if ended.wait(0.01):
+                return
+        # Long enough for the restore to find the archive busy and be waiting.
+        if not ended.wait(0.1):
+            pressed.append(time.monotonic())
+            _thread.interrupt_main()
+
+    pressing = threading.Thread(target=press)
+    pressing.start()
+    try:
+        yield pressed
+    finally:
+        ended.set()
+        pressing.join()
+
+
 def test_the_backups_are_listed_newest_first_by_when_each_was_made(archive: Archive) -> None:
     folder = archive.path.parent / "backups"
     folder.mkdir()
@@ -293,13 +322,11 @@ def test_ctrl_c_while_a_restore_waits_for_another_program_stops_it_at_once_and_l
     with _read_by_another_program(archive, for_seconds=10):
         # The shortest of three, so a pause of the machine's own doesn't count.
         for _ in range(3):
-            started = time.monotonic()
-            threading.Timer(0.3, _thread.interrupt_main).start()
-            with pytest.raises(KeyboardInterrupt):
+            with _ctrl_c_pressed_once_held_back() as pressed, pytest.raises(KeyboardInterrupt):
                 restore(archive, empty)
-            waits.append(time.monotonic() - started)
+            waits.append(time.monotonic() - pressed[0])
 
-    assert min(waits) < 0.9
+    assert min(waits) < 0.6
     assert _venues(archive) == ["DD Rock"]
     assert signal.getsignal(signal.SIGINT) is on_ctrl_c
 
