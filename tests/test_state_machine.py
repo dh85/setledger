@@ -537,6 +537,7 @@ class _SetLedger(RuleBasedStateMachine):
     def link_local_file(self, file: str, to_the_song_of: str) -> None:
         song, song_before = self.archived[self.recording_of(to_the_song_of)].song, self.archived[file].song
         of_the_song = {name for name, found in self.archived.items() if found.song == song and name != file}
+        before = self.as_it_is()
 
         link_local_file(self.archive, self.archived[file].id, song)
 
@@ -550,6 +551,7 @@ class _SetLedger(RuleBasedStateMachine):
         }
         self.kept_apart -= replaced
         if song != song_before:
+            self.it_was_backed_up(before)
             self.songs_may_have_changed()
             self.happened.add("linked a local file to another song")
         if replaced:

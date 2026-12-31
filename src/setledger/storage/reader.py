@@ -95,6 +95,15 @@ class ArchiveReader:
         with self._session() as session:
             return catalogue.recordings_of_its_song(session, recording)
 
+    def is_linked(self, recording: int, song: int) -> bool:
+        """Whether a local file is a recording of the song already, so linking it to the song would change nothing.
+
+        A recording that isn't a local file is refused with a ValueError, and one the archive doesn't hold with
+        RecordingNotFound. A song the archive doesn't hold is refused with SongNotFound.
+        """
+        with self._session() as session:
+            return catalogue.is_linked(session, recording, song)
+
     def corrected_names(self) -> list[tuple[str, str]]:
         """Each playlist whose name SetLedger has corrected, by its name, with the name waiting to be given to it."""
         with self._session() as session:

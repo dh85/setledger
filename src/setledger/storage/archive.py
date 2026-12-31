@@ -63,6 +63,9 @@ class Archive(ArchiveReader):
     def hold(self) -> AbstractContextManager[None]:
         """Hold the archive while an operation changes it: until then, a second hold on it, in this process or another,
         is refused at once with ArchiveInUse. Reading the archive needs no hold.
+
+        Every operation that changes the archive holds it throughout, and backs it up before its first change (item 65 of
+        docs/setledger-decisions.md). Migrating it, as opening it can, doesn't hold it yet (#147).
         """
         return hold(self.path)
 
@@ -163,6 +166,9 @@ class Archive(ArchiveReader):
             return catalogue.ungroup(session, recording)
 
     def link_local_file(self, recording: int, song: int) -> None:
-        """Make a local file a recording of the song, and no longer kept apart from the song's other recordings."""
+        """Make a local file a recording of the song, and no longer kept apart from the song's other recordings.
+
+        The recording must be a local file and the song one the archive holds, as is_linked checks.
+        """
         with self._session() as session, session.begin():
             catalogue.link_local_file(session, recording, song)

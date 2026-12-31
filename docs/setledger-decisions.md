@@ -148,6 +148,17 @@ Agreed on 2026-12-29 while grilling #111. These change items 7, 12, 15, 36, 41 a
 63. **Each sync ticket (#75 to #78) adds its part to the sync tool,** under items 51 to 60. Renaming a venue and deleting a set through Claude also show what will change and need the DJ's approval.
 64. **This comes next in the order of work (item 44):** #52 and #58, then importing through Claude, then the rest of the query tools (#71) and the rules. The query tools were then built first, as nothing in them waits for the others.
 
+## Changing the archive
+
+Agreed on 2026-12-31 (#207, and #147 for migrations).
+
+65. **Only one operation changes the archive at a time, and it can always be undone.** Every operation that changes the archive holds it throughout. While one does, any other is refused at once and changes nothing. Each backs the archive up first:
+    - an import from the terminal and a restore, always. An import through Claude follows item 60;
+    - undoing a grouping and linking a local file, only when that will change something;
+    - migrating an archive, before the migration. It doesn't hold the archive until #147 is done.
+
+    Asking about the archive needs neither. Each operation says for itself when to back up, so there's no shared framework, and syncing and preferred recordings follow this when they're built. Each has a test that it's refused while the archive is held.
+
 ## Still open
 
 - What the middle and last slots should aim for: the DJ writes these descriptions before step 7.

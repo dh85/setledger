@@ -38,8 +38,7 @@ def _locked(lock: Path) -> sqlite3.Connection:
     except sqlite3.Error as error:
         if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
             raise ArchiveInUse(
-                "another import, ungrouping or restore is changing the archive, so nothing was changed: "
-                "try again when it has finished"
+                "something else is changing the archive, so nothing was changed: try again when it has finished"
             ) from error
         raise StorageError(f"could not lock the archive with {lock}: {error}") from error
     return connection
