@@ -1,9 +1,9 @@
 name: Mutation tests
 
 # A pull request retests only what it changed, starting from main's last full run (#108), or nothing when it changes
-# only Markdown, YAML, scripts/benchmark.py, scripts/secret_rules.py and scripts/smoke.py (#114, #175, #179, #181). The
-# nightly full run on main catches what that can miss, such as a change to one function that lets another function's
-# mutant survive.
+# only Markdown, YAML, the Claude Code hooks, scripts/benchmark.py, scripts/secret_rules.py and scripts/smoke.py (#114,
+# #175, #179, #181, #201). The nightly full run on main catches what that can miss, such as a change to one function that
+# lets another function's mutant survive.
 # While it fails, pull requests start from the last full run that passed, so they retest more until main is fixed. GitHub
 # reports a failed scheduled run to whoever last changed the schedule, and turns the schedule off after 60 days in
 # which nothing happens in the repository.
@@ -48,16 +48,17 @@ jobs:
           persist-credentials: false
           # The merge of the pull request into main, and its parents, to compare it with main.
           fetch-depth: 2
-      # The job still runs and passes, since main requires its check. No test reads Markdown, YAML or the benchmark,
-      # secret rules and smoke scripts, but a change to this workflow runs it, to try the change out. A renamed file
-      # counts under its old name too, and whatever isn't recognised is tested.
+      # The job still runs and passes, since main requires its check. No test reads Markdown, YAML, the hooks or the
+      # benchmark, secret rules and smoke scripts, but a change to this workflow runs it, to try the change out. A renamed file
+      # counts under its old name too, and whatever isn't recognised is tested. The Stop hook has the same list, in
+      # .claude/hooks/check.py.
       - id: changes
         if: github.event_name == 'pull_request'
         run: |
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           if [ -n "$changed" ] && ! grep -qE '^\.github/workflows/mutants\.yml$' <<< "$changed" \
-            && ! grep -qvE '(\.(md|ya?ml)|^scripts/(benchmark|secret_rules|smoke)\.py)$' <<< "$changed"; then
-            echo "Only Markdown, YAML or scripts that no test reads changed, so no mutant needs retesting."
+            && ! grep -qvE '(\.(md|ya?ml)|^(\.claude/hooks/.+|scripts/(benchmark|secret_rules|smoke))\.py)$' <<< "$changed"; then
+            echo "Only Markdown, YAML, hooks or scripts that no test reads changed, so no mutant needs retesting."
             echo "skip-mutants=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

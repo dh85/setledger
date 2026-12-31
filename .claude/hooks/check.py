@@ -1,8 +1,8 @@
 """Stop hook: send Claude back once if uncommitted changes to Python files or the import rules fail the checks.
 
 Once the others pass, it retests the mutants of what changed (scripts/mutants.py --changed), for quick feedback while
-working. That needs an earlier mutation run to start from; with none it's left out, since --changed would then run
-every mutant at each stop.
+working. It leaves that out when only files that can't change a mutant's result changed, and when there's no earlier
+mutation run to start from, since --changed would then run every mutant at each stop.
 """
 
 import json
@@ -19,6 +19,12 @@ MUTANTS_TIMEOUT = 480
 # scripts/mutants.py's exit status when another run is going. That run tests the changes, or the next stop does.
 MUTANTS_BUSY = 75
 
+# Files that can't change a mutant's result, as no test reads them. A pull request's mutation run on CI is skipped for
+# the same ones, except that a change to its own workflow, .github/workflows/mutants.yml, runs it. Change both lists.
+EXEMPT_SUFFIXES = {".md", ".yml", ".yaml"}
+EXEMPT_FOLDER = ".claude/hooks/"
+EXEMPT_SCRIPTS = {"scripts/benchmark.py", "scripts/secret_rules.py", "scripts/smoke.py"}
+
 CHECKS = (
     ("ruff", "check"),
     ("ruff", "format", "--check"),
@@ -32,6 +38,21 @@ CHECKS = (
 
 def run(*command: str, cwd: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
+
+
+def changed_files(cwd: str, *paths: str) -> list[str]:
+    """The files with uncommitted changes, from the repository's root. A renamed one is under both names."""
+    status = run("git", "status", "--porcelain", "-z", "-uall", "--no-renames", "--", *paths, cwd=cwd)
+    # Each is two status letters, a space and the path.
+    return [entry[3:] for entry in status.stdout.split("\0") if entry]
+
+
+def can_change_mutants(file: str) -> bool:
+    return not (
+        Path(file).suffix in EXEMPT_SUFFIXES
+        or file in EXEMPT_SCRIPTS
+        or (file.startswith(EXEMPT_FOLDER) and file.endswith(".py"))
+    )
 
 
 def changed_mutants(cwd: str) -> tuple[int | None, str]:
@@ -66,8 +87,7 @@ def main() -> int:
     if not root:
         return 0
     watched = ("*.py", "pyproject.toml", "uv.lock", ".importlinter")
-    changed = run("git", "status", "--porcelain", "-uall", "--", *watched, cwd=root)
-    if not changed.stdout.strip():
+    if not changed_files(root, *watched):
         return 0
 
     failures: list[str] = []
@@ -75,7 +95,8 @@ def main() -> int:
         result = run("uv", "run", *check, cwd=root)
         if result.returncode:
             failures.append(f"$ uv run {' '.join(check)}\n{(result.stdout + result.stderr)[-4000:]}")
-    if not failures and Path(root, "mutants").is_dir():
+    retest = Path(root, "mutants").is_dir() and any(can_change_mutants(file) for file in changed_files(root))
+    if not failures and retest:
         status, output = changed_mutants(root)
         if status is None:
             failures.append(
