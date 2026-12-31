@@ -9,7 +9,7 @@ paths:
 Coverage, mutation testing, lint and types are enforced by the checks. These are the calls they can't make.
 
 - Change behaviour test-first (with the `mattpocock-skills:tdd` skill when installed). If that isn't feasible, say why.
-- Test through public interfaces (ADR 0001): the command line, `main(argv, library=...)` and the deprecated `spotify_playlist(argv, library=...)`; the operations in `setledger.operations`; the MCP server's tools, called in-process through the SDK's `Client`; opening the archive with `open_archive`; the music library interface; the Spotify adapter's `playlists` and `items`. Never test private names.
+- Test through public interfaces (ADR 0001): the command line, `main(argv, library=...)` and the deprecated `spotify_playlist(argv, library=...)`; the operations in `setledger.operations`; the MCP server's tools, called in-process through the SDK's `Client`; opening the archive with `open_archive`; the music library interface; the Spotify adapter's `playlists` and `items`; the JSON API module's `JsonApi`. Never test private names.
 - Test most behaviour through the operations, with `FakeMusicLibrary` and a real archive in `tmp_path`, answering their questions directly. Keep the command-line tests to prompts, exit codes and messages, and the MCP tests to tool names, inputs, results and refusals.
 - Pick the test for the behaviour: a unit test for one rule, a property test (`hypothesis`) for what must hold for every input, a command-line test end to end.
 - A test that generates sequences of operations gets `@pytest.mark.generates_sequences`, which leaves it out of every mutation run, so that a mutant's result doesn't depend on which sequences were generated. Example tests must still catch every mutant: one that only such a test catches needs an example test, not an entry in `tests/harmless_mutants.toml`.
@@ -29,6 +29,11 @@ The tests marked `generates_sequences` are the state machine (`tests/test_state_
 - **When either finds a failure**, its log shows the shortened sequence, which Hypothesis can take about 5 minutes to find, and a `@reproduce_failure(...)` line. To run that sequence again, check out the commit that failed and put the line above the test function or, for the state machine, above `class _SetLedger`. It works only while the tests that generate the sequence stay as they were, and it fails with `DidNotReproduce` once the sequence passes. Never commit it.
 - **When it's a bug in SetLedger**, open an issue with the shortened sequence. Add the sequence as an example test through the operations: a strict `xfail` in `tests/test_known_bugs.py` until the bug is fixed, and an ordinary test after. If the tests would keep running into it, have them allow for it, with the issue's number, and say in the issue to remove that with the fix.
 - **When the test itself is wrong**, fix the test, in an issue of its own.
+
+## The JSON API module
+
+- Only `src/setledger/json_api.py` imports `httpx2`, which `uv run lint-imports` checks. Its own rules, such as timeouts, retries, rate limits, refused links and what's logged, are tested once, in `tests/test_json_api.py`.
+- Test it with `httpx2.MockTransport` and a replaced `wait`, so that no test touches the network or sleeps.
 
 ## Spotify (ADR 0005)
 
