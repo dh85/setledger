@@ -189,6 +189,14 @@ Without [mise](https://mise.jdx.dev), install gitleaks yourself, at the version 
 
 The mutation run is one of the checks. Before opening a pull request, `uv run python scripts/mutants.py` (`mise run mutants`) tests every mutant, in a few minutes. After later commits, `--pull-request` (`mise run mutants:pull-request`) is enough. It keeps the last run's results and retests only the mutants of functions that changed since, those that a changed or removed test caught, and those a test file covers when anything else in it changed, such as a helper or an import. It retests every mutant when a dependency, a setting or a test helper changed. While working, `--changed` (`mise run mutants:changed`) is quicker: it retests only functions that changed and mutants not caught last time, and leaves the rest for the next `--pull-request` run. A pull request's CI run is a `--pull-request` run, starting from `main`'s last full run. A change to one function can let another function's mutant survive, which only a full run finds, so CI also runs one on `main` every night, and after a merge that changes a dependency, a setting, the test helpers or a migration. Changes to Markdown, YAML, `.claude/hooks/*.py`, `scripts/benchmark.py`, `scripts/secret_rules.py` and `scripts/smoke.py` can't change a mutant's result. A pull request that changes only those needs no mutation run, and CI skips it too, unless the mutation workflow itself changed. After a later commit, you can skip it if nothing else changed since your last full or `--pull-request` run that passed. A `--changed` run doesn't count.
 
+Some tests try random sequences of operations on an archive. The normal test run tries a few, the same ones every time on CI. To try new ones for about 10 minutes, as CI does every night, before a risky change to how the archive is stored or matched:
+
+```sh
+uv run python scripts/random_sequences.py
+```
+
+`mise run random-sequences` does the same, and `--minutes <n>` changes how long it goes on. [The testing guidance](.claude/rules/testing.md#random-sequences) says what to do when it finds something.
+
 Before opening a pull request that changes how the archive is stored, matched or queried, time the archive on an idle Mac:
 
 ```sh

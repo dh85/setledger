@@ -441,9 +441,10 @@ class _SetLedger(RuleBasedStateMachine):
 
     @rule(provider=_providers)
     def import_again(self, provider: str) -> None:
-        # Once a recording is taken out of a song, by the DJ or a merge, the next import can group those left with others
-        # (#195). And one left for a song twice can be imported once its recordings aren't one song. After a restore,
-        # the sets it undid are still to be imported. Once none of these is left, the import after is checked.
+        # Once a recording is taken out of a song, by the DJ or a merge, or a local file is linked to another song, the
+        # next import can group those left with others (#195). And one left for a song twice can be imported once its
+        # recordings aren't one song. After a restore, the sets it undid are still to be imported. Once none of these is
+        # left, the import after is checked.
         while provider in self.next_import_can_change:
             self.import_from(provider, _LATER)
         sets, songs_apart, left_for_later = self.stored, self.songs_apart, set(self.left_for_later)
@@ -553,7 +554,8 @@ class _SetLedger(RuleBasedStateMachine):
         }
         self.kept_apart -= replaced
         if song != song_before:
-            self.songs_may_have_changed()
+            # The file can have been all that kept its old song apart from another.
+            self.next_import_can_change |= {*PROVIDERS}
             self.happened.add("linked a local file to another song")
         if replaced:
             self.happened.add("linked a local file to a song it was kept apart from")

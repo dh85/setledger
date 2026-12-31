@@ -17,3 +17,7 @@ run = "uv run python scripts/mutants.py --changed"
 [tasks."mutants:pull-request"]
 description = "Retest the mutants of what changed, or all of them if a dependency did, as a pull request's CI does"
 run = "uv run python scripts/mutants.py --pull-request"
+
+[tasks."random-sequences"]
+description = "Try new random sequences of operations for about 10 minutes, as CI does every night"
+run = "uv run python scripts/random_sequences.py"
