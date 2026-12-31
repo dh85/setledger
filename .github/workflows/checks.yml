@@ -61,6 +61,37 @@ jobs:
       # The wheel, installed on its own: what's missing from it, such as a migration, doesn't show in the runs above.
       - run: uv run python scripts/smoke.py
 
+  # The tests of scripts/mutants.py, which start real mutation runs. They're slow and don't check SetLedger, so the tests
+  # job leaves them out. Only on Linux, as mutation runs aren't supported on Windows.
+  mutation-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge of the pull request into main, and its parents, to compare it with main.
+          fetch-depth: 2
+      # On a pull request that changes none of the files these tests depend on, the job still starts and passes, since a
+      # skipped job fails the checks status. A renamed file counts under its old name too. AGENTS.md has the same list.
+      - id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if ! grep -qxE 'scripts/mutants\.py|tests/(mutation_runs|test_mutants_script)\.py|pyproject\.toml|uv\.lock|mise\.toml|\.github/workflows/checks\.yml' <<< "$changed"; then
+            echo "Nothing the mutation script's tests depend on changed, so they needn't run."
+            echo "skip-tests=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.changes.outputs.skip-tests != 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.15"
+      - if: steps.changes.outputs.skip-tests != 'true'
+        run: uv sync --locked
+      - if: steps.changes.outputs.skip-tests != 'true'
+        run: uv run pytest -m starts_mutation_runs
+
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -94,7 +125,7 @@ jobs:
 
   # The status main requires. It passes only if every job above succeeded: a failed, cancelled or skipped one fails it.
   checks:
-    needs: [quality, tests, secrets, workflows]
+    needs: [quality, tests, mutation-script, secrets, workflows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

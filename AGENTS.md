@@ -24,7 +24,7 @@ GitHub enforces the PR, the `checks` and `mutants` statuses, and squash merging 
 
 ## Checks
 
-CI runs all of these, and `main` requires them, though on a pull request its mutation run is the `--pull-request` one below. CI tests only Linux and Windows, so run them on a Mac before opening one and after every later commit, with `--pull-request` for the mutation run after a later commit: those runs are the only macOS check.
+CI runs all of these, and `main` requires them, though on a pull request its mutation run is the `--pull-request` one below, and the mutation script's tests run only when they're needed. CI tests only Linux and Windows, so run them on a Mac before opening one and after every later commit, with `--pull-request` for the mutation run after a later commit: those runs are the only macOS check.
 
 ```sh
 uv run ruff check && uv run ruff format --check
@@ -33,6 +33,7 @@ uv run deptry src && uv run deptry tests --exclude '^$' --ignore DEP002,DEP004
 uv run lint-imports                          # which code may import which
 uv run pytest --cov                          # 100% lines and branches
 uv run python scripts/mutants.py             # every mutant caught or listed in tests/harmless_mutants.toml
+uv run pytest -m starts_mutation_runs        # the mutation script's own tests, only when a file listed below changed
 uv run python scripts/smoke.py               # the built wheel, installed: its commands, MCP server and migrations
 uv audit --locked --preview-features audit-command
 uv run python scripts/secret_rules.py        # .gitleaks.toml catches made-up credentials
@@ -52,6 +53,8 @@ When gitleaks finds something, in the pre-commit hook or in CI:
 Never commit with `--no-verify`. If the hook says gitleaks is missing, run `mise install gitleaks`. Gitleaks reads only file changes, so keep credentials out of commit messages, issues and PRs too.
 
 If shellcheck or actionlint is missing, run `mise install aqua:rhysd/actionlint shellcheck`. Without shellcheck, actionlint skips the shell in the workflows and still passes, so don't run it alone. When either finds something, fix it. If it's a false alarm, ask the maintainer before excusing it: for shellcheck, with a `# shellcheck disable=<code>` comment that gives the reason, and for actionlint's own rules, with an entry in `.github/actionlint.yaml` that does.
+
+`uv run pytest --cov` leaves out the tests of `scripts/mutants.py`, as they start real mutation runs, which is slow. Run them when `scripts/mutants.py`, `tests/mutation_runs.py`, `tests/test_mutants_script.py`, `pyproject.toml`, `uv.lock`, `mise.toml` or `.github/workflows/checks.yml` changed. CI does the same on a pull request, and runs them on every push to `main`. The list is in `checks.yml` too: keep them the same.
 
 There are four mutation runs. All leave out tests marked `generates_sequences` (see `.claude/rules/testing.md`):
 

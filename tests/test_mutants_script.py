@@ -1,6 +1,8 @@
 """Which mutants scripts/mutants.py tests again, from running it in a small made-up project.
 
 The project uses this one's settings, and its tests run as SetLedger's do under mutmut (tests/mutation_runs.py).
+
+These are slow, so the normal test run leaves them out. To run them: uv run pytest -m starts_mutation_runs
 """
 
 import json
@@ -19,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "mutants.py"
 
 pytestmark = [
+    pytest.mark.starts_mutation_runs,
     pytest.mark.skipif(sys.platform == "win32", reason="mutation runs aren't supported on Windows"),
     # mutmut runs the tests from a copy of the project without its scripts.
     pytest.mark.skipif(not SCRIPT.exists(), reason="there's no script in mutmut's copy of the project"),
