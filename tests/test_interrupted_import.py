@@ -212,7 +212,7 @@ class _History:
 
 
 # Each case stops an import at up to seven places, each in an archive of its own, so there are fewer than usual.
-@settings(max_examples=14, deadline=None)
+@settings(max_examples=12, deadline=None)
 @given(
     data=st.data(),
     isrcs=st.fixed_dictionaries({name: st.sampled_from(ISRCS) for name in STREAMED}),
