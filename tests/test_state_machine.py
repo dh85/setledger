@@ -18,6 +18,20 @@ from pathlib import Path
 from typing import ClassVar, Literal
 
 import pytest
+from generated import (
+    EPISODES,
+    ISRCS,
+    LENGTHS,
+    LOCAL_FILES,
+    PROVIDERS,
+    STREAMED,
+    UNAVAILABLE,
+    SetPlaylist,
+    as_item,
+    set_playlists,
+    track_name,
+    tracks_from,
+)
 from hypothesis import event, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import (
@@ -27,11 +41,11 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from support import DJ, TODAY, FakeMusicLibrary, every_set, local_file, set_playlist
+from support import DJ, TODAY, FakeMusicLibrary, every_set, set_playlist
 
 from setledger import domain
 from setledger.domain import Recording, SetName, Status, UnknownTrack
-from setledger.music_library import Artist, Episode, Item, Playlist, Track, UnavailableItem
+from setledger.music_library import Item, Playlist
 from setledger.operations import (
     ConfirmThemes,
     ConfirmVenueNames,
@@ -52,55 +66,6 @@ from setledger.operations import (
 from setledger.storage import Archive, Backup, open_archive
 
 pytestmark = pytest.mark.generates_sequences
-
-
-@dataclass(frozen=True)
-class _Streamed:
-    provider: str
-    id: str
-    title: str
-    artists: tuple[str, ...]
-
-
-# Each streamed track, by a name of its own. Some of a provider's are one song automatically, others are near-misses. The
-# second provider gives its tracks and artists IDs the first gives to others, so mistaking one for the other shows.
-_STREAMED = {
-    "single": _Streamed("fake", "1", "Anthem", ("Artist A",)),
-    "album": _Streamed("fake", "2", "Anthem", ("Artist A",)),
-    "radio edit": _Streamed("fake", "3", "Anthem - Radio Edit", ("Artist A",)),
-    "extended mix": _Streamed("fake", "4", "Anthem (Extended Mix)", ("Artist A",)),
-    "remaster": _Streamed("fake", "5", "Anthem - 2011 Remaster", ("Artist A",)),
-    "demo": _Streamed("fake", "6", "Anthem - Demo", ("Artist A", "Artist B")),
-    "old demo": _Streamed("fake", "7", "Anthem - 1999 Demo", ("Artist A",)),
-    "other single": _Streamed("other", "1", "Ballad", ("Artist C",)),
-    "other radio edit": _Streamed("other", "3", "Ballad - Radio Edit", ("Artist C",)),
-    "other demo": _Streamed("other", "6", "Ballad - Demo", ("Artist C", "Artist D")),
-}
-_ARTIST_IDS = {"Artist A": "1", "Artist B": "2", "Artist C": "1", "Artist D": "2"}
-_PROVIDERS = ["fake", "other"]
-# The artist each local file credits, if any. One is named like a streamed artist, so in a song with them it's them.
-_LOCAL_FILES = {"my edit": None, "my other edit": "Artist A"}
-_EPISODES = ["an interview", "a podcast"]
-_UNAVAILABLE = "unavailable"
-# Fewer than the streamed tracks, so some always turn out to be the same recording once their ISRCs appear.
-_ISRCS = ["GBAAA2500001", "GBAAA2500002", "GBAAA2500003"]
-# Each track has a length of its own, so what the archive or a question holds shows which track it came from.
-_LENGTHS = {name: 200_000 + at for at, name in enumerate([*_STREAMED, *_LOCAL_FILES])}
-_NAMES = {length: name for name, length in _LENGTHS.items()}
-_VENUES = ["DD Rock", "Pepsi Blues", "Peaches & Cream"]
-
-
-@dataclass(frozen=True)
-class _SetPlaylist:
-    provider: str
-    venue: str
-    planned: bool
-    items: list[str]
-    with_isrcs: list[str]
-    """The tracks the provider gives an ISRC for this time. Any not in the playlist make no difference."""
-
-    def has_isrc(self, name: str) -> bool:
-        return name in _STREAMED and name in self.with_isrcs
 
 
 # Why the DJ has left a set for later.
@@ -149,41 +114,9 @@ class _Answers:
 _LATER = _Answers(near_misses=[None], can_replace=[True], keep_episodes=[True], songs_twice=["later"])
 
 
-def _tracks_from(provider: str) -> list[str]:
-    return [name for name, track in _STREAMED.items() if track.provider == provider]
-
-
-def _with_unusual_items(tracks: list[str], unusual: list[tuple[str | None, int]]) -> list[str]:
-    """The tracks with each unusual item put in at its position, or the first track again for None."""
-    items = list(tracks)
-    for item, position in unusual:
-        items.insert(position, item or tracks[0])
-    return items
-
-
-def _set_playlists(provider: str, fewest: int) -> st.SearchStrategy[_SetPlaylist]:
-    return st.builds(
-        _SetPlaylist,
-        st.just(provider),
-        st.sampled_from(_VENUES),
-        planned=st.sampled_from([False, False, False, True]),
-        items=st.builds(
-            _with_unusual_items,
-            st.lists(
-                st.sampled_from([*_tracks_from(provider), *_LOCAL_FILES]), min_size=fewest, max_size=5, unique=True
-            ),
-            st.lists(
-                st.tuples(st.sampled_from([None, *_EPISODES, _UNAVAILABLE]), st.integers(0, 5)),
-                max_size=2,
-            ),
-        ),
-        with_isrcs=st.lists(st.sampled_from(_tracks_from(provider)), max_size=3, unique=True),
-    )
-
-
 def _edited_items(provider: str) -> st.SearchStrategy[list[str]]:
     return st.lists(
-        st.sampled_from([*_tracks_from(provider), *_LOCAL_FILES, *_EPISODES, _UNAVAILABLE]), max_size=4, unique=True
+        st.sampled_from([*tracks_from(provider), *LOCAL_FILES, *EPISODES, UNAVAILABLE]), max_size=4, unique=True
     )
 
 
@@ -204,11 +137,11 @@ _any_answers = _answers(can_wait=True)
 _answers_that_settle = _answers(can_wait=False)
 # Most from the first, where most of the tracks are.
 _providers = st.sampled_from(["fake", "fake", "other"])
-_new_sets = _providers.flatmap(lambda provider: st.lists(_set_playlists(provider, 1), min_size=1, max_size=2))
+_new_sets = _providers.flatmap(lambda provider: st.lists(set_playlists(provider, 1), min_size=1, max_size=2))
 _new_set_and_isrcs = _providers.flatmap(
     lambda provider: st.tuples(
-        _set_playlists(provider, 1),
-        st.lists(st.sampled_from(_tracks_from(provider)), min_size=2, max_size=5, unique=True),
+        set_playlists(provider, 1),
+        st.lists(st.sampled_from(tracks_from(provider)), min_size=2, max_size=5, unique=True),
     )
 )
 # Drawn from the record as it is when the step runs, so a step names the tracks and sets it's about.
@@ -217,7 +150,7 @@ _archived_local_files = st.runner().flatmap(lambda machine: st.sampled_from(mach
 _archived_streamed_and_new_set = (
     st.runner()
     .flatmap(lambda machine: st.sampled_from(machine.streamed_tracks()))
-    .flatmap(lambda track: st.tuples(st.just(track), _set_playlists(_STREAMED[track].provider, 1)))
+    .flatmap(lambda track: st.tuples(st.just(track), set_playlists(STREAMED[track].provider, 1)))
 )
 _archived_set_and_edited_items = st.runner().flatmap(
     lambda machine: st.sampled_from(list(machine.sets)).flatmap(
@@ -230,7 +163,7 @@ _set_left_for_later_and_replacement = st.runner().flatmap(
     lambda machine: st.sampled_from(list(machine.left_for_later)).flatmap(
         lambda name: st.tuples(
             st.just(name),
-            st.none() | st.sampled_from([*_tracks_from(machine.playlists[name].provider), *_LOCAL_FILES]),
+            st.none() | st.sampled_from([*tracks_from(machine.playlists[name].provider), *LOCAL_FILES]),
         )
     )
 )
@@ -255,12 +188,12 @@ class _SetLedger(RuleBasedStateMachine):
         path = Path(self._folder.name) / "archive.db"
         shutil.copyfile(self.empty_archive, path)
         self.archive = open_archive(path)
-        self.libraries = {provider: FakeMusicLibrary() for provider in _PROVIDERS}
+        self.libraries = {provider: FakeMusicLibrary() for provider in PROVIDERS}
         for provider, library in self.libraries.items():
             library.provider = provider
         self.isrcs: dict[str, str] = {}
         """The ISRC of each streamed track, whether or not the provider has given it yet."""
-        self.playlists: dict[SetName, _SetPlaylist] = {}
+        self.playlists: dict[SetName, SetPlaylist] = {}
         """Every set playlist, as it is in the provider, by the set it was first added for."""
         self.playlist_ids: dict[SetName, str] = {}
         """The provider's ID for each. The two providers use the same ones."""
@@ -308,13 +241,13 @@ class _SetLedger(RuleBasedStateMachine):
 
     def tracks(self) -> list[str]:
         """The tracks its sets hold, once each."""
-        return sorted({name for names in self.sets.values() for name in names if name in _LENGTHS})
+        return sorted({name for names in self.sets.values() for name in names if name in LENGTHS})
 
     def streamed_tracks(self) -> list[str]:
-        return [name for name in self.tracks() if name in _STREAMED]
+        return [name for name in self.tracks() if name in STREAMED]
 
     def local_files(self) -> list[str]:
-        return [name for name in self.tracks() if name in _LOCAL_FILES]
+        return [name for name in self.tracks() if name in LOCAL_FILES]
 
     def to_import(self, provider: str) -> dict[str, SetName]:
         """The provider's set playlists whose sets aren't archived, by the playlist's name."""
@@ -362,19 +295,19 @@ class _SetLedger(RuleBasedStateMachine):
             planned = self.playlists[set_name].planned
             assert each.status is (Status.PLANNED if planned else Status.PERFORMED)
             for track, name in zip(each.tracks, self.sets[set_name], strict=True):
-                if name in _EPISODES:
+                if name in EPISODES:
                     assert track == domain.Episode(name)
                     continue
-                if name == _UNAVAILABLE:
+                if name == UNAVAILABLE:
                     assert track == UnknownTrack()
                     continue
                 assert isinstance(track, Recording)
                 recording = self.recording_of(name)
                 assert found.setdefault(recording, track) == track
                 # A recording two tracks turned out to share keeps the details of either.
-                assert self.recording_of(_name(track)) == recording
-                assert track.title == _title(_name(track))
-                assert {artist.name for artist in track.artists if artist.name} == _credited_on(_name(track))
+                assert self.recording_of(track_name(track)) == recording
+                assert track.title == _title(track_name(track))
+                assert {artist.name for artist in track.artists if artist.name} == _credited_on(track_name(track))
                 assert track.isrc == (self.isrcs[name] if name in self.isrc_given else None)
         assert len({track.id for track in found.values()}) == len(found)
         self.archived = found
@@ -391,16 +324,16 @@ class _SetLedger(RuleBasedStateMachine):
     # The other steps need something archived, so every sequence starts with an import. With only one or two tracks, most
     # would have nothing to group.
     @initialize(
-        isrcs=st.fixed_dictionaries({name: st.sampled_from(_ISRCS) for name in _STREAMED}),
-        new_set=_providers.flatmap(lambda provider: _set_playlists(provider, 3)),
+        isrcs=st.fixed_dictionaries({name: st.sampled_from(ISRCS) for name in STREAMED}),
+        new_set=_providers.flatmap(lambda provider: set_playlists(provider, 3)),
         answers=_answers_that_settle,
     )
-    def first_import(self, isrcs: dict[str, str], new_set: _SetPlaylist, answers: _Answers) -> None:
+    def first_import(self, isrcs: dict[str, str], new_set: SetPlaylist, answers: _Answers) -> None:
         self.isrcs = isrcs
         self.import_new_set_playlists([new_set], answers)
 
     @rule(new_sets=_new_sets, answers=_any_answers)
-    def import_new_set_playlists(self, new_sets: list[_SetPlaylist], answers: _Answers) -> None:
+    def import_new_set_playlists(self, new_sets: list[SetPlaylist], answers: _Answers) -> None:
         """All from one provider, along with any left for later from it."""
         for new_set in new_sets:
             # Performed sets go back from yesterday and planned ones on from today, so two venues often share a date.
@@ -418,8 +351,8 @@ class _SetLedger(RuleBasedStateMachine):
             self.playlist_ids[name] = playlist.id
         self.import_from(new_sets[0].provider, answers)
 
-    def items(self, playlist: _SetPlaylist) -> list[Item]:
-        return [_item(name, self.isrcs[name] if playlist.has_isrc(name) else None) for name in playlist.items]
+    def items(self, playlist: SetPlaylist) -> list[Item]:
+        return [as_item(name, self.isrcs[name] if playlist.has_isrc(name) else None) for name in playlist.items]
 
     def import_from(self, provider: str, answers: _Answers) -> None:
         before = {self.recording_of(name) for name in self.tracks()}
@@ -436,7 +369,7 @@ class _SetLedger(RuleBasedStateMachine):
         self.check_every_near_miss_was_asked_about(dj)
         self.next_import_can_change.discard(provider)
         if summary.separated:
-            self.next_import_can_change |= {*_PROVIDERS}
+            self.next_import_can_change |= {*PROVIDERS}
         # A near-miss answered no can keep a later merge from joining two songs, so it counts too.
         if dj.imported or dj.answered_a_near_miss:
             self.songs_may_have_changed()
@@ -451,12 +384,12 @@ class _SetLedger(RuleBasedStateMachine):
     # So one import often groups a recording that then turns out to be another, which the summary has to follow.
     @rule(new_set_and_isrcs=_new_set_and_isrcs, answers=_any_answers)
     def import_a_set_and_then_one_where_isrcs_appear(
-        self, new_set_and_isrcs: tuple[_SetPlaylist, list[str]], answers: _Answers
+        self, new_set_and_isrcs: tuple[SetPlaylist, list[str]], answers: _Answers
     ) -> None:
         new_set, isrcs_appear_for = new_set_and_isrcs
         self.import_new_set_playlists([new_set, self.where_isrcs_appear(new_set, isrcs_appear_for)], answers)
 
-    def where_isrcs_appear(self, like: _SetPlaylist, names: list[str]) -> _SetPlaylist:
+    def where_isrcs_appear(self, like: SetPlaylist, names: list[str]) -> SetPlaylist:
         """A set from the same provider and venue, of these tracks with their ISRCs. It's planned, as tracks that turn out
         to be the same one would be asked about in a performed set, and any left out would bring no ISRC."""
         return dataclasses.replace(like, planned=True, items=names, with_isrcs=names)
@@ -468,7 +401,7 @@ class _SetLedger(RuleBasedStateMachine):
         name, replacement = name_and_replacement
         playlist = self.playlists[name]
         if replacement is not None:
-            items = [replacement if item == _UNAVAILABLE else item for item in playlist.items]
+            items = [replacement if item == UNAVAILABLE else item for item in playlist.items]
             self.playlists[name] = dataclasses.replace(playlist, items=items)
             self.change_playlist(name, self.items(self.playlists[name]), None)
 
@@ -569,7 +502,7 @@ class _SetLedger(RuleBasedStateMachine):
     @rule(number=_backups, answers=_any_answers)
     def restore_and_import_what_it_undid(self, number: int, answers: _Answers) -> None:
         self.restore(number)
-        for provider in _PROVIDERS:
+        for provider in PROVIDERS:
             if self.to_import(provider):
                 self.import_from(provider, answers)
 
@@ -584,10 +517,10 @@ class _SetLedger(RuleBasedStateMachine):
 
         self.look()
         assert undone.was_grouped == bool(others)
-        self.kept_apart |= {frozenset({_name(recording), _name(other)}) for other in others}
+        self.kept_apart |= {frozenset({track_name(recording), track_name(other)}) for other in others}
         if others:
             self.it_was_backed_up(before)
-            self.next_import_can_change |= {*_PROVIDERS}
+            self.next_import_can_change |= {*PROVIDERS}
             self.happened.add("ungrouped a recording from others")
 
     # The next two do what once put a kept-apart pair in one song (#150), as random steps seldom come to it.
@@ -595,11 +528,11 @@ class _SetLedger(RuleBasedStateMachine):
     @precondition(lambda self: self.streamed_tracks())
     @rule(track_and_new_set=_archived_streamed_and_new_set, answers=_any_answers)
     def ungroup_a_track_that_then_turns_out_to_be_others(
-        self, track_and_new_set: tuple[str, _SetPlaylist], answers: _Answers
+        self, track_and_new_set: tuple[str, SetPlaylist], answers: _Answers
     ) -> None:
         track, new_set = track_and_new_set
         self.ungroup(track)
-        same = [name for name in _tracks_from(new_set.provider) if self.isrcs[name] == self.isrcs[track]]
+        same = [name for name in tracks_from(new_set.provider) if self.isrcs[name] == self.isrcs[track]]
         self.import_new_set_playlists([new_set, self.where_isrcs_appear(new_set, same)], answers)
 
     @precondition(lambda self: self.local_files())
@@ -650,13 +583,13 @@ class _SetLedger(RuleBasedStateMachine):
         # Only which recordings are one song comes from the archive.
         credited: dict[int, set[str]] = {}
         for recording in self.archived.values():
-            credited.setdefault(recording.song, set()).update(_credited_on(_name(recording)))
+            credited.setdefault(recording.song, set()).update(_credited_on(track_name(recording)))
         songs, artists, venues = Counter[object](), Counter[object](), Counter[object]()
         for set_name, names in self.sets.items():
             if self.playlists[set_name].planned:
                 continue
             for name in names:
-                if name in _LENGTHS:
+                if name in LENGTHS:
                     song = self.archived[self.recording_of(name)].song
                     songs[song] += 1
                     artists.update(credited[song])
@@ -691,7 +624,7 @@ class _SetLedger(RuleBasedStateMachine):
         assert summary.changed_since_import == len(changed)
         assert sorted(summary.to_replace) == self.left_from(dj.provider, "unavailable items")
         assert sorted(summary.songs_twice_for_later) == self.left_from(dj.provider, "a song twice")
-        with_unknown_tracks = [name.playlist_name() for name in dj.imported if _UNAVAILABLE in self.sets[name]]
+        with_unknown_tracks = [name.playlist_name() for name in dj.imported if UNAVAILABLE in self.sets[name]]
         assert sorted(summary.with_unknown_tracks) == sorted(with_unknown_tracks)
         with_mistakes = [name.playlist_name() for name in dj.imported if dj.left_out[name]]
         assert sorted(summary.left_out_as_mistakes) == sorted(with_mistakes)
@@ -718,7 +651,7 @@ class _SetLedger(RuleBasedStateMachine):
         now = {recording.id: recording.song for recording in self.archived.values()}
         asked_about = {frozenset({now[first.id], now[second.id]}) for first, second in dj.asked_about}
         # By the name of each recording's details, as they're what makes two a near-miss.
-        songs = {_name(recording): recording.song for recording in self.archived.values()}
+        songs = {track_name(recording): recording.song for recording in self.archived.values()}
         for names in self.near_misses:
             if names <= songs.keys():
                 pair = frozenset(songs[name] for name in names)
@@ -736,22 +669,22 @@ class _SetLedger(RuleBasedStateMachine):
         self, before: set[str], left_before: set[SetName], summary: ImportSummary, dj: _RecordingAnswers
     ) -> None:
         # A track archived without its ISRC, now the recording of another that was archived with it.
-        if any(self.recording_of(name) in before - {name} for name in before & _STREAMED.keys()):
+        if any(self.recording_of(name) in before - {name} for name in before & STREAMED.keys()):
             self.happened.add("two archived recordings turned out to be the same one")
-        for isrc in _ISRCS:
+        for isrc in ISRCS:
             same = [name for name in self.streamed_tracks() if self.recording_of(name) == isrc]
-            if len({_STREAMED[name].provider for name in same}) == 2:
+            if len({STREAMED[name].provider for name in same}) == 2:
                 self.happened.add("one recording came from both providers")
         held = {name for names in self.sets.values() for name in names}
-        if held & {*_EPISODES}:
+        if held & {*EPISODES}:
             self.happened.add("a set holds an episode")
-        if _UNAVAILABLE in held:
+        if UNAVAILABLE in held:
             self.happened.add("a set holds an unknown track")
         for name in dj.imported:
             left_out = {self.playlists[name].items[at - 1] for at in dj.left_out[name]}
-            if left_out & {*_EPISODES}:
+            if left_out & {*EPISODES}:
                 self.happened.add("left out an episode")
-            if left_out - {*_EPISODES}:
+            if left_out - {*EPISODES}:
                 self.happened.add("left out a song's repeat")
         if any(self.playlists[name].planned for name in self.sets):
             self.happened.add("archived a planned set")
@@ -806,7 +739,7 @@ class _RecordingAnswers(DJ):
 
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
         name = self._to_import[question.name]
-        assert list(question.positions) == self._positions(name, {_UNAVAILABLE})
+        assert list(question.positions) == self._positions(name, {UNAVAILABLE})
         self.asked_to_replace.append(question)
         answer = next(self._can_replace)
         if answer:
@@ -826,7 +759,7 @@ class _RecordingAnswers(DJ):
         name = self._to_import[question.name]
         playlist = self._record.playlists[name]
         assert not playlist.planned
-        assert {playlist.items[position - 1] for position in question.positions} <= _LENGTHS.keys()
+        assert {playlist.items[position - 1] for position in question.positions} <= LENGTHS.keys()
         self.asked_songs_twice.append(question)
         match next(self._songs_twice):
             case "later":
@@ -847,7 +780,7 @@ class _RecordingAnswers(DJ):
         answers = tuple(next(self._near_misses) for _ in question.pairs)
         already_apart = self._record.pairs_kept_apart()
         for pair, answer in zip(question.pairs, answers, strict=True):
-            names = frozenset({_name(pair.first), _name(pair.second)})
+            names = frozenset({track_name(pair.first), track_name(pair.second)})
             assert frozenset(map(self._record.recording_of, names)) not in already_apart
             self.asked_about.append((pair.first, pair.second))
             self._record.near_misses.add(names)
@@ -890,12 +823,12 @@ class _RecordingAnswers(DJ):
 
     def _check_everything_was_asked_about(self, name: SetName) -> None:
         playlist, playlist_name = self._record.playlists[name], name.playlist_name()
-        assert (_UNAVAILABLE in playlist.items) == (playlist_name in [asked.name for asked in self.asked_to_replace])
+        assert (UNAVAILABLE in playlist.items) == (playlist_name in [asked.name for asked in self.asked_to_replace])
         episodes = [asked.position for asked in self.asked_episodes if asked.name == playlist_name]
-        assert episodes == self._positions(name, _EPISODES)
+        assert episodes == self._positions(name, EPISODES)
         if not playlist.planned:
             asked_twice = [{*asked.positions} for asked in self.asked_songs_twice if asked.name == playlist_name]
-            for track in _LENGTHS:
+            for track in LENGTHS:
                 # Two recordings can be one song too, but only the archive knows which are.
                 if len(positions := self._positions(name, [track])) > 1:
                     assert any(positions_asked.issuperset(positions) for positions_asked in asked_twice)
@@ -917,42 +850,16 @@ def _contents(archive: Archive) -> list[str]:
         return list(connection.iterdump())
 
 
-def _item(name: str, isrc: str | None) -> Item:
-    if name in _EPISODES:
-        return Episode(name)
-    if name == _UNAVAILABLE:
-        return UnavailableItem()
-    if name in _LOCAL_FILES:
-        file = dataclasses.replace(local_file(name), duration_ms=_LENGTHS[name])
-        return dataclasses.replace(file, artists=(Artist(_LOCAL_FILES[name], None),))
-    track = _STREAMED[name]
-    return Track(
-        title=track.title,
-        artists=tuple(Artist(artist, _ARTIST_IDS[artist]) for artist in track.artists),
-        id=track.id,
-        isrc=isrc,
-        duration_ms=_LENGTHS[name],
-        release_date="2001",
-        local=False,
-    )
-
-
 def _title(name: str) -> str:
-    return _STREAMED[name].title if name in _STREAMED else name
+    return STREAMED[name].title if name in STREAMED else name
 
 
 def _credited_on(name: str) -> set[str]:
     """The named artists credited on a track."""
-    if name in _STREAMED:
-        return {*_STREAMED[name].artists}
-    artist = _LOCAL_FILES[name]
+    if name in STREAMED:
+        return {*STREAMED[name].artists}
+    artist = LOCAL_FILES[name]
     return set() if artist is None else {artist}
-
-
-def _name(recording: Recording) -> str:
-    """The name of the track a recording was first archived from."""
-    assert recording.duration_ms is not None
-    return _NAMES[recording.duration_ms]
 
 
 TestCoreRules = _SetLedger.TestCase
