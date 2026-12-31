@@ -5,10 +5,20 @@ import shutil
 from pathlib import Path
 
 import pytest
-from support import DJ, TODAY, FakeMusicLibrary, every_set, made_up_track, set_playlist, songs
+from support import (
+    DJ,
+    TODAY,
+    FakeMusicLibrary,
+    every_set,
+    local_file,
+    made_up_track,
+    set_playlist,
+    song_recordings,
+    songs,
+)
 
 from setledger.music_library import SourceError
-from setledger.operations import import_from_history, ungroup
+from setledger.operations import import_from_history, link_local_file, ungroup
 from setledger.storage import Archive, open_archive
 
 
@@ -56,6 +66,38 @@ def test_importing_again_leaves_recordings_as_they_are_when_a_merge_took_the_one
         [dataclasses.replace(track, isrc="GBAAA2500001") for track in (single, radio_edit)],
     )
     import_from_history(archive, library, DJ(), TODAY)
+    before = every_set(archive, TODAY)
+
+    import_from_history(archive, library, DJ(), TODAY)
+
+    assert every_set(archive, TODAY) == before
+
+
+@pytest.mark.xfail(
+    raises=AssertionError, reason="#195: importing again groups two recordings only a local file had kept apart"
+)
+def test_importing_again_leaves_recordings_as_they_are_when_the_local_file_between_them_is_linked_elsewhere(
+    archive: Archive,
+) -> None:
+    def link_file_to(title: str) -> int:
+        """Link the local file to that recording's song. Returns the file's recording."""
+        by_title = {recording.title: recording for recording in song_recordings(archive)}
+        link_local_file(archive, by_title["my edit"].id, by_title[title].song)
+        return by_title["my edit"].id
+
+    library = FakeMusicLibrary()
+    single, album = (made_up_track(title, "Artist A") for title in ("Anthem", "Anthem (Album Version)"))
+    library.add(set_playlist("DD Rock 2025.01.07"), [single, album, local_file("my edit")])
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    # So the file is kept apart from the album version.
+    ungroup(archive, link_file_to("Anthem (Album Version)"))
+    library.add(set_playlist("DD Rock 2025.01.14"), [made_up_track("Anthem - Radio Edit", "Artist A")])
+    [grouped] = import_from_history(archive, library, DJ(), TODAY).grouped
+    ungroup(archive, grouped.recording.id)
+    # Only the file, now in the radio edit's song, keeps that song apart from the album version. Then it leaves.
+    link_file_to("Anthem - Radio Edit")
+    link_file_to("Anthem")
     before = every_set(archive, TODAY)
 
     import_from_history(archive, library, DJ(), TODAY)

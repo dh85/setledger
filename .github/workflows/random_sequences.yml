@@ -1,0 +1,31 @@
+name: Random sequences
+
+# Every night, new random cases of the tests that generate sequences of operations, to find the rare ones that break the
+# archive's rules (#187). Pull requests try the same cases every time, in the Checks workflow, so one never fails by
+# chance. This isn't a required check, and .claude/rules/testing.md says what to do when it fails. GitHub reports a failed
+# scheduled run to whoever last changed the schedule, and turns the schedule off after 60 days in which nothing happens
+# in the repository.
+on:
+  schedule:
+    - cron: "53 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  random-sequences:
+    runs-on: ubuntu-latest
+    # The script starts rounds for 10 minutes. When a test fails, Hypothesis can then spend about 5 more shortening the
+    # sequence, and longer for a slow one, and its log is what the run is for.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.15"
+      - run: uv sync --locked
+      - run: uv run python scripts/random_sequences.py

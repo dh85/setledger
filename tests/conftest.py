@@ -6,11 +6,16 @@ from pathlib import Path
 
 import platformdirs
 import pytest
+from hypothesis import settings
 from support import SpotifyLogin
 
 from setledger.storage import Archive, open_archive
 
 pytest_plugins = ["mutation_runs"]
+
+# For scripts/random_sequences.py: what Hypothesis does on CI, such as showing how to run a failed case again, except that
+# it tries new cases rather than the same ones every time.
+settings.register_profile("new-cases", settings.get_profile("ci"), derandomize=False)
 
 
 @pytest.fixture(autouse=True)
