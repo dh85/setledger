@@ -77,7 +77,8 @@ class ArchiveReader:
 
     def near_misses(self) -> list[tuple[domain.Recording, domain.Recording]]:
         """A near-miss between recordings of each two songs only the DJ can say are one, unless the DJ has kept the
-        songs apart: one near-miss for each two songs, in order of the recordings' identities.
+        songs apart. Recordings that are one song automatically, but are in different songs, count. There's one near-miss
+        for each two songs, in order of the recordings' identities.
         """
         with self._session() as session:
             recordings = catalogue.plain_recordings(session)

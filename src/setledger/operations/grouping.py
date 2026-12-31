@@ -11,7 +11,8 @@ from setledger.storage import Archive, ArchiveReader
 
 @dataclass(frozen=True)
 class NearMiss:
-    """Two recordings by one lead artist, with nearly the same title, that only the DJ can say are one song."""
+    """Two recordings that only the DJ can say are one song: by one lead artist with nearly the same title, or one song
+    automatically but left in different songs by the DJ's earlier answers."""
 
     first: domain.Recording
     second: domain.Recording

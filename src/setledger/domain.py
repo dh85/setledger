@@ -305,6 +305,9 @@ def near_miss(first: Recording, second: Recording) -> bool:
     the same lead artist, are marked live, acoustic or unplugged alike, and have nearly the same title, or the same
     title once every suffix is removed.
 
+    Two that would be one song automatically, but that the DJ's answers left in different songs, are near-misses too. The
+    archive finds those, as this compares only the recordings' details.
+
     So a cover, by another lead artist, is never a near-miss, and nor is a live version of a recording that isn't live.
     Nor is a local file, which only the DJ links to a song.
     """
