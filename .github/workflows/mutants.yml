@@ -50,7 +50,8 @@ jobs:
           fetch-depth: 2
       # The job still runs and passes, since main requires its check. No test reads Markdown, YAML or the benchmark,
       # secret rules and smoke scripts, but a change to this workflow runs it, to try the change out. A renamed file
-      # counts under its old name too, and whatever isn't recognised is tested.
+      # counts under its old name too, and whatever isn't recognised is tested. The Stop hook has the same list, in
+      # .claude/hooks/check.py.
       - id: changes
         if: github.event_name == 'pull_request'
         run: |
