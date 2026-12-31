@@ -1,3 +1,7 @@
+---
+status: accepted, but how playlists are updated is to be redesigned (ADR 0008)
+---
+
 # The archive shows each song's preferred recording
 
 A song often turns up in different sets as different recordings, such as the original in one set and a remaster in another. The DJ wants every set to be consistent, so once they choose a song's preferred recording, every set holding the song shows it, in SetLedger and in its Spotify playlist, back to the first set. The archive therefore records the songs played, in the order they were played, but not always the recording played. This reverses story 64 of the spec (#62), which kept the original recording as played. Statistics and the repeat rules count songs, not recordings, so they don't change. A set's length can change, and that is why the limits below exist.
