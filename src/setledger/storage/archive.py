@@ -65,7 +65,7 @@ class Archive(ArchiveReader):
         is refused at once with ArchiveInUse. Reading the archive needs no hold.
 
         Every operation that changes the archive holds it throughout, and backs it up before its first change (item 65 of
-        docs/setledger-decisions.md).
+        docs/setledger-decisions.md). Migrating it, as opening it can, doesn't hold it yet (#147).
         """
         return hold(self.path)
 

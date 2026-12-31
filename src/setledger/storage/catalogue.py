@@ -162,7 +162,7 @@ def is_linked(session: Session, recording: int, song: int) -> bool:
 def link_local_file(session: Session, recording: int, song: int) -> None:
     found = session.get_one(RecordingRow, recording)
     # The link is the DJ's newer answer about the file and that song's recordings.
-    of_the_song = select(RecordingRow.id).where(RecordingRow.song_id == song, RecordingRow.id != recording)
+    of_the_song = select(RecordingRow.id).where(RecordingRow.song_id == song)
     session.execute(
         delete(KeptApartRow).where(
             _kept_apart_pairs_of(recording),

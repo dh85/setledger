@@ -117,8 +117,8 @@ def ungroup(archive: Archive, recording: int) -> Ungrouped:
     was in.
 
     The archive is backed up first, since nothing else undoes it, unless the recording is its own song already. A
-    recording the archive doesn't hold is refused with RecordingNotFound. While something else is
-    changing the archive, it's refused with ArchiveInUse.
+    recording the archive doesn't hold is refused with RecordingNotFound. While something else is changing the archive,
+    it's refused with ArchiveInUse.
     """
     with archive.hold():
         if archive.recordings_of_its_song(recording)[1]:
@@ -137,6 +137,7 @@ def link_local_file(archive: Archive, recording: int, song: int) -> None:
     file is of that song already. While something else is changing the archive, it's refused with ArchiveInUse.
     """
     with archive.hold():
+        # This also refuses what can't be linked, before any backup.
         if not archive.is_linked(recording, song):
             archive.backup()
             archive.link_local_file(recording, song)
