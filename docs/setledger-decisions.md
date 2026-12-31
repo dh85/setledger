@@ -161,25 +161,32 @@ Agreed on 2026-12-31 (#207, and #147 for migrations).
 
 ## Moving to Apple Music
 
-Agreed on 2026-12-31. Where these differ from an earlier item, these hold. A live proof of concept, still to be run, could change items 67 to 71.
+Agreed on 2026-12-31. Where these differ from an earlier item, these hold. Items 75 to 81 come from a live proof of concept, whose results are in `docs/research/apple-music-2026-12.md`.
 
 66. **Apple Music replaces Spotify as the only provider** (ADR 0008), and its data is kept as Spotify's was (ADR 0009). SetLedger can't rename, reorder or delete Apple Music playlists, or take tracks out of them, so it lists those changes for the DJ to make. Items 6, 9, 10, 13, 14, 23, 32, 47 and 50, and the sync and preferred-recording specs, assume that it can, and are to be redesigned before they're built.
 67. **The first release only reads.** It imports set playlists by the existing rules, in the terminal. The MCP server changes only where its wording names Spotify.
-68. **A recording's Apple ID is its catalogue ID,** with the ISRC the catalogue gives. A library ID is never a recording's identity, because it changes when a song is removed and added again.
+68. **A recording's Apple ID is its catalogue ID,** with the ISRC the catalogue gives. A library ID is never a recording's identity, because it changes when a song is removed and added again. Item 75 covers songs whose catalogue ID no longer works.
 69. **Each user brings their own Apple developer key.** The team ID, the key ID and the path to the private key file come from environment variables. SetLedger signs a developer token for each run and never stores it or copies the key. The user token is kept in SetLedger's private cache folder, readable only by the user. When it expires, a command in the terminal opens the browser to log in again. The MCP server never logs in (item 58).
 70. **One small HTTP module is shared by every adapter that needs one,** and only it imports HTTPX2, used synchronously. It holds what isn't about any one provider: timeouts of 10 seconds, one pooled client for each run, retries, rate limits, checking URLs, network errors, logging, and a transport that tests can replace. Login, paging, reading responses and the messages the DJ sees stay in the adapter.
     - Tokens go only to the provider's API, over HTTPS. Redirects aren't followed.
-    - Only reads are retried, at most twice, after a lost connection or a 502, 503 or 504.
+    - Only reads are retried, at most twice, after a lost connection or a 502, 503 or 504. A 401 has its own rule (item 80).
     - After a 429 it waits only if asked to for 10 seconds or less. Otherwise the import stops, keeps the sets already stored and says how long to wait. This replaces item 59.
     - `--verbose` prints a line for each request: its method, path, status, time and retry number. It never shows a token, a header, a query string or a body.
 71. **`now-playing` takes a playlist's exact name.** If two playlists have that name, it says so and stops. The `spotify-playlist` command goes.
 72. **The archive starts afresh from Apple Music.** First, any set that's only in Spotify is copied to Apple Music. Then the DJ moves the old data folder somewhere safe, because an import skips a set that's already archived.
 73. **The change is one spec, in an order that keeps `main` working:** the HTTP module, the Apple Music adapter under the existing contract tests, the commands, then removing Spotify. It comes before importing through Claude, and #52 and #58 close with Spotify's removal.
 74. **SetLedger runs on macOS and Linux only,** WSL included. The code that allows for Windows is removed in an issue of its own.
+75. **A track whose catalogue ID no longer works takes Apple's equivalent song,** if its title and artist match the library's. SetLedger stores the equivalent's catalogue ID and ISRC. If there's no match, the track keeps its title, its artist and its old catalogue ID, has no ISRC, and isn't a local file, and the import reports it. Equivalents are looked up one song at a time, unless Apple's reply to several is shown to say which song each one is for.
+76. **A track with no catalogue ID is a local file,** by the rule the music library interface already has. An unavailable item is one Apple sends without a title.
+77. **Artists come from the catalogue song's list,** each with its Apple ID. With no catalogue song, the library's artist text is a single artist with no ID. That text is never split, because some artists' names contain "&" or a comma. A second artist is missed where the catalogue links only one.
+78. **A set playlist that holds a music video is skipped.** The import names the position and asks the DJ to swap in the song. The other sets still import.
+79. **A playlist is the DJ's own if Apple says they can edit it** (`canEdit`), and its change marker is `lastModifiedDate`. Neither needs a migration. A playlist someone else shares for editing may count as the DJ's own, if it's named like a set. Apple doesn't document that date for library playlists, so without it an import carries on, and doesn't say whether that set changed.
+80. **A read that gets a 401 is tried again up to three times,** after a short, growing wait and with a newly signed developer token, because Apple sometimes refuses a good key. Only then does SetLedger say that Apple doesn't accept the key. Login checks the key the same way before it opens the browser, because MusicKit reports a refused key as a "Storefront Country Code error". A 403 means the login has expired (item 69).
+81. **The limits are on requests, not seconds,** because Apple's speed varies: one for every 100 playlists listed, two for each new set of up to 100 tracks and one more for each song that needs an equivalent, and none for a set already archived. Retries, the key check and the login aren't counted. A first import can take about 10 minutes, so it shows its progress. Tests use made-up data and never contact Apple, the Apple adapter passes the same contract tests as Spotify's, and every check in `AGENTS.md` stays. Before the release, the maintainer tries the login and one import by hand.
 
 ## Still open
 
-- After the proof of concept: songs with no catalogue entry, music videos, telling the DJ's own playlists from shared ones, noticing changed playlists, and the test and performance limits.
+- What the proof of concept couldn't show about Apple Music: how long a login lasts, what an empty playlist and a music video look like, whether `canEdit` is true for someone else's shared playlist, and whether Apple's occasional 401s stop once a key has been in use for a while.
 
 - What the middle and last slots should aim for: the DJ writes these descriptions before step 7.
 - What the DJ plays from at venues, Spotify or DJ software. Needed for step 8, and it settles the risk ADR 0003 leaves open. Steps 2 to 7 go ahead before it's answered.

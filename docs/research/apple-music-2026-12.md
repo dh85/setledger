@@ -23,13 +23,22 @@ Sources:
 - **Changing playlists:** creating one, and adding tracks to its end. No endpoint is documented to rename, reorder, remove from or delete one.
 - **HTTPX2** has a synchronous client, a 5-second default timeout and a mock transport for tests. It retries only failures to connect. It doesn't follow redirects unless told to.
 
-## To be shown by a live proof of concept
+## Shown by a live proof of concept
 
-- That a page on this machine can log in and pass on the user token, and how long the token lasts. Reports say about 6 months, with no refresh.
-- That `include=catalog` works on a playlist's tracks.
-- Whether library playlists have `lastModifiedDate`, as others report, and whether every edit moves it.
-- What withdrawn, uploaded and duplicate songs look like, and what an empty playlist returns.
-- Whether `canEdit` is true for someone else's collaborative playlist.
+Run on 2026-12-31 against the maintainer's own library, reading only and printing no titles, names or IDs. Apple documents little of this, so it could change.
+
+- **Login:** a page on `http://127.0.0.1` can log in with MusicKit JS, and `authorize()` returns the user token.
+- **Refused keys:** when Apple refuses the developer key, MusicKit JS reports only "Storefront Country Code error". The developer token can be checked alone first, against `/v1/test` and the catalogue.
+- **401s from a good key:** while the key was new, Apple refused some requests and accepted the same ones moments later, once twice running. In one run, 10 of 586 were refused. The token's age made no difference. Why isn't known: the key may still have been spreading across Apple's servers.
+- **Playlists:** every library playlist had `canEdit` and `lastModifiedDate`. A few had no `name` or no `dateAdded`.
+- **Changes:** reordering a playlist, removing a song from it and renaming it each moved `lastModifiedDate` and kept the playlist's ID. The API showed each within about 10 seconds.
+- **Tracks:** `include=catalog` works on a playlist's tracks. About 95% came with a catalogue song, and every one of those had an ISRC. Every track had a title and an artist, even with no catalogue song.
+- **Songs that have lost their catalogue song:** almost all the rest still named a catalogue ID, in `playParams.catalogId`, that the catalogue no longer finds. Asked with `filter[equivalents]` for 210 such IDs, 25 at a time, Apple returned 209 songs, all with an ISRC. Whether each is the same song wasn't checked, nor whether the reply says which ID each is for.
+- **Artists:** `include=artists` on catalogue songs gives each artist's name and ID. For a few songs with one linked artist, that name isn't the whole `artistName`.
+- **Repeats:** a playlist can hold a song twice, and both copies have the same library ID.
+- **Speed:** requests made one at a time took about 0.6 seconds each on average, and the slowest 8.3 seconds. Several hundred in a row brought no 429.
+
+Not seen: music videos, empty playlists, someone else's playlist shared for editing, and how long a login lasts. Reports say about 6 months, with no refresh.
 
 ## Keeping Apple Music data
 
