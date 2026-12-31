@@ -486,7 +486,7 @@ reason = "Places that don't exist."
     assert re.findall(r"^- (.*)", run.output, re.MULTILINE) == [
         "Entry 1 has no reason",
         "Entry 2 has no reason",
-        "Entry 3 has no changes",
+        "Entry 3 has no list of [[harmless.changes]] tables",
         "Entry 4, change 1 isn't a table with file, function, before and after",
         "Entry 5 has an unknown field, line",
         "Entry 5, change 1 has no function",
@@ -499,13 +499,29 @@ reason = "Places that don't exist."
     ]
 
 
-def test_an_unknown_table_of_harmless_changes_is_refused(project: Project) -> None:
-    project.harmless.write_text('[[harmles]]\nreason = "Misspelt."\n', encoding="utf-8")
+@pytest.mark.parametrize(
+    ("written_wrongly", "problem"),
+    [
+        ('[[harmles]]\nreason = "Misspelt."', "The file has an unknown field, harmles"),
+        ('[harmless]\nreason = "One bracket."', "harmless isn't a list of [[harmless]] tables"),
+        ('harmless = ["text"]', "harmless isn't a list of [[harmless]] tables"),
+        ('[[harmless]]\nreason = "A number."\nchanges = 3', "Entry 1 has no list of [[harmless.changes]] tables"),
+        (
+            '[[harmless]]\nreason = "One bracket."\n[harmless.changes]\nfile = "a"',
+            "Entry 1 has no list of [[harmless.changes]] tables",
+        ),
+        ("[[harmless]", "It isn't valid TOML: "),
+    ],
+    ids=["misspelt", "one table", "not tables", "changes a number", "one change table", "not TOML"],
+)
+def test_wrongly_written_harmless_changes_are_refused(project: Project, written_wrongly: str, problem: str) -> None:
+    project.harmless.write_text(written_wrongly, encoding="utf-8")
 
     run = project.run("--pull-request")
 
     assert not run.passed
-    assert "- The file has an unknown field, harmles" in run.output
+    assert f"- {problem}" in run.output
+    assert "Traceback" not in run.output
 
 
 def test_a_harmless_change_in_a_method_names_its_class(project: Project) -> None:

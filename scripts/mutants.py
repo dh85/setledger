@@ -46,7 +46,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from difflib import unified_diff
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from mutmut.mutation.file_mutation import mutate_file_contents
 from mutmut.utils.format_utils import orig_function_and_class_names_from_key
@@ -118,7 +118,11 @@ def lines_changed(diff: list[str]) -> tuple[str, str]:
 
 def harmless_changes() -> set[Change]:
     """The changes listed in HARMLESS. Exits with every problem there is, if any, before the minutes a run takes."""
-    changes, problems = read_harmless(tomllib.loads(HARMLESS.read_text(encoding="utf-8")))
+    try:
+        contents = tomllib.loads(HARMLESS.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        refuse_harmless([f"It isn't valid TOML: {error}"])
+    changes, problems = read_harmless(contents)
     source = {path.relative_to(ROOT).as_posix(): path for path in (ROOT / "src").rglob("*.py")}
     listed: dict[Change, str] = {}
     for where, change in changes:
@@ -146,24 +150,29 @@ def harmless_changes() -> set[Change]:
                     f"differ, or have a test catch it:\n{change}"
                 )
     if problems:
-        name = HARMLESS.relative_to(ROOT).as_posix()
-        raise SystemExit(
-            "\n".join([f"No mutant was tested, as {name} needs correcting:", *(f"- {p}" for p in problems)])
-        )
+        refuse_harmless(problems)
     return set(listed)
+
+
+def refuse_harmless(problems: list[str]) -> NoReturn:
+    name = HARMLESS.relative_to(ROOT).as_posix()
+    raise SystemExit("\n".join([f"No mutant was tested, as {name} needs correcting:", *(f"- {p}" for p in problems)]))
 
 
 def read_harmless(contents: dict[str, Any]) -> tuple[list[tuple[str, Change]], list[str]]:
     """Each whole change, with where it is in the file, and what's wrong with the form of the rest."""
     changes: list[tuple[str, Change]] = []
     problems = unknown_fields("The file", contents, {"harmless"})
-    for number, entry in enumerate(contents.get("harmless", []), 1):
+    entries = contents.get("harmless", [])
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        return changes, [*problems, "harmless isn't a list of [[harmless]] tables"]
+    for number, entry in enumerate(entries, 1):
         where = f"Entry {number}"
         problems += unknown_fields(where, entry, {"reason", "changes"})
         if not is_text(entry.get("reason")):
             problems.append(f"{where} has no reason")
-        if not entry.get("changes"):
-            problems.append(f"{where} has no changes")
+        if not isinstance(entry.get("changes"), list) or not entry["changes"]:
+            problems.append(f"{where} has no list of [[harmless.changes]] tables")
             continue
         for position, change in enumerate(entry["changes"], 1):
             place = f"{where}, change {position}"
@@ -205,7 +214,8 @@ def functions_in(tree: ast.Module | ast.ClassDef) -> set[str]:
 def places_of(changes: list[Change], file: str) -> dict[Change, int]:
     """How many places in its function each of a file's changes can be made at, whether or not a test catches it there.
 
-    That's from the mutants mutmut makes of the file as it is now, which takes it a second at most.
+    That's from the mutants mutmut makes of the file as it is now. That takes a second or so for a long file, or several
+    on a busy machine, and every run waits for it.
     """
     # mutmut reads its settings from the folder it's in.
     with contextlib.chdir(ROOT):
