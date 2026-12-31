@@ -95,7 +95,8 @@ _songs = st.builds(
 
 def _set_answers(playlist: SetPlaylist) -> st.SearchStrategy[_SetAnswers]:
     # A song twice waits only where one track is there twice. Two recordings of one song can turn out not to be, once
-    # another set is read, and then the set is imported unasked: by an import run again, or by the next one.
+    # another set is read, and then the set is imported unasked: by an import run again, or by the next one. That's
+    # accepted (#192).
     surely_twice = any(playlist.items.count(name) > 1 for name in LENGTHS)
     return st.builds(
         _SetAnswers,
@@ -318,7 +319,8 @@ class _Held:
     songs: set[frozenset[_Track]]
     """Each song, as its recordings."""
     kept_apart: set[frozenset[frozenset[_Track]]]
-    """Each two songs kept apart."""
+    """Each two songs kept apart. Which of their recordings the DJ's answers were about isn't seen, as no operation shows
+    it."""
 
 
 def _held(archive: Archive) -> _Held:
