@@ -100,6 +100,24 @@ def test_a_reply_that_isnt_json_is_reported() -> None:
         network.api().read("/v1/next", {})
 
 
+def test_json_nested_too_deeply_to_read_is_reported() -> None:
+    network = Network(httpx2.Response(200, content=b"[" * 200_000))
+
+    with pytest.raises(NotJson):
+        network.api().read("/v1/next", {})
+
+
+def test_a_header_that_cant_be_sent_is_reported_without_its_value() -> None:
+    network = Network(OK)
+
+    with pytest.raises(NoReply) as error:
+        network.api().read("/v1/next", {"Authorization": f"Bearer {SECRET}é"})
+
+    assert SECRET not in _everything_in(error.value)
+    assert network.requests == []
+    assert network.waits == []
+
+
 @pytest.mark.parametrize(
     ("reply", "said"),
     [
@@ -108,6 +126,7 @@ def test_a_reply_that_isnt_json_is_reported() -> None:
         (httpx2.Response(200, text="<html>"), "JSON"),
         (httpx2.ReadTimeout("made up"), "timed out"),
         (httpx2.ReadError("made up"), "connection lost"),
+        (httpx2.ConnectError("made up"), "couldn't connect"),
     ],
 )
 def test_a_failure_says_which_path_failed_and_how(reply: httpx2.Response | Exception, said: str) -> None:
@@ -306,7 +325,7 @@ def _everything_in(error: BaseException | None) -> str:
     """All that an error and those it came from say, even those a traceback would leave out."""
     said = ""
     while error is not None:
-        said += "".join(traceback.format_exception(error, chain=False)) + repr(vars(error))
+        said += "".join(traceback.format_exception(error, chain=False)) + repr(error) + repr(vars(error))
         error = error.__cause__ or error.__context__
     return said
 

@@ -69,6 +69,7 @@ class NotJson(ReadFailed):
 class _Failure(Enum):
     """Why a request got no reply. HTTPX2's own errors aren't kept: they hold the request, with its headers."""
 
+    NOT_CONNECTED = "couldn't connect"
     LOST = "connection lost"
     TIMED_OUT = "timed out"
     UNUSABLE = "failed"
@@ -134,9 +135,12 @@ class JsonApi:
             return self._client.get(url, headers=headers)
         except httpx2.TimeoutException:
             return _Failure.TIMED_OUT
+        except httpx2.ConnectError:
+            return _Failure.NOT_CONNECTED
         except httpx2.NetworkError, httpx2.RemoteProtocolError:
             return _Failure.LOST
-        except httpx2.RequestError:
+        except httpx2.RequestError, UnicodeEncodeError:
+            # A header that isn't ASCII can't be sent, and the error for it holds the header's value.
             return _Failure.UNUSABLE
 
 
@@ -178,7 +182,7 @@ def _content(path: str, reply: httpx2.Response | _Failure) -> object:
         raise Refused(path, reply.status_code)
     try:
         return reply.json()
-    except ValueError:
+    except ValueError, RecursionError:
         pass
     # Raised out here so that it doesn't carry the parser's error, which holds the whole body.
     raise NotJson(f"GET {path} didn't return JSON")
