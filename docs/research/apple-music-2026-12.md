@@ -12,11 +12,11 @@ Sources:
 ## Documented
 
 - **Developer token:** every request needs one, a JWT signed with ES256 and a MusicKit private key, lasting at most 15,777,000 seconds (6 months).
-- **Music User Token:** requests for the user's library need one as well, in the `Music-User-Token` header. On the web, MusicKit JS gets it when the user logs in. A problem with the developer token is a 401, and with the user token a 403.
+- **Music User Token:** requests for the user's library need one as well, in the `Music-User-Token` header. On the web, MusicKit JS gets it when the user logs in. A 401 is a problem with the developer token or, for the user's library, a user who isn't signed in or has no valid subscription. A 403 is a problem with the user token, or an account that hasn't accepted the "Media and Apple Music privacy setting".
 - **Library playlists** have `name`, `canEdit`, `hasCatalog` and `isPublic`, and optionally `dateAdded`. No owner or change date is documented. `lastModifiedDate` is documented only for catalogue playlists.
 - **A playlist's tracks** are ordered library songs and library music videos, 25 a page by default and 100 at most.
 - **Library songs** have a title, one `artistName`, a length and sometimes a release date, but no ISRC. Their `catalog` relationship leads to the catalogue song, if there is one.
-- **Catalogue songs** can have an ISRC, and have an `artists` relationship. Up to 300 can be asked for by ID at once. One ISRC can be several catalogue songs.
+- **Catalogue songs** can have an ISRC, and have an `artists` relationship. Up to 300 can be asked for by ID at once. One ISRC can be several catalogue songs. Every catalogue request names a storefront, the user's country, which `/v1/me/storefront` gives.
 - **IDs:** a library ID isn't the catalogue ID, and it changes when an item is removed and added again.
 - **Paging:** `next` is a path within the API, not a full URL.
 - **Limits:** too many requests is a 429. Apple gives no figures, and doesn't mention `Retry-After`.
@@ -31,7 +31,7 @@ Run on 2026-12-31 against the maintainer's own library, reading only and printin
 - **Refused keys:** when Apple refuses the developer key, MusicKit JS reports only "Storefront Country Code error". The developer token can be checked alone first, against `/v1/test` and the catalogue.
 - **401s from a good key:** while the key was new, Apple refused some requests and accepted the same ones moments later, once twice running. In one run, 10 of 586 were refused. The token's age made no difference. Why isn't known: the key may still have been spreading across Apple's servers.
 - **Playlists:** every library playlist had `canEdit` and `lastModifiedDate`. A few had no `name` or no `dateAdded`.
-- **Changes:** reordering a playlist, removing a song from it and renaming it each moved `lastModifiedDate` and kept the playlist's ID. The API showed each within about 10 seconds.
+- **Changes:** reordering a playlist, removing a song from it and renaming it each moved `lastModifiedDate` and kept the playlist's ID. The API showed each within about 10 seconds. Apple Music wouldn't add a second copy of a song when asked to, and adding a different song wasn't tried, so whether adding one moves the date isn't known.
 - **Tracks:** `include=catalog` works on a playlist's tracks. About 95% came with a catalogue song, and every one of those had an ISRC. Every track had a title and an artist, even with no catalogue song.
 - **Songs that have lost their catalogue song:** almost all the rest still named a catalogue ID, in `playParams.catalogId`, that the catalogue no longer finds. Asked with `filter[equivalents]` for 210 such IDs, 25 at a time, Apple returned 209 songs, all with an ISRC. Whether each is the same song wasn't checked, nor whether the reply says which ID each is for.
 - **Artists:** `include=artists` on catalogue songs gives each artist's name and ID. For a few songs with one linked artist, that name isn't the whole `artistName`.
@@ -48,3 +48,5 @@ From section 3.3.6(D) of the licence agreement:
 - "album art and music-related text from the MusicKit API may not be used separately from music playback or managing playlists".
 - "Metadata from users (such as playlists and favorites) may be used only to provide a service or function that is clearly disclosed to end users and that is directly relevant to the use of Your Application".
 - No clause found there says in so many words whether metadata may be kept.
+
+Section 3.3.3(D) comes closest: an application may not "use any robot, spider, site search or other retrieval application or device to scrape, mine, retrieve, cache, analyze or index software, data or services provided by Apple or its licensors [...] except the data that Apple expressly provides or makes available to You in connection with such services". Data from the Apple Music API may well fall under that exception, but the agreement doesn't say so.
