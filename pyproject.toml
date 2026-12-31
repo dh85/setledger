@@ -66,10 +66,22 @@ docstring-code-format = true
 testpaths = ["tests"]
 # --disable-socket blocks the network. It blocks Unix sockets too, so a test that runs an event loop without the marker in
 # .claude/rules/testing.md fails on every system, not only on Windows.
-addopts = ["-q", "-n", "auto", "--strict-markers", "--strict-config", "--disable-socket"]
+# The tests of scripts/mutants.py are slow and don't check SetLedger, so they're left out unless asked for (see AGENTS.md).
+# Any other -m replaces this one.
+addopts = [
+    "-q",
+    "-n",
+    "auto",
+    "--strict-markers",
+    "--strict-config",
+    "--disable-socket",
+    "-m",
+    "not starts_mutation_runs",
+]
 xfail_strict = true
 markers = [
     "generates_sequences: a test that generates sequences of operations, left out of mutation runs (see [tool.mutmut])",
+    "starts_mutation_runs: a test that starts real mutation runs, left out unless asked for with -m starts_mutation_runs",
 ]
 filterwarnings = ["error"]
 
