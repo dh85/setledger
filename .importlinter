@@ -11,7 +11,8 @@ include_external_packages = True
 
 # Each layer imports only from those below it, and modules with | between them don't import each other.
 # The domain depends on nothing. The operations are given a music library, so they never import an adapter such as
-# spotify, and a new adapter goes beside it. cli is above mcp_server because it starts the server.
+# spotify, and a new adapter goes beside it. json_api is below the adapters, which read their provider's API through it.
+# cli is above mcp_server because it starts the server.
 # Exhaustive, so a new module fails until it's given a layer here.
 [importlinter:contract:layers]
 name = Each layer imports only from those below it
@@ -24,7 +25,7 @@ layers =
     now_playing
     operations | spotify
     migrations
-    storage | settings | text
+    storage | settings | text | json_api
     domain | music_library
 
 # The layers leave out the package's own __init__.py, so code put there would escape them.
@@ -70,6 +71,13 @@ protected_modules =
     spotipy
     requests
 allowed_importers = setledger.spotify
+
+# json_api keeps tokens to the provider's own host and out of logs, so nothing else makes HTTP requests with httpx2.
+[importlinter:contract:http-library]
+name = Only the JSON API module imports HTTPX2
+type = protected
+protected_modules = httpx2
+allowed_importers = setledger.json_api
 
 # How the archive is stored is storage's business.
 [importlinter:contract:database-libraries]
