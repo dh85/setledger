@@ -181,6 +181,12 @@ def _set_playlists(provider: str, fewest: int) -> st.SearchStrategy[_SetPlaylist
     )
 
 
+def _edited_items(provider: str) -> st.SearchStrategy[list[str]]:
+    return st.lists(
+        st.sampled_from([*_tracks_from(provider), *_LOCAL_FILES, *_EPISODES, _UNAVAILABLE]), max_size=4, unique=True
+    )
+
+
 def _answers(*, can_wait: bool) -> st.SearchStrategy[_Answers]:
     songs_twice: list[_SongTwiceAnswer] = ["each", "first", "last"]
     return st.builds(
@@ -213,24 +219,9 @@ _archived_streamed_and_new_set = (
     .flatmap(lambda machine: st.sampled_from(machine.streamed_tracks()))
     .flatmap(lambda track: st.tuples(st.just(track), _set_playlists(_STREAMED[track].provider, 1)))
 )
-# With None for its items left as they are.
-_archived_set_and_edited_items = (
-    st.runner()
-    .flatmap(lambda machine: st.sampled_from(list(machine.sets)))
-    .flatmap(
-        lambda name: st.tuples(
-            st.just(name),
-            st.none()
-            | st.runner().flatmap(
-                lambda machine: st.lists(
-                    st.sampled_from(
-                        [*_tracks_from(machine.playlists[name].provider), *_LOCAL_FILES, *_EPISODES, _UNAVAILABLE]
-                    ),
-                    max_size=4,
-                    unique=True,
-                )
-            ),
-        )
+_archived_set_and_edited_items = st.runner().flatmap(
+    lambda machine: st.sampled_from(list(machine.sets)).flatmap(
+        lambda name: st.tuples(st.just(name), st.none() | _edited_items(machine.playlists[name].provider))
     )
 )
 # Counted back from the newest, which is 0.
