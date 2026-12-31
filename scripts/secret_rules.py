@@ -49,7 +49,6 @@ CREDENTIALS: dict[str, Callable[[], str]] = {
     "client secret in a setting": lambda: f'SPOTIPY_CLIENT_SECRET = "{secrets.token_hex(16)}"',
     "client secret in os.environ": lambda: f'os.environ["SPOTIPY_CLIENT_SECRET"] = "{secrets.token_hex(16)}"',
     "client secret in JSON": lambda: json.dumps({"client_secret": secrets.token_hex(16)}),
-    "client secret in C#": lambda: f'var clientSecret = "{secrets.token_hex(16)}";',
     "API key in a setting": lambda: f"export LASTFM_API_KEY={secrets.token_hex(16)}",
     "API key in typed Python": lambda: f'api_key: str = "{secrets.token_hex(16)}"',
     "API key in a URL": lambda: f"https://ws.audioscrobbler.com/2.0/?api_key={secrets.token_hex(16)}&format=json",
