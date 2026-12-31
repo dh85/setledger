@@ -121,7 +121,8 @@ def answer_near_misses(session: Session, answers: Iterable[tuple[int, int, bool]
     for first, second, same in answers:
         if same:
             one, other = session.get_one(RecordingRow, first), session.get_one(RecordingRow, second)
-            if not _group(session, one, other) and one.song_id != other.song_id:
+            _group(session, one, other)
+            if one.song_id != other.song_id:
                 refused.append((first, second))
     return refused
 
@@ -342,20 +343,19 @@ def _first_of_the_same_song(session: Session, recording: RecordingRow) -> Record
     return None if same is None else session.get_one(RecordingRow, same.id)
 
 
-def _group(session: Session, first: RecordingRow, second: RecordingRow) -> bool:
+def _group(session: Session, first: RecordingRow, second: RecordingRow) -> None:
     """Make every recording of the second recording's song one of the first's song, unless they're one song already or
-    the DJ has kept them apart. Whether it did.
+    the DJ has kept them apart.
     """
     keep, other = first.song_id, second.song_id
     if keep == other or frozenset({keep, other}) in songs_kept_apart(session):
-        return False
+        return
     # Moved by the relationship, not the column, so no row loaded earlier is left holding the song that goes.
     kept = session.get_one(SongRow, keep)
     for recording in session.scalars(select(RecordingRow).where(RecordingRow.song_id == other)):
         recording.song = kept
     session.flush()
     session.delete(session.get_one(SongRow, other))
-    return True
 
 
 def _keep_apart(session: Session, first: int, second: int) -> None:
