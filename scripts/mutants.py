@@ -20,6 +20,9 @@ A mutant that takes too long counts as caught, but on a busy machine one that no
 So those are tested again, few at a time. That's slow, as most are stuck in a loop, so --changed only says how many there
 are, and leaves them for the next --pull-request run.
 
+tests/harmless_mutants.toml lists the harmless ones, each excused only in its own function. Every run checks that list
+before it tests anything, and stops if an entry is incomplete, or fits no place or more than one.
+
 Only one run goes at a time, as they share the mutants folder: with another going, this exits with status 75 at once.
 
 Every run keeps .mutant-killers.tsv: which tests killed each function's mutants, so the next run tries those first
@@ -41,7 +44,12 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from difflib import unified_diff
 from pathlib import Path
+from typing import Any, NoReturn
+
+from mutmut.mutation.file_mutation import mutate_file_contents
+from mutmut.utils.format_utils import orig_function_and_class_names_from_key
 
 ROOT = Path(__file__).resolve().parent.parent
 HARMLESS = ROOT / "tests" / "harmless_mutants.toml"
@@ -61,8 +69,21 @@ SURVIVED_CODE = 0
 # Few enough not to slow each other down.
 SUSPECTS_AT_ONCE = 2
 
-# The lines a mutant removes and the lines it puts in their place.
-type Change = tuple[str, str]
+
+@dataclass(frozen=True, order=True)
+class Change:
+    """What a mutant does: the lines it removes and those it puts in their place, and the function it does that in."""
+
+    file: str
+    # With its class, if it has one. A change inside a nested function is in the outer one.
+    function: str
+    before: str
+    after: str
+
+    def __str__(self) -> str:
+        """As an entry in HARMLESS gives it. JSON's strings are TOML's too."""
+        fields = (f"{name} = {json.dumps(value, ensure_ascii=False)}" for name, value in vars(self).items())
+        return "\n".join(["[[harmless.changes]]", *fields])
 
 
 def mutmut(*arguments: str) -> str:
@@ -78,15 +99,146 @@ def mutmut(*arguments: str) -> str:
 
 
 def change_made_by(mutant: str) -> Change:
-    # The first two lines of a diff name the files.
-    body = mutmut("show", mutant).split("\n+++ ", 1)[1].splitlines()[1:]
-    before, after = ("\n".join(line[1:].strip() for line in body if line.startswith(sign)) for sign in "-+")
+    # The first two lines of a diff name the file.
+    file, *body = mutmut("show", mutant).split("\n+++ ", 1)[1].splitlines()
+    return Change(Path(file).as_posix(), function_named_in(mutant), *lines_changed(body))
+
+
+def function_named_in(mutant: str) -> str:
+    """The function a mutant is of, as the source has it, with its class if it has one."""
+    name, class_name = orig_function_and_class_names_from_key(mutant)
+    return f"{class_name}.{name}" if class_name else name
+
+
+def lines_changed(diff: list[str]) -> tuple[str, str]:
+    """The lines a diff removes and those it adds, without the two that name the files."""
+    before, after = ("\n".join(line[1:].strip() for line in diff if line.startswith(sign)) for sign in "-+")
     return before, after
 
 
 def harmless_changes() -> set[Change]:
-    groups = tomllib.loads(HARMLESS.read_text(encoding="utf-8")).get("harmless", [])
-    return {(before, after) for group in groups for before, after in group["changes"]}
+    """The changes listed in HARMLESS. Exits with every problem there is, if any, before the minutes a run takes."""
+    try:
+        contents = tomllib.loads(HARMLESS.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        refuse_harmless([f"It isn't valid TOML: {error}"])
+    changes, problems = read_harmless(contents)
+    source = {path.relative_to(ROOT).as_posix(): path for path in (ROOT / "src").rglob("*.py")}
+    listed: dict[Change, str] = {}
+    for where, change in changes:
+        if change in listed:
+            problems.append(f"{where} is listed already, in {listed[change].split(',')[0].lower()}")
+            continue
+        listed[change] = where
+    in_source: defaultdict[str, list[Change]] = defaultdict(list)
+    for change, where in listed.items():
+        if change.file not in source:
+            problems.append(f"{where} names a file that isn't in src: {change.file}")
+        elif change.function not in functions_in(ast.parse(source[change.file].read_bytes(), filename=change.file)):
+            problems.append(f"{where} names a function that isn't in {change.file}: {change.function}")
+        else:
+            in_source[change.file].append(change)
+    for file, wanted in in_source.items():
+        for change, places in places_of(wanted, file).items():
+            if places == 0:
+                problems.append(
+                    f"{listed[change]} gives a change mutmut can't make there. Remove it, or correct it:\n{change}"
+                )
+            elif places > 1:
+                problems.append(
+                    f"{listed[change]} fits {places} places in its function, and may be harmless in only one. Make the code "
+                    f"differ, or have a test catch it:\n{change}"
+                )
+    if problems:
+        refuse_harmless(problems)
+    return set(listed)
+
+
+def refuse_harmless(problems: list[str]) -> NoReturn:
+    name = HARMLESS.relative_to(ROOT).as_posix()
+    raise SystemExit("\n".join([f"No mutant was tested, as {name} needs correcting:", *(f"- {p}" for p in problems)]))
+
+
+def read_harmless(contents: dict[str, Any]) -> tuple[list[tuple[str, Change]], list[str]]:
+    """Each whole change, with where it is in the file, and what's wrong with the form of the rest."""
+    changes: list[tuple[str, Change]] = []
+    problems = unknown_fields("The file", contents, {"harmless"})
+    entries = contents.get("harmless", [])
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        return changes, [*problems, "harmless isn't a list of [[harmless]] tables"]
+    for number, entry in enumerate(entries, 1):
+        where = f"Entry {number}"
+        problems += unknown_fields(where, entry, {"reason", "changes"})
+        if not is_text(entry.get("reason")):
+            problems.append(f"{where} has no reason")
+        if not isinstance(entry.get("changes"), list) or not entry["changes"]:
+            problems.append(f"{where} has no list of [[harmless.changes]] tables")
+            continue
+        for position, change in enumerate(entry["changes"], 1):
+            place = f"{where}, change {position}"
+            if not isinstance(change, dict):
+                problems.append(f"{place} isn't a table with file, function, before and after")
+                continue
+            wrong = [
+                f"{place} has no {name}" for name in ("file", "function", "before") if not is_text(change.get(name))
+            ]
+            # Blank when the mutant only removes lines.
+            if not isinstance(change.get("after"), str):
+                wrong.append(f"{place} has no after")
+            wrong += unknown_fields(place, change, {"file", "function", "before", "after"})
+            problems += wrong
+            if not wrong:
+                changes.append((place, Change(**change)))
+    return changes, problems
+
+
+def is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def unknown_fields(where: str, table: dict[str, Any], known: set[str]) -> list[str]:
+    return [f"{where} has an unknown field, {name}" for name in table if name not in known]
+
+
+def functions_in(tree: ast.Module | ast.ClassDef) -> set[str]:
+    """The functions mutmut can name a mutant by: those of a module, and of its classes with the class's name."""
+    found = set()
+    for statement in tree.body:
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+            found.add(statement.name)
+        elif isinstance(statement, ast.ClassDef):
+            found |= {f"{statement.name}.{name}" for name in functions_in(statement)}
+    return found
+
+
+def places_of(changes: list[Change], file: str) -> dict[Change, int]:
+    """How many places in its function each of a file's changes can be made at, whether or not a test catches it there.
+
+    That's from the mutants mutmut makes of the file as it is now. That takes a second or so for a long file, or several
+    on a busy machine, and every run waits for it.
+    """
+    # mutmut reads its settings from the folder it's in.
+    with contextlib.chdir(ROOT):
+        mutated = mutate_file_contents(file, (ROOT / file).read_text(encoding="utf-8"))
+    lines = mutated.code.split("\n")
+
+    def code_of(generated: str) -> str:
+        span = mutated.line_span_by_function_name[generated]
+        name, _ = orig_function_and_class_names_from_key(generated)
+        return "\n".join(lines[span.start - 1 : span.end]).replace(generated, name)
+
+    # The whole function after each change: two mutants that leave the same code are one place.
+    results: dict[Change, set[str]] = {change: set() for change in changes}
+    functions = {change.function for change in changes}
+    for mutant in mutated.mutant_names:
+        function = function_named_in(mutant)
+        if function in functions:
+            original, code = code_of(f"{function_of(mutant)}__mutmut_orig"), code_of(mutant)
+            diff = list(unified_diff(original.split("\n"), code.split("\n"), lineterm=""))[2:]
+            change = Change(file, function, *lines_changed(diff))
+            if change in results:
+                results[change].add(code)
+    return {change: len(codes) for change, codes in results.items()}
 
 
 SOURCES = ROOT / "mutants" / "sources.json"
@@ -419,7 +571,7 @@ def changes_made_by(mutants: list[str]) -> dict[str, Change]:
         return dict(zip(mutants, pool.map(change_made_by, mutants), strict=True))
 
 
-def may_be_caught_after_all(coverage_known: set[str], *, only_new_functions: bool) -> bool:
+def may_be_caught_after_all(coverage_known: set[str], harmless: set[Change], *, only_new_functions: bool) -> bool:
     """Whether a mutant not caught, and not known to be harmless, may be caught by a test mutmut doesn't know covers it.
 
     mutmut finds which functions a test covers only when the test is new or changed. So it doesn't know which of the
@@ -433,7 +585,7 @@ def may_be_caught_after_all(coverage_known: set[str], *, only_new_functions: boo
         for mutant, code in codes.items()
         if code == SURVIVED_CODE and not (only_new_functions and function_of(mutant) in coverage_known)
     ]
-    return not harmless_changes().issuperset(changes_made_by(uncaught).values())
+    return not harmless.issuperset(changes_made_by(uncaught).values())
 
 
 def forget_what_tests_cover(stats: Path) -> None:
@@ -491,6 +643,7 @@ def run() -> int:
         "dependency did",
     )
     options = parser.parse_args()
+    harmless = harmless_changes()
     stats = ROOT / "mutants" / "mutmut-stats.json"
     if not (options.changed or options.pull_request):
         shutil.rmtree(ROOT / "mutants", ignore_errors=True)
@@ -521,7 +674,7 @@ def run() -> int:
         print(line)
     finds_coverage = finds_coverage or bool(retested_all)
     # --changed looks only at new functions, as finding coverage takes a while and a mutant is often not caught yet.
-    if not finds_coverage and may_be_caught_after_all(coverage_known, only_new_functions=options.changed):
+    if not finds_coverage and may_be_caught_after_all(coverage_known, harmless, only_new_functions=options.changed):
         print("Some mutants not caught may have tests mutmut doesn't know of: finding again what each test covers")
         forget_what_tests_cover(stats)
         mutmut("run")
@@ -559,22 +712,21 @@ def run() -> int:
     print(f"Tested {len(set(mutant_runs()[runs_before:]))} of {len(codes)} mutants.")
     missed = [mutant for mutant in results if codes[mutant] not in CAUGHT_CODES]
     changes = changes_made_by(missed)
-    harmless = harmless_changes()
     # By name, though names are numbered afresh when a function changes: mutmut tests all of that one's mutants again.
     save(HARMLESS_LAST_TIME, [name for name in missed if changes[name] in harmless])
 
     failed = False
-    for mutant, (before, after) in changes.items():
-        if results[mutant] != "survived" or (before, after) not in harmless:
+    for mutant, change in changes.items():
+        if results[mutant] != "survived" or change not in harmless:
             failed = True
-            print(f"\nNot caught ({results[mutant]}): {mutant}\n- {before}\n+ {after}")
+            print(f"\nNot caught ({results[mutant]}): {mutant}\n{change}")
     unneeded = harmless - set(changes.values())
     # A harmless mutant that took too long may still survive when --pull-request tests it again.
     if options.changed and unneeded:
         unneeded -= set(changes_made_by(suspects).values())
-    for before, after in sorted(unneeded):
+    for change in sorted(unneeded):
         failed = True
-        print(f"\nNo longer needed in {HARMLESS.relative_to(ROOT)}:\n- {before}\n+ {after}")
+        print(f"\nNo longer needed in {HARMLESS.relative_to(ROOT)}:\n{change}")
     if not failed:
         print(f"Every mutant was caught, apart from {len(missed)} known to be harmless.")
     if options.changed or options.pull_request:

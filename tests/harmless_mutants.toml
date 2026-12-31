@@ -1,14 +1,16 @@
 # Changes mutmut makes to the app that no test can or should catch, each with the reason.
-# An entry is the code before and after the change. Check that the reason still holds before adding or keeping one.
+# Each change names its file and function, with its class if it has one, and gives the code before and after. It excuses
+# only that change there, so it can't be one that fits two places in the function. A function inside another goes by the
+# outer one's name. Check that the reason still holds before adding or keeping a change, or moving it to a renamed function.
 
 [[harmless]]
 reason = "Archive.remember_odd_names writes an answer's venue and set date together, so both are None or neither is."
-changes = [
-    [
-        "if row.venue is None or row.set_date is None:",
-        "if row.venue is None and row.set_date is None:",
-    ],
-]
+
+[[harmless.changes]]
+file = "src/setledger/storage/names.py"
+function = "_odd_name_answer"
+before = "if row.venue is None or row.set_date is None:"
+after = "if row.venue is None and row.set_date is None:"
 
 [[harmless]]
 reason = """Grouping only compares recordings that share artists, or a lead artist for near-misses, so it needn't \
@@ -16,66 +18,74 @@ compare every two recordings in the archive. same_song_automatically and near_mi
 comparing every two groups the same songs and asks about the same pairs of songs, only more slowly. A near-miss \
 between two songs may then be shown by another pair of their recordings, but the DJ is asked the same question \
 about the same two songs, and their answer is kept the same way."""
-changes = [
-    [
-        "firsts = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])",
-        "firsts = by_artists.setdefault(None, [])",
-    ],
-    [
-        "by_artists.setdefault(frozenset(recording.artists), []).append(recording)",
-        "by_artists.setdefault(None, []).append(recording)",
-    ],
-    [
-        "by_lead_artist.setdefault(recording.artists[0], []).append(recording)",
-        "by_lead_artist.setdefault(None, []).append(recording)",
-    ],
-    [
-        "others = plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)",
-        "others = plain_recordings(session, RecordingRow.id != recording.id)",
-    ],
-]
+
+[[harmless.changes]]
+file = "src/setledger/storage/catalogue.py"
+function = "group_songs"
+before = "firsts = by_artists.setdefault(frozenset(artist.id for artist in found.artists), [])"
+after = "firsts = by_artists.setdefault(None, [])"
+
+[[harmless.changes]]
+file = "src/setledger/storage/catalogue.py"
+function = "near_misses"
+before = "by_artists.setdefault(frozenset(recording.artists), []).append(recording)"
+after = "by_artists.setdefault(None, []).append(recording)"
+
+[[harmless.changes]]
+file = "src/setledger/storage/catalogue.py"
+function = "near_misses"
+before = "by_lead_artist.setdefault(recording.artists[0], []).append(recording)"
+after = "by_lead_artist.setdefault(None, []).append(recording)"
+
+[[harmless.changes]]
+file = "src/setledger/storage/catalogue.py"
+function = "_first_of_the_same_song"
+before = "others = plain_recordings(session, RecordingRow.id.in_(credited), RecordingRow.id != recording.id)"
+after = "others = plain_recordings(session, RecordingRow.id != recording.id)"
 
 [[harmless]]
 reason = """The MCP SDK makes a Context itself when a call is given none, and only a tool that asks for its Context, \
 to log or report progress, could tell the two apart. None of SetLedger's tools does. Remove this once one does."""
-changes = [
-    [
-        "return await super().call_tool(name, arguments, context)",
-        "return await super().call_tool(name, arguments, None)",
-    ],
-    [
-        "return await super().call_tool(name, arguments, context)",
-        "return await super().call_tool(name, arguments, )",
-    ],
-]
+
+[[harmless.changes]]
+file = "src/setledger/mcp_server.py"
+function = "_Server.call_tool"
+before = "return await super().call_tool(name, arguments, context)"
+after = "return await super().call_tool(name, arguments, None)"
+
+[[harmless.changes]]
+file = "src/setledger/mcp_server.py"
+function = "_Server.call_tool"
+before = "return await super().call_tool(name, arguments, context)"
+after = "return await super().call_tool(name, arguments, )"
 
 [[harmless]]
 reason = """Only check_restorable leaves back_up_first out, for its copy of a backup in a temporary folder. Backing \
 that up first would put another copy in the same folder, which is deleted as soon as the check is done."""
-changes = [
-    [
-        "def _migrate(path: Path, called: str, *, back_up_first: bool = False) -> None:",
-        "def _migrate(path: Path, called: str, *, back_up_first: bool = True) -> None:",
-    ],
-]
+
+[[harmless.changes]]
+file = "src/setledger/storage/migrate.py"
+function = "_migrate"
+before = "def _migrate(path: Path, called: str, *, back_up_first: bool = False) -> None:"
+after = "def _migrate(path: Path, called: str, *, back_up_first: bool = True) -> None:"
 
 [[harmless]]
 reason = """A restore gives up waiting for the archive once some seconds have passed. The two differ only when a try \
 ends at exactly that instant of the clock, and then only by whether there's one more try, a quarter of a second later."""
-changes = [
-    [
-        "if time.monotonic() > give_up:",
-        "if time.monotonic() >= give_up:",
-    ],
-]
+
+[[harmless.changes]]
+file = "src/setledger/storage/backups.py"
+function = "put_back"
+before = "if time.monotonic() > give_up:"
+after = "if time.monotonic() >= give_up:"
 
 [[harmless]]
 reason = """Waiting to hold the archive ends once some seconds have passed, or at once with no wait. The two differ only \
 when a try ends at exactly that instant of the clock, and then only by whether there's one more try, a tenth of a second \
 later."""
-changes = [
-    [
-        "if time.monotonic() >= give_up:",
-        "if time.monotonic() > give_up:",
-    ],
-]
+
+[[harmless.changes]]
+file = "src/setledger/storage/hold.py"
+function = "_locked_within"
+before = "if time.monotonic() >= give_up:"
+after = "if time.monotonic() > give_up:"

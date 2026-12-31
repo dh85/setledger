@@ -52,11 +52,18 @@ def test_both():
 """
 
 
+def written(function: str, before: str, after: str) -> list[str]:
+    """A change to the project's source, as an entry gives it and the script prints it."""
+    place = ['file = "src/made_up/__init__.py"', f"function = {json.dumps(function)}"]
+    return [*place, f"before = {json.dumps(before)}", f"after = {json.dumps(after)}"]
+
+
 class Project:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.source = folder / "src" / "made_up" / "__init__.py"
         self.tests = folder / "tests" / "test_numbers.py"
+        self.harmless = folder / "tests" / "harmless_mutants.toml"
 
     @classmethod
     def create(cls, folder: Path) -> Project:
@@ -78,6 +85,13 @@ class Project:
         text = self.tests.read_text(encoding="utf-8")
         assert text.count(before) == 1
         self.tests.write_text(text.replace(before, after), encoding="utf-8")
+
+    def excuse(self, *changes: tuple[str, str, str], reason: str = "No user could notice.") -> None:
+        """List only these changes to the project's source as harmless: each a function, and the code before and after."""
+        lines = ["[[harmless]]", f"reason = {json.dumps(reason)}"]
+        for function, before, after in changes:
+            lines += ["[[harmless.changes]]", *written(function, before, after)]
+        self.harmless.write_text("\n".join(lines), encoding="utf-8")
 
     def start(self, *options: str) -> subprocess.Popen[str]:
         # Without what the test run around this one set for its own processes.
@@ -152,7 +166,7 @@ def test_a_test_weakened_so_that_it_misses_a_mutant_is_noticed(project: Project)
     run = project.run("--pull-request")
 
     assert not run.passed
-    assert "- return number + 1\n+ return number + 2" in run.output
+    assert 'before = "return number + 1"\nafter = "return number + 2"' in run.output
 
 
 def test_a_changed_test_retests_only_the_mutants_it_caught(project: Project) -> None:
@@ -190,7 +204,7 @@ def test_a_tests_changed_parameters_count_as_a_change_to_it(project: Project) ->
     run = project.run("--pull-request")
 
     assert not run.passed
-    assert "+ return number + 2" in run.output
+    assert 'after = "return number + 2"' in run.output
 
 
 def test_a_changed_helper_retests_every_mutant_its_file_covers(project: Project) -> None:
@@ -338,7 +352,7 @@ def test_a_test_put_back_after_a_stopped_run_is_noticed(project: Project) -> Non
     run = project.run("--pull-request")
 
     assert not run.passed
-    assert "+ return number + 2" in run.output
+    assert 'after = "return number + 2"' in run.output
 
 
 def test_a_note_from_an_older_script_has_every_mutant_tested(project: Project) -> None:
@@ -364,7 +378,7 @@ def test_a_fixture_named_like_a_test_counts_as_a_helper(project: Project) -> Non
     run = project.run("--pull-request")
 
     assert not run.passed
-    assert "+ return number + 2" in run.output
+    assert 'after = "return number + 2"' in run.output
 
 
 def test_a_test_file_that_cannot_be_read_is_named(project: Project) -> None:
@@ -386,3 +400,150 @@ def test_a_test_that_uses_a_fixture_by_name_is_still_a_test(project: Project) ->
 
     assert run.passed, run.output
     assert run.tested == 2
+
+
+ADD_ONE = [("add_one", "return number + 1", "return number - 1"), ("add_one", "return number + 1", "return number + 2")]
+
+
+def test_a_harmless_change_is_excused_only_in_its_own_function(project: Project) -> None:
+    project.edit("check(add_one(double(0)), 1)", "add_one(double(0))")
+    project.excuse(*ADD_ONE)
+    excused = project.run("--pull-request")
+    assert excused.passed, excused.output
+    with project.source.open("a", encoding="utf-8") as source:
+        source.write("\n\ndef next_after(number):\n    return number + 1\n")
+    project.edit("def test_both():", "def test_both():\n    next_after(1)")
+    project.edit("import add_one, double", "import add_one, double, next_after")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "\n".join(written("next_after", "return number + 1", "return number + 2")) in run.output
+    assert 'function = "add_one"' not in run.output
+
+
+# Every kind of run, as each checks the harmless changes before it tests anything.
+EVERY_RUN = pytest.mark.parametrize("options", [[], ["--pull-request"], ["--changed"]], ids=["full", "PR", "changed"])
+
+
+@EVERY_RUN
+def test_a_harmless_change_that_fits_two_places_in_its_function_is_refused(
+    project: Project, options: list[str]
+) -> None:
+    # A test catches it at the first place, but not at the second.
+    with project.source.open("a", encoding="utf-8") as source:
+        source.write("\n\ndef next_after(number):\n    if number:\n        return number + 1\n    return number + 1\n")
+    project.edit("def test_both():", "def test_both():\n    next_after(0)\n    check(next_after(1), 2)")
+    project.edit("import add_one, double", "import add_one, double, next_after")
+    project.excuse(("next_after", "return number + 1", "return number + 2"))
+
+    run = project.run(*options)
+
+    assert not run.passed
+    assert "fits 2 places" in run.output
+    assert "\n".join(written("next_after", "return number + 1", "return number + 2")) in run.output
+    assert "Tested" not in run.output
+
+
+def test_every_problem_with_the_harmless_changes_is_listed_before_any_mutant_is_tested(project: Project) -> None:
+    whole = 'file = "src/made_up/__init__.py"\nfunction = "add_one"\nbefore = "a"\nafter = "b"\n'
+    project.harmless.write_text(
+        f"""
+[[harmless]]
+[[harmless.changes]]
+{whole}
+[[harmless]]
+reason = " "
+[[harmless.changes]]
+{whole}
+[[harmless]]
+reason = "No changes."
+[[harmless]]
+reason = "The old form."
+changes = [["return number + 1", "return number + 2"]]
+[[harmless]]
+reason = "Fields missing, not text, blank and unknown."
+line = 7
+[[harmless.changes]]
+file = "src/made_up/__init__.py"
+before = 3
+after = ""
+count = 2
+[[harmless]]
+reason = "Places that don't exist."
+[[harmless.changes]]
+{whole.replace("made_up/", "made_up/../made_up/")}
+[[harmless.changes]]
+{whole.replace("add_one", "add_two")}
+""",
+        encoding="utf-8",
+    )
+
+    run = project.run()
+
+    assert not run.passed
+    assert "Tested" not in run.output
+    assert re.findall(r"^- (.*)", run.output, re.MULTILINE) == [
+        "Entry 1 has no reason",
+        "Entry 2 has no reason",
+        "Entry 3 has no list of [[harmless.changes]] tables",
+        "Entry 4, change 1 isn't a table with file, function, before and after",
+        "Entry 5 has an unknown field, line",
+        "Entry 5, change 1 has no function",
+        "Entry 5, change 1 has no before",
+        "Entry 5, change 1 has an unknown field, count",
+        "Entry 2, change 1 is listed already, in entry 1",
+        "Entry 6, change 1 names a file that isn't in src: src/made_up/../made_up/__init__.py",
+        "Entry 6, change 2 names a function that isn't in src/made_up/__init__.py: add_two",
+        "Entry 1, change 1 gives a change mutmut can't make there. Remove it, or correct it:",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("written_wrongly", "problem"),
+    [
+        ('[[harmles]]\nreason = "Misspelt."', "The file has an unknown field, harmles"),
+        ('[harmless]\nreason = "One bracket."', "harmless isn't a list of [[harmless]] tables"),
+        ('harmless = ["text"]', "harmless isn't a list of [[harmless]] tables"),
+        ('[[harmless]]\nreason = "A number."\nchanges = 3', "Entry 1 has no list of [[harmless.changes]] tables"),
+        (
+            '[[harmless]]\nreason = "One bracket."\n[harmless.changes]\nfile = "a"',
+            "Entry 1 has no list of [[harmless.changes]] tables",
+        ),
+        ("[[harmless]", "It isn't valid TOML: "),
+    ],
+    ids=["misspelt", "one table", "not tables", "changes a number", "one change table", "not TOML"],
+)
+def test_wrongly_written_harmless_changes_are_refused(project: Project, written_wrongly: str, problem: str) -> None:
+    project.harmless.write_text(written_wrongly, encoding="utf-8")
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert f"- {problem}" in run.output
+    assert "Traceback" not in run.output
+
+
+def test_a_harmless_change_in_a_method_names_its_class(project: Project) -> None:
+    with project.source.open("a", encoding="utf-8") as source:
+        source.write("\n\nclass Counter:\n    def next_after(self, number):\n        return number + 1\n")
+    project.edit("def test_both():", "def test_both():\n    Counter().next_after(1)")
+    project.edit("import add_one, double", "import Counter, add_one, double")
+    project.excuse(
+        ("Counter.next_after", "return number + 1", "return number - 1"),
+        ("Counter.next_after", "return number + 1", "return number + 2"),
+    )
+
+    run = project.run("--pull-request")
+
+    assert run.passed, run.output
+
+
+def test_a_harmless_change_that_a_test_catches_is_no_longer_needed(project: Project) -> None:
+    project.excuse(ADD_ONE[1])
+
+    run = project.run("--pull-request")
+
+    assert not run.passed
+    assert "No longer needed" in run.output
+    assert "\n".join(written(*ADD_ONE[1])) in run.output
