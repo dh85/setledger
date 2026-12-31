@@ -39,14 +39,10 @@ jobs:
       # For an advisory with no fixed version yet, add --ignore-until-fixed <ID> with the reason.
       - run: uv audit --locked --preview-features audit-command
 
+  # Only on Linux. macOS runners often queue for a long time, so AGENTS.md has the checks run on a Mac before a PR. The
+  # maintainer doesn't run SetLedger on Windows itself, and testing it held up every PR for minutes (#214).
   tests:
-    strategy:
-      # Every OS reports, so one failure doesn't hide another.
-      fail-fast: false
-      matrix:
-        # No macOS, as its runners often queue for a long time. AGENTS.md has the checks run on a Mac before a PR.
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +59,7 @@ jobs:
       - run: uv run python scripts/smoke.py
 
   # The tests of scripts/mutants.py, which start real mutation runs. They're slow and don't check SetLedger, so the tests
-  # job leaves them out. Only on Linux, as mutation runs aren't supported on Windows.
+  # job leaves them out.
   mutation-script:
     runs-on: ubuntu-latest
     timeout-minutes: 10

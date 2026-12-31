@@ -32,7 +32,7 @@ General:
 - Security and dependencies: a new dependency is needed, declared directly and pinned in `uv.lock`; nothing leaks a secret.
 - Performance, where the change could make a run slow, such as extra requests per page.
 - Maintainability: needless complexity, duplication or unclear names.
-- Compatibility: Python 3.15, on Linux, macOS and Windows.
+- Compatibility: Python 3.15, on Linux, macOS and Windows. Nothing tests Windows, so read for it.
 
 This project:
 

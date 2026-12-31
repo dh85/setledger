@@ -140,7 +140,7 @@ def test_error_message_for_a_token_cache_folder_others_can_write_to(
     )
 
 
-# Runs on Windows too, which has both kinds of link, so the refusal is covered there.
+# Not marked needs_posix_modes, as Windows has both kinds of link too.
 @pytest.mark.parametrize("link", ["symbolic", "hard"])
 @responses.activate
 def test_error_message_for_a_token_that_is_a_link_elsewhere(
