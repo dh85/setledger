@@ -155,9 +155,9 @@ Agreed on 2026-12-31 (#207, and #147 for migrations).
 65. **Only one operation changes the archive at a time, and it can always be undone.** Every operation that changes the archive holds it throughout. While one does, any other is refused at once and changes nothing. Each backs the archive up first:
     - an import from the terminal and a restore, always. An import through Claude follows item 60;
     - undoing a grouping and linking a local file, only when that will change something;
-    - migrating an archive, before the migration. It doesn't hold the archive until #147 is done.
+    - migrating an archive, before the migration. Opening the archive holds it only when it needs migrating, and waits up to 5 seconds for something else to finish before it's refused.
 
-    Asking about the archive needs neither. Each operation says for itself when to back up, so there's no shared framework, and syncing and preferred recordings follow this when they're built. Each has a test that it's refused while the archive is held.
+    An operation also checks the archive's version once it holds it, and is refused if another process has changed that since it was opened. Asking about the archive needs neither a hold nor a backup, unless opening it has to migrate it. Each operation says for itself when to back up, so there's no shared framework, and syncing and preferred recordings follow this when they're built. Each has a test that it's refused while the archive is held.
 
 ## Still open
 

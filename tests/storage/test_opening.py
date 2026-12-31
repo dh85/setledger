@@ -16,7 +16,7 @@ def test_the_archive_lives_in_the_user_data_folder(isolated_environment: Path) -
         pass
 
     assert archive.path == platformdirs.user_data_path("setledger") / "archive.db"
-    assert [found.name for found in archive.path.parent.iterdir()] == ["archive.db"]
+    assert {found.name for found in archive.path.parent.iterdir()} == {"archive.db", "archive.db.lock"}
     assert archive.path.is_relative_to(isolated_environment)
     assert "sets" in tables(archive.path)
 

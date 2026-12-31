@@ -7,6 +7,7 @@ import sys
 import pytest
 from support import (
     FakeMusicLibrary,
+    archive_from_before_songs,
     made_up_track,
     set_playlist,
     songs_library,
@@ -14,6 +15,8 @@ from support import (
 
 from setledger.cli.main import main
 from setledger.music_library import Artist
+from setledger.operations import backups, restore
+from setledger.storage import open_archive
 
 
 def test_ungroup_says_the_recording_is_its_own_song(
@@ -59,6 +62,31 @@ def test_error_message_for_ungroup_with_no_answer(
         main(["ungroup", "2"])
 
     assert capsys.readouterr().err == "setledger ungroup: error: no answer, so nothing changed\n"
+
+
+def test_error_message_for_ungroup_when_an_older_backup_is_restored_while_it_waits_for_an_answer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\nn\n"))
+    main(["import"], library=songs_library())
+    capsys.readouterr()
+
+    class RestoredMeanwhile(io.StringIO):
+        def readline(self, size: int | None = -1) -> str:
+            with open_archive() as archive:
+                archive_from_before_songs(archive.path.parent / "backups" / "archive-20260301T090000000000Z.db")
+                restore(archive, backups(archive)[-1])
+            return super().readline(-1 if size is None else size)
+
+    monkeypatch.setattr(sys, "stdin", RestoredMeanwhile("y\n"))
+
+    with pytest.raises(SystemExit):
+        main(["ungroup", "2"])
+
+    assert capsys.readouterr().err == (
+        "setledger ungroup: error: the archive was changed to another version of SetLedger's while this was waiting, "
+        "so nothing was changed: run it again\n"
+    )
 
 
 def test_error_message_for_ungrouping_a_recording_the_archive_does_not_hold(capsys: pytest.CaptureFixture[str]) -> None:

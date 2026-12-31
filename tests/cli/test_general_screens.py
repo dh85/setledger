@@ -1,6 +1,8 @@
 """The command line as a whole, and the exact wording that has no file of its own: now-playing, logging in, help and
 the refusals Claude reads."""
 
+import contextlib
+import sqlite3
 from datetime import date
 from importlib.metadata import entry_points
 from pathlib import Path
@@ -14,6 +16,7 @@ from support import (
     ErrorScenario,
     FakeMusicLibrary,
     SpotifyLogin,
+    archive_from_before_songs,
     made_up_track,
     needs_posix_modes,
     set_playlist,
@@ -29,7 +32,7 @@ from setledger.operations import (
     sets,
     show_set,
 )
-from setledger.storage import open_archive
+from setledger.storage import default_path, open_archive
 
 
 def test_now_playing_line_for_a_track(capsys: pytest.CaptureFixture[str]) -> None:
@@ -158,6 +161,23 @@ def test_error_message_for_a_token_that_is_a_link_elsewhere(
 
     assert capsys.readouterr().err == (
         f"setledger now-playing: error: could not keep the Spotify token private: {token} is a link to another file\n"
+    )
+
+
+def test_error_message_for_an_archive_that_needs_updating_while_something_else_changes_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    database = default_path()
+    archive_from_before_songs(database)
+
+    with contextlib.closing(sqlite3.connect(database.with_name(f"{database.name}.lock"))) as holding:
+        holding.execute("BEGIN IMMEDIATE")
+        with pytest.raises(SystemExit):
+            main(["restore"])
+
+    assert capsys.readouterr().err == (
+        "setledger restore: error: the archive needs updating for this version of SetLedger, but something else is "
+        "changing it, so nothing was changed: try again when it has finished\n"
     )
 
 

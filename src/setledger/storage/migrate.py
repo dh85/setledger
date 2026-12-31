@@ -10,17 +10,48 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DatabaseError, NoSuchTableError
 
 from setledger.storage.backups import back_up
 from setledger.storage.database import StorageError, engine_without_foreign_keys
+from setledger.storage.hold import hold
 
 _MIGRATIONS = Path(__file__).parents[1] / "migrations"
+_WAIT_SECONDS = 5
+"""How long opening an archive that needs migrating waits for something else to finish changing it."""
 
 
-def migrate(path: Path, *, existed: bool) -> None:
-    """Bring the archive at the path to the latest schema, backing it up first if it existed."""
-    _migrate(path, f"the archive {path}", back_up_first=existed)
+def at_latest_schema(engine: Engine) -> bool:
+    """Whether the archive is at the latest schema this version of SetLedger knows."""
+    with engine.begin() as connection:
+        return _revision(connection) == _scripts().get_current_head()
+
+
+def migrate(path: Path) -> None:
+    """Bring the archive at the path to the latest schema, backing it up first if it existed.
+
+    It's held meanwhile, but only if it needs migrating, so one at the latest schema can be opened while something else
+    changes it. If something else goes on holding one that needs migrating, it's refused with ArchiveInUse.
+    """
+    called = f"the archive {path}"
+    # Looking inside a file that isn't there would make it, and another process would take it for an archive to back up.
+    if path.exists():
+        engine = engine_without_foreign_keys(path)
+        try:
+            with engine.begin() as connection:
+                if not _needs_migrating(connection, called):
+                    return
+        finally:
+            engine.dispose()
+    # Two processes opening it at once both need it migrated, so the second waits for the first.
+    refusal = (
+        "the archive needs updating for this version of SetLedger, but something else is changing it, "
+        "so nothing was changed: try again when it has finished"
+    )
+    with hold(path, wait_seconds=_WAIT_SECONDS, refusal=refusal):
+        # This looks at the version again, as another process may have migrated the archive since.
+        _migrate(path, called, back_up_first=path.exists())
 
 
 def check_restorable(backup: Path) -> None:
@@ -46,22 +77,37 @@ def check_restorable(backup: Path) -> None:
         raise StorageError(f"could not migrate {called}: {error.orig}") from error
 
 
+def _scripts() -> ScriptDirectory:
+    return ScriptDirectory(str(_MIGRATIONS))
+
+
+def _revision(connection: Connection) -> str | None:
+    """The revision of the schema an archive is at, or None if it was never migrated."""
+    return MigrationContext.configure(connection).get_current_revision()
+
+
+def _needs_migrating(connection: Connection, called: str) -> bool:
+    """Whether the archive isn't at the latest schema. One from a newer version of SetLedger is refused."""
+    scripts = _scripts()
+    current = _revision(connection)
+    if current == scripts.get_current_head():
+        return False
+    if current is not None and current not in {revision.revision for revision in scripts.walk_revisions()}:
+        raise StorageError(f"{called} is from a newer version of SetLedger: update SetLedger")
+    return True
+
+
 def _migrate(path: Path, called: str, *, back_up_first: bool = False) -> None:
     """Bring the archive at the path to the latest schema. An error calls it what the DJ knows it as."""
     config = Config()
     config.set_main_option("script_location", str(_MIGRATIONS))
-    script = ScriptDirectory.from_config(config)
-    known = {revision.revision for revision in script.walk_revisions()}
     # A migration may rebuild a table that others refer to, which drops it. As SQLite advises, foreign keys are off
     # while it runs, on an engine of its own that never turns them on, and checked by hand before it's committed.
     engine = engine_without_foreign_keys(path)
     try:
         with engine.begin() as connection:
-            current = MigrationContext.configure(connection).get_current_revision()
-            if current == script.get_current_head():
+            if not _needs_migrating(connection, called):
                 return
-            if current is not None and current not in known:
-                raise StorageError(f"{called} is from a newer version of SetLedger: update SetLedger")
             if back_up_first:
                 back_up(path)
             config.attributes["connection"] = connection
