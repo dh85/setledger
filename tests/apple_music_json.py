@@ -2,8 +2,10 @@
 
 Also the DJ logging in to it: their developer key, and their browser."""
 
+import errno
 import http.client
 import re
+import socketserver
 import webbrowser
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -236,12 +238,21 @@ class AppleLogin:
     def browser(self, does: Callable[[str], object], *, opens: bool = True) -> None:
         """What the browser, or anything else on the computer, does once SetLedger opens its page's address."""
 
+        # SetLedger opens it in a thread of its own, so nothing it does may outlast what the test waits for.
         def open_page(url: str) -> bool:
             self.opened.append(url)
             does(url)
             return opens
 
         self._monkeypatch.setattr(webbrowser, "open", open_page)
+
+    def cannot_serve(self) -> None:
+        """No page can be served on this computer, as in a sandbox that forbids listening."""
+
+        def refuse(_: socketserver.TCPServer) -> None:
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        self._monkeypatch.setattr(socketserver.TCPServer, "server_bind", refuse)
 
     def connect(self, *, log_in: bool = True, patience: float = 2) -> AbstractContextManager[AppleMusicLibrary]:
         return connect(

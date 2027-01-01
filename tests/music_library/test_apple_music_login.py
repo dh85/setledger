@@ -7,6 +7,7 @@ import stat
 import struct
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -122,10 +123,10 @@ def test_a_wrong_secret_is_refused(ready: AppleLogin, method: str) -> None:
         wrong = (_wrong_secret(url), f"{root}/", f"{url}/")
         replies.extend(ask(address, method, USER_TOKEN.encode()) for address in wrong)
 
-    ready.browser(browser)
-    ready.failure(patience=0.01)
+    ready.browser(browser, opens=False)
+    ready.failure()
 
-    assert replies == [(403, "")] * 3
+    assert [status for status, _ in replies] == [403] * 3
     assert not ready.token_file.exists()
 
 
@@ -137,8 +138,8 @@ def test_a_secret_that_isnt_ascii_is_refused(ready: AppleLogin) -> None:
             connection.sendall(f"GET /\xe9 HTTP/1.1\r\nHost: {urlsplit(url).netloc}\r\n\r\n".encode("latin-1"))
             replies.append(connection.recv(1024).split(b"\r\n")[0])
 
-    ready.browser(browser)
-    ready.failure(patience=0.01)
+    ready.browser(browser, opens=False)
+    ready.failure()
 
     assert replies == [b"HTTP/1.0 403 Forbidden"]
 
@@ -160,11 +161,11 @@ def test_a_request_for_or_from_a_wrong_address_is_refused(
     ready: AppleLogin, method: str, headers: dict[str, str | None]
 ) -> None:
     replies: list[tuple[int, str]] = []
-    ready.browser(lambda url: replies.append(ask(url, method, USER_TOKEN.encode(), headers)))
+    ready.browser(lambda url: replies.append(ask(url, method, USER_TOKEN.encode(), headers)), opens=False)
 
-    ready.failure(patience=0.01)
+    ready.failure()
 
-    assert replies == [(403, "")]
+    assert [status for status, _ in replies] == [403]
     assert not ready.token_file.exists()
 
 
@@ -209,16 +210,84 @@ def test_the_longest_user_token_is_accepted(ready: AppleLogin) -> None:
     assert ready.token_file.read_text() == "x" * 4096
 
 
-def test_only_the_first_user_token_counts(ready: AppleLogin) -> None:
+def test_reloading_the_page_says_what_to_do(ready: AppleLogin) -> None:
+    replies: list[tuple[int, str]] = []
+    # The page takes the secret out of the address bar, so a reload asks for this.
+    ready.browser(lambda url: replies.append(ask(f"{url.rpartition('/')[0]}/")), opens=False)
+
+    ready.failure()
+
+    [(status, said)] = replies
+    assert status == 403
+    assert "run the command again" in said
+
+
+def test_a_browser_command_that_stays_open_doesnt_hold_up_the_login(ready: AppleLogin) -> None:
+    closed = threading.Event()
+    threads: list[threading.Thread] = []
+
     def browser(url: str) -> None:
+        threads.append(threading.current_thread())
         log_in(url)
-        ask(url, "POST", b"another-token")
+        closed.wait(10)
 
     ready.browser(browser)
+    with ready.connect():
+        still_open = not closed.is_set()
+    # So SetLedger can end while the browser is open.
+    daemon = threads[0].daemon
+    closed.set()
+    threads[0].join()
+
+    assert still_open
+    assert daemon
+    assert ready.token_file.read_text() == USER_TOKEN
+
+
+def test_a_browser_command_that_stays_open_doesnt_put_off_the_time_limit(ready: AppleLogin) -> None:
+    closed = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def browser(_: str) -> None:
+        threads.append(threading.current_thread())
+        closed.wait(10)
+
+    ready.browser(browser)
+    started = time.monotonic()
+    ready.failure(patience=0.2)
+    took = time.monotonic() - started
+    closed.set()
+    threads[0].join()
+
+    assert 0.2 <= took < 5
+
+
+def test_a_login_counts_even_if_the_browser_command_then_fails(ready: AppleLogin) -> None:
+    ready.browser(log_in, opens=False)
+
     with ready.connect():
         pass
 
     assert ready.token_file.read_text() == USER_TOKEN
+
+
+def test_ctrl_c_before_the_page_is_served_stops_a_login(ready: AppleLogin, monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupted(_: threading.Thread) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(threading.Thread, "start", interrupted)
+
+    with pytest.raises(KeyboardInterrupt), ready.connect():
+        pass
+
+    assert ready.opened == []
+
+
+def test_a_page_that_cant_be_served_is_reported(ready: AppleLogin) -> None:
+    ready.cannot_serve()
+
+    assert "127.0.0.1" in ready.failure()
+    assert ready.opened == []
 
 
 def test_the_page_is_served_only_until_the_login_is_done(ready: AppleLogin) -> None:
@@ -229,9 +298,9 @@ def test_the_page_is_served_only_until_the_login_is_done(ready: AppleLogin) -> N
 
 
 def test_a_login_thats_never_finished_is_reported(ready: AppleLogin) -> None:
-    ready.browser(ask)
+    ready.browser(lambda _: None)
 
-    ready.failure(patience=0.01)
+    ready.failure(patience=0.2)
 
     assert not ready.token_file.exists()
     _assert_not_served(ready.opened[0])
@@ -309,9 +378,9 @@ def test_nothing_about_a_login_is_printed_or_logged(
 )
 def test_no_token_key_or_secret_is_in_an_error(ready: AppleLogin, answers: list[object]) -> None:
     ready.key_answers = answers
-    ready.browser(ask)
+    ready.browser(lambda _: None)
 
-    with pytest.raises(Exception) as caught, ready.connect(patience=0.01):  # noqa: PT011 - whatever it raises
+    with pytest.raises(Exception) as caught, ready.connect(patience=0.2):  # noqa: PT011 - whatever it raises
         pass
 
     said = "".join(traceback.format_exception(caught.value))

@@ -14,7 +14,6 @@ from contextlib import contextmanager, suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from queue import Empty, SimpleQueue
 from socketserver import ThreadingTCPServer
 
 import platformdirs
@@ -111,6 +110,12 @@ _PAGE = """<!doctype html>
 </html>
 """
 
+# What a reload gets, as the page takes the secret out of its address.
+_NOT_THE_PAGE = b"""<!doctype html>
+<title>SetLedger</title>
+<p>This isn't a login page any more. Stop SetLedger with Ctrl-C and run the command again to log in.</p>
+"""
+
 
 def user_token(key: DeveloperKey, api: JsonApi, *, log_in: bool, wait: Callable[[float], None], patience: float) -> str:
     """The user token from the saved login or, unless `log_in` is False, from a new one, which is then saved."""
@@ -178,21 +183,22 @@ def _save(file: Path, token: str) -> None:
 
 def _logged_in(developer_token: str, patience: float) -> str:
     """The user token from a new login in the browser. The page is served only until this returns or raises."""
-    with _LoginServer(_PAGE.replace("DEVELOPER_TOKEN", developer_token).encode()) as server:
-        serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
-        try:
-            # Started in here so that Ctrl-C always stops it: SetLedger couldn't end while it ran.
-            serving.start()
-            if not webbrowser.open(f"{server.origin}{server.path}"):
-                raise SourceError(
-                    "couldn't open a browser to log in to Apple Music: "
-                    "set BROWSER to the command that opens yours, and try again"
-                )
-            with suppress(Empty):
-                return server.user_tokens.get(timeout=patience)
-            raise SourceError("the Apple Music login wasn't finished in time: run the command again to log in")
-        finally:
-            server.shutdown()
+    try:
+        server = _LoginServer(_PAGE.replace("DEVELOPER_TOKEN", developer_token).encode())
+    except OSError as error:
+        raise SourceError(f"could not serve the Apple Music login page on {_LOCAL}: {error.strerror}") from error
+    with server, server.serving():
+        # Some browser commands return only when the browser is closed, so the wait doesn't depend on this one.
+        threading.Thread(target=server.open_page, daemon=True).start()
+        finished = server.finished.wait(patience)
+    if server.user_token is not None:
+        return server.user_token
+    if finished:
+        raise SourceError(
+            "couldn't open a browser to log in to Apple Music: "
+            "set BROWSER to the command that opens yours, and try again"
+        )
+    raise SourceError("the Apple Music login wasn't finished in time: run the command again to log in")
 
 
 class _LoginServer(ThreadingTCPServer):
@@ -200,13 +206,41 @@ class _LoginServer(ThreadingTCPServer):
 
     daemon_threads = True
 
+    # How long each wait for a connection lasts, in seconds, and so how long it can take to stop serving.
+    timeout = 0.05
+
     def __init__(self, page: bytes) -> None:
         super().__init__((_LOCAL, 0), _LoginRequest)
         self.page = page
         self.host = f"{_LOCAL}:{self.server_address[1]}"
         self.origin = f"http://{self.host}"
         self.path = f"/{secrets.token_urlsafe()}"
-        self.user_tokens: SimpleQueue[str] = SimpleQueue()
+        self.user_token: str | None = None
+        self.finished = threading.Event()
+        """Set once there's a user token, or once there can't be one because no browser opened."""
+
+    @contextmanager
+    def serving(self) -> Generator[None]:
+        """Answer requests in another thread, for as long as the block runs."""
+        stopped = threading.Event()
+
+        def serve() -> None:
+            while not stopped.is_set():
+                self.handle_request()
+
+        thread = threading.Thread(target=serve)
+        try:
+            # Started in here so that Ctrl-C always stops it: SetLedger couldn't end while it ran.
+            thread.start()
+            yield
+        finally:
+            stopped.set()
+            if thread.is_alive():
+                thread.join()
+
+    def open_page(self) -> None:
+        if not webbrowser.open(f"{self.origin}{self.path}"):
+            self.finished.set()
 
     def handle_error(self, request: object, client_address: object) -> None:
         """Say nothing when a connection fails: the default prints a traceback, and the DJ can just try again."""
@@ -222,7 +256,7 @@ class _LoginRequest(BaseHTTPRequestHandler):
         if self._is_for_this_login():
             self._reply(HTTPStatus.OK, self.server.page)
         else:
-            self._reply(HTTPStatus.FORBIDDEN)
+            self._reply(HTTPStatus.FORBIDDEN, _NOT_THE_PAGE)
 
     def do_POST(self) -> None:
         # Browsers always say which page is posting, and a page can't change that.
@@ -234,9 +268,10 @@ class _LoginRequest(BaseHTTPRequestHandler):
         if token is None:
             self._reply(HTTPStatus.BAD_REQUEST)
             return
-        # The reply goes first, as SetLedger may stop as soon as it has the token.
+        # Kept before the reply, as the browser can close once it has that. SetLedger can stop once the login is finished.
+        self.server.user_token = token
         self._reply(HTTPStatus.NO_CONTENT)
-        self.server.user_tokens.put(token)
+        self.server.finished.set()
 
     def _is_for_this_login(self) -> bool:
         """Whether it has the login's secret, and names the address being served rather than another that leads here."""

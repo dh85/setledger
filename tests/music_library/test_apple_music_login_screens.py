@@ -53,6 +53,10 @@ def _never_finished(login: AppleLogin) -> None:
             _no_browser,
             "couldn't open a browser to log in to Apple Music: set BROWSER to the command that opens yours, and try again",
         ),
+        (
+            lambda login: login.cannot_serve(),
+            "could not serve the Apple Music login page on 127.0.0.1: Operation not permitted",
+        ),
         (_never_finished, "the Apple Music login wasn't finished in time: run the command again to log in"),
     ],
 )
@@ -60,7 +64,7 @@ def test_why_a_login_failed(apple_login: AppleLogin, arrange: Callable[[AppleLog
     apple_login.key_settings()
     arrange(apple_login)
 
-    assert apple_login.failure(patience=0.01) == said
+    assert apple_login.failure(patience=0.2) == said
 
 
 def test_missing_settings(apple_login: AppleLogin) -> None:
