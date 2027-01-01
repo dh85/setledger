@@ -126,9 +126,9 @@ def local_file(title: str) -> Track:
     return dataclasses.replace(made_up_track(title), id=None, artists=(Artist(None, None),), local=True)
 
 
-def set_playlist(name: str, owner: str = DJ_ID) -> Playlist:
+def set_playlist(name: str, *, owned: bool = True) -> Playlist:
     """A playlist in the DJ's library with a made-up ID and change marker, found by its name."""
-    return Playlist(id=f"playlist-{name}", name=name, owner=owner, owned=owner == DJ_ID, change_marker=f"marker-{name}")
+    return Playlist(id=f"playlist-{name}", name=name, owned=owned, change_marker=f"marker-{name}")
 
 
 class FakeMusicLibrary:
@@ -179,7 +179,7 @@ def library(*playlists: tuple[str, list[Item]], not_owned: tuple[str, ...] = ())
     for name, items in playlists:
         library.add(set_playlist(name), items)
     for name in not_owned:
-        library.add(set_playlist(name, owner="another-dj"), [made_up_track("Their Song", "Their Artist")])
+        library.add(set_playlist(name, owned=False), [made_up_track("Their Song", "Their Artist")])
     return library
 
 

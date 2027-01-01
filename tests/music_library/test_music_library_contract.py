@@ -26,12 +26,11 @@ from setledger.spotify import SpotifyMusicLibrary
 MANY = 60
 
 
-def playlist(number: int, owner: str = DJ_ID) -> Playlist:
+def playlist(number: int, *, owned: bool = True) -> Playlist:
     return Playlist(
         id=f"playlist{number}",
         name=f"DD Rock 2026.01.{number % 28 + 1:02}",
-        owner=owner,
-        owned=owner == DJ_ID,
+        owned=owned,
         change_marker=f"marker{number}",
     )
 
@@ -65,7 +64,7 @@ class SpotifyUnderTest:
             playlist.id,
             [item_json(item) for item in items],
             name=playlist.name,
-            owner=playlist.owner,
+            owner=None if playlist.owned else "another-user",
             snapshot=playlist.change_marker,
         )
 
@@ -93,7 +92,7 @@ def test_lists_the_djs_own_playlists_across_pages(library: Library) -> None:
 
 def test_lists_playlists_the_dj_only_follows_as_not_owned(library: Library) -> None:
     library.add(playlist(1), [])
-    library.add(playlist(2, owner="another-user"), [])
+    library.add(playlist(2, owned=False), [])
     library.add(playlist(3), [])
 
     assert [(found.id, found.owned) for found in library.library.playlists() if isinstance(found, Playlist)] == [
@@ -101,6 +100,14 @@ def test_lists_playlists_the_dj_only_follows_as_not_owned(library: Library) -> N
         ("playlist2", False),
         ("playlist3", True),
     ]
+
+
+def test_lists_a_playlist_whose_change_marker_is_unknown(library: Library) -> None:
+    unknown = dataclasses.replace(playlist(1), change_marker=None)
+    library.add(unknown, [])
+    library.add(playlist(2), [])
+
+    assert library.library.playlists() == [unknown, playlist(2)]
 
 
 def test_lists_no_playlists_when_the_dj_has_none(library: Library) -> None:

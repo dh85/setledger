@@ -33,10 +33,10 @@ def test_lists_a_playlist_with_its_details() -> None:
     [listed] = source().playlists()
 
     assert isinstance(listed, Playlist)
-    assert (listed.id, listed.name, listed.owner, listed.change_marker) == (
+    assert (listed.id, listed.name, listed.owned, listed.change_marker) == (
         "playlist1",
         "DD Rock 2026.12.22",
-        "dj",
+        True,
         "snapshot1",
     )
 
@@ -90,7 +90,6 @@ MALFORMED_PLAYLISTS = {
     "owner ID not a string": (_playlist(owner={"id": 7}), "owner.id"),
     "empty ID": (_playlist(id=""), "id"),
     "ID not in Spotify's format": (_playlist(id="a/b"), "id"),
-    "no snapshot": (_playlist(snapshot_id=MISSING), "snapshot_id"),
     "snapshot not a string": (_playlist(snapshot_id=7), "snapshot_id"),
 }
 
@@ -107,6 +106,17 @@ def test_a_malformed_playlist_is_listed_as_unreadable_by_its_position_and_field(
     assert (first.id, third.id) == ("playlist1", "playlist3")
     assert isinstance(unreadable, UnreadableListing)
     assert (unreadable.position, unreadable.reason) == (2, field)
+
+
+@pytest.mark.parametrize("snapshot", [MISSING, None, ""], ids=["missing", "null", "empty"])
+@responses.activate
+def test_a_playlist_without_a_snapshot_has_an_unknown_change_marker(snapshot: object) -> None:
+    _listing({"items": [_playlist(snapshot_id=snapshot)], "next": None})
+
+    [listed] = source().playlists()
+
+    assert isinstance(listed, Playlist)
+    assert listed.change_marker is None
 
 
 @pytest.mark.parametrize(

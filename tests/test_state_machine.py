@@ -81,7 +81,7 @@ class _AsItWas:
 
     contents: list[str]
     sets: dict[SetName, list[str]]
-    change_markers: dict[SetName, str]
+    change_markers: dict[SetName, str | None]
     isrc_given: set[str]
     kept_apart: set[frozenset[str]]
     confirmed_venues: set[str]
@@ -201,8 +201,8 @@ class _SetLedger(RuleBasedStateMachine):
         """Each set the DJ has left for later, and why."""
         self.sets: dict[SetName, list[str]] = {}
         """What each set should hold, in order."""
-        self.change_markers: dict[SetName, str] = {}
-        """The change marker each set's playlist had when it was imported."""
+        self.change_markers: dict[SetName, str | None] = {}
+        """The change marker each set's playlist had when it was imported. None when it was unknown."""
         self.isrc_given: set[str] = set()
         """The tracks the archive has been given an ISRC for."""
         self.kept_apart: set[frozenset[str]] = set()
@@ -332,8 +332,10 @@ class _SetLedger(RuleBasedStateMachine):
         self.isrcs = isrcs
         self.import_new_set_playlists([new_set], answers)
 
-    @rule(new_sets=_new_sets, answers=_any_answers)
-    def import_new_set_playlists(self, new_sets: list[SetPlaylist], answers: _Answers) -> None:
+    @rule(new_sets=_new_sets, answers=_any_answers, marker_known=st.booleans())
+    def import_new_set_playlists(
+        self, new_sets: list[SetPlaylist], answers: _Answers, marker_known: bool = True
+    ) -> None:
         """All from one provider, along with any left for later from it."""
         for new_set in new_sets:
             # Performed sets go back from yesterday and planned ones on from today, so two venues often share a date.
@@ -346,6 +348,8 @@ class _SetLedger(RuleBasedStateMachine):
             name = SetName(new_set.venue, TODAY + timedelta(days=days), None)
             library = self.libraries[new_set.provider]
             playlist = dataclasses.replace(set_playlist(name.playlist_name()), id=f"playlist-{len(library.listed)}")
+            if not marker_known:
+                playlist = dataclasses.replace(playlist, change_marker=None)
             library.add(playlist, self.items(new_set))
             self.playlists[name] = new_set
             self.playlist_ids[name] = playlist.id
@@ -408,25 +412,32 @@ class _SetLedger(RuleBasedStateMachine):
         assert name in self.sets
 
     @precondition(lambda self: self.sets)
-    @rule(name_and_items=_archived_set_and_edited_items, new_name=st.none() | _new_names)
+    @rule(name_and_items=_archived_set_and_edited_items, new_name=st.none() | _new_names, marker_known=st.booleans())
     def change_an_imported_playlist_and_import_again(
-        self, name_and_items: tuple[SetName, list[str] | None], new_name: str | None
+        self, name_and_items: tuple[SetName, list[str] | None], new_name: str | None, marker_known: bool
     ) -> None:
         """Edit it, rename it or both. Its set stays as it was imported, and nothing is asked about it."""
         name, items = name_and_items
         if items is not None or new_name is not None:
             if items is not None:
                 self.playlists[name] = dataclasses.replace(self.playlists[name], items=items, with_isrcs=items)
-            self.change_playlist(name, None if items is None else self.items(self.playlists[name]), new_name)
+            self.change_playlist(
+                name, None if items is None else self.items(self.playlists[name]), new_name, marker_known
+            )
             self.happened.add("edited or renamed an imported playlist")
+            if None in (self.change_markers[name], self.listed(name).change_marker):
+                self.happened.add("edited or renamed an imported playlist with an unknown change marker")
         self.import_again(self.playlists[name].provider)
 
-    def change_playlist(self, name: SetName, items: list[Item] | None, new_name: str | None) -> None:
+    def change_playlist(
+        self, name: SetName, items: list[Item] | None, new_name: str | None, marker_known: bool = True
+    ) -> None:
         """Give a set's playlist these items, this name or both in the provider. None leaves either as it is."""
         library = self.libraries[self.playlists[name].provider]
         playlist = self.listed(name)
+        marker = f"{playlist.change_marker} changed" if marker_known else None
         library.listed[library.listed.index(playlist)] = dataclasses.replace(
-            playlist, name=new_name or playlist.name, change_marker=f"{playlist.change_marker} changed"
+            playlist, name=new_name or playlist.name, change_marker=marker
         )
         if items is not None:
             library.playlist_items[playlist.id] = items
@@ -619,7 +630,13 @@ class _SetLedger(RuleBasedStateMachine):
         assert (summary.performed, summary.planned) == (len(dj.imported) - planned, planned)
         archived_before = {name for name in self.sets if self.playlists[name].provider == dj.provider} - dj.imported
         assert summary.already_archived == len(archived_before)
-        changed = [name for name in archived_before if self.listed(name).change_marker != self.change_markers[name]]
+        # A set whose change marker is unknown, now or when it was imported, is never counted.
+        changed = [
+            name
+            for name in archived_before
+            if None not in (self.listed(name).change_marker, self.change_markers[name])
+            and self.listed(name).change_marker != self.change_markers[name]
+        ]
         assert summary.changed_since_import == len(changed)
         assert sorted(summary.to_replace) == self.left_from(dj.provider, "unavailable items")
         assert sorted(summary.songs_twice_for_later) == self.left_from(dj.provider, "a song twice")

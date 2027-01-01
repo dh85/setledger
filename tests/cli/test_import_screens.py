@@ -172,7 +172,7 @@ def test_import_prompts_for_an_odd_name_and_a_new_theme_and_prints_what_it_skipp
     library.add(set_playlist("Best of 2020.01-2020.06"), [made_up_track("Anthem")])
     library.add(set_playlist("Gym Mix"), [made_up_track("Anthem")])
     library.add(set_playlist("Party Mix"), [made_up_track("Anthem")])
-    library.add(set_playlist("Their Mix", owner="another-dj"), [made_up_track("Anthem")])
+    library.add(set_playlist("Their Mix", owned=False), [made_up_track("Anthem")])
     answers = ["n", "y", "DD Rock", "24.12.2020", "2020.12.24", "(Xmas)", "Xmas", "y", "later", "y", "n", "y", "later"]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{answer}\n" for answer in answers)))
 
@@ -212,7 +212,7 @@ def test_import_summary_counts_one_kind_of_skipped_playlist_on_its_own(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     library = FakeMusicLibrary()
-    library.add(set_playlist("Their Mix", owner="another-dj"), [made_up_track("Anthem")])
+    library.add(set_playlist("Their Mix", owned=False), [made_up_track("Anthem")])
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
 
     main(["import"], library=library)

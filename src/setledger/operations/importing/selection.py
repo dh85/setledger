@@ -60,8 +60,8 @@ class ImportPlan:
     """The sets to import, and what's left out before any is read."""
 
     sets: list[NamedSet]
-    archived: dict[str, str]
-    """The change marker of each playlist the archive held already, by ID."""
+    archived: dict[str, str | None]
+    """The change marker of each playlist the archive held already, by ID. None when it was unknown at its import."""
     owned: list[Playlist]
     not_owned: int
     unreadable_listings: tuple[UnreadableListing, ...]

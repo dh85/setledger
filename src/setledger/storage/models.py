@@ -168,6 +168,7 @@ class PlaylistRow(Base):
     provider_id: Mapped[str]
     name: Mapped[str]
     change_marker: Mapped[str]
+    """Empty when it was unknown."""
     name_to_push: Mapped[str | None]
     """The name SetLedger has corrected the playlist's to, waiting to be given it in the provider. None when there's none."""
 

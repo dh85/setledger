@@ -3,6 +3,7 @@
 import dataclasses
 from datetime import date
 
+import pytest
 from support import DJ, TODAY, FakeMusicLibrary, every_set, made_up_track, set_playlist
 from support import library as _library
 from support import recordings as _recordings
@@ -207,3 +208,21 @@ def test_the_summary_counts_archived_set_playlists_that_have_changed_since_their
     summary = import_from_history(archive, library, DJ(), TODAY)
 
     assert (summary.already_archived, summary.changed_since_import) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    ("when_imported", "now"),
+    [(None, "marker"), ("marker", None), (None, None)],
+    ids=["when it was imported", "now", "both times"],
+)
+def test_a_set_whose_change_marker_is_unknown_is_not_counted_as_changed(
+    archive: Archive, when_imported: str | None, now: str | None
+) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Anthem")]))
+    library.listed[0] = dataclasses.replace(library.listed[0], change_marker=when_imported)
+    import_from_history(archive, library, DJ(), TODAY)
+    library.listed[0] = dataclasses.replace(library.listed[0], change_marker=now)
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    assert (summary.already_archived, summary.changed_since_import) == (1, 0)
