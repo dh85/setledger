@@ -154,7 +154,7 @@ Give the playlist's name exactly as it is in your library, capitals and spaces i
 uv run setledger now-playing "DD Rock 2026.12.22"
 ```
 
-It doesn't take a link, a URI or an ID. If no playlist has that name, or more than one does, it says so and prints no track list.
+If the name starts with a hyphen, put `--` before it: `now-playing -- "-party"`. It doesn't take a link, a URI or an ID. If no playlist has that name, or more than one does, it says so and prints no track list.
 
 The track list goes to stdout, one line per track in playlist order, and any error to stderr:
 

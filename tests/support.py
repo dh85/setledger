@@ -437,6 +437,17 @@ def _unreadable_playlist_with_that_name(*_: object) -> tuple[Sequence[str], Musi
     return ["party"], library
 
 
+def _unreadable_playlists_with_no_name(count: int) -> Callable[..., tuple[Sequence[str], MusicLibrary]]:
+    def arrange(*_: object) -> tuple[Sequence[str], MusicLibrary]:
+        library = FakeMusicLibrary({"another": []})
+        library.unreadable_listings = [UnreadableListing(position, None, "name") for position in range(2, count + 2)]
+        # Its name was read, so it can't be the one asked for.
+        library.unreadable_listings.append(UnreadableListing(count + 2, "a third", "id"))
+        return ["party"], library
+
+    return arrange
+
+
 def _spotify_lists_the_playlist() -> None:
     """Spotify lists one playlist, named party, and the test says what it answers for its items."""
     responses.get(PROFILE, json={"id": DJ_ID})
@@ -502,6 +513,8 @@ ERROR_SCENARIOS = [
     ErrorScenario("a playlist's link", _link),
     ErrorScenario("two playlists with that name", _two_playlists_with_that_name),
     ErrorScenario("unreadable playlist with that name", _unreadable_playlist_with_that_name),
+    ErrorScenario("no playlist with that name, one with no name", _unreadable_playlists_with_no_name(1)),
+    ErrorScenario("no playlist with that name, two with no name", _unreadable_playlists_with_no_name(2)),
     ErrorScenario("Spotify refuses", _spotify_refuses({"error": {"status": 404, "message": "Resource not found"}})),
     ErrorScenario("Spotify refuses without a reason", _spotify_refuses({"error": {"status": 404}})),
     ErrorScenario("no client ID", _no_app_detail("SPOTIPY_CLIENT_ID")),

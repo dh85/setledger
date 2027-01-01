@@ -148,6 +148,8 @@ EXIT_CODES = {
     "a playlist's link": 1,
     "two playlists with that name": 1,
     "unreadable playlist with that name": 1,
+    "no playlist with that name, one with no name": 1,
+    "no playlist with that name, two with no name": 1,
     "Spotify refuses": 1,
     "Spotify refuses without a reason": 1,
     "no client ID": 1,

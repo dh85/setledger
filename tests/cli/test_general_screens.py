@@ -94,6 +94,14 @@ MESSAGES = {
     "unreadable playlist with that name": (
         'setledger now-playing: error: the playlist named "party" came in an unexpected shape: id\n'
     ),
+    "no playlist with that name, one with no name": (
+        'setledger now-playing: error: no playlist in your library is named "party", '
+        "but the name of 1 playlist couldn't be read\n"
+    ),
+    "no playlist with that name, two with no name": (
+        'setledger now-playing: error: no playlist in your library is named "party", '
+        "but the names of 2 playlists couldn't be read\n"
+    ),
     "Spotify refuses": "setledger now-playing: error: Spotify returned 404: Resource not found\n",
     "Spotify refuses without a reason": "setledger now-playing: error: Spotify returned 404: Not Found\n",
     "no client ID": "setledger now-playing: error: set SPOTIPY_CLIENT_ID to your Spotify app's details\n",

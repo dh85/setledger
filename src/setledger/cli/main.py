@@ -57,7 +57,7 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
     _now_playing(now_playing, arguments.playlist, library)
 
 
-class _NoOnePlaylist(Exception):
+class _CannotChoosePlaylist(Exception):
     """A name doesn't say which playlist to read: none has it, more than one does, or the one that does is unreadable."""
 
 
@@ -73,11 +73,15 @@ def _playlist_named(name: str, listed: list[Playlist | UnreadableListing]) -> Pl
         case [Playlist() as playlist]:
             return playlist
         case [UnreadableListing(reason=reason)]:
-            raise _NoOnePlaylist(f'the playlist named "{shown}" came in an unexpected shape: {one_line(reason)}')
+            raise _CannotChoosePlaylist(f'the playlist named "{shown}" came in an unexpected shape: {one_line(reason)}')
         case []:
-            raise _NoOnePlaylist(f'no playlist in your library is named "{shown}"')
+            # An unreadable one with no name may be the one the DJ means.
+            unnamed = sum(isinstance(found, UnreadableListing) and found.name is None for found in listed)
+            names = "the name of 1 playlist" if unnamed == 1 else f"the names of {unnamed} playlists"
+            but = f", but {names} couldn't be read" if unnamed else ""
+            raise _CannotChoosePlaylist(f'no playlist in your library is named "{shown}"{but}')
         case _:
-            raise _NoOnePlaylist(f'{len(named)} playlists in your library are named "{shown}", so none was read')
+            raise _CannotChoosePlaylist(f'{len(named)} playlists in your library are named "{shown}", so none was read')
 
 
 def _now_playing(command: argparse.ArgumentParser, name: str, library: MusicLibrary | None) -> None:
@@ -85,7 +89,7 @@ def _now_playing(command: argparse.ArgumentParser, name: str, library: MusicLibr
     try:
         library = library or connect()
         items = library.items(_playlist_named(name, library.playlists()).id)
-    except (SourceError, _NoOnePlaylist) as error:
+    except (SourceError, _CannotChoosePlaylist) as error:
         command.exit(1, f"{command.prog}: error: {error}\n")
     # The track list leaves out episodes and unavailable items.
     for item in items:
