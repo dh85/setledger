@@ -8,7 +8,7 @@ from typing import NoReturn
 
 from setledger.cli.questions import NoAnswer, TerminalAsker, choice
 from setledger.cli.reporting import reading_line, stopped_at, summary_lines
-from setledger.music_library import MusicLibrary, Playlist, SourceError, Track, UnreadableListing
+from setledger.music_library import MusicLibrary, MusicVideo, Playlist, SourceError, Track, UnreadableListing
 from setledger.now_playing import now_playing_line
 from setledger.operations import (
     AskingNearMisses,
@@ -21,7 +21,7 @@ from setledger.operations import (
 )
 from setledger.spotify import connect
 from setledger.storage import RecordingNotFound, StorageError, open_archive
-from setledger.text import one_line, recording_text
+from setledger.text import items_text, one_line, recording_text
 
 
 def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:
@@ -85,16 +85,20 @@ def _playlist_named(name: str, listed: list[Playlist | UnreadableListing]) -> Pl
 
 
 def _now_playing(command: argparse.ArgumentParser, name: str, library: MusicLibrary | None) -> None:
-    """`setledger now-playing <playlist>`: the track list goes to stdout and any error to stderr, to keep it clean."""
+    """`setledger now-playing <playlist>`: the track list goes to stdout, and any error or note to stderr, to keep it clean."""
     try:
         library = library or connect()
         items = library.items(_playlist_named(name, library.playlists()).id)
     except (SourceError, _CannotChoosePlaylist) as error:
         command.exit(1, f"{command.prog}: error: {error}\n")
-    # The track list leaves out episodes and unavailable items.
+    # The track list leaves out episodes, unavailable items and music videos.
     for item in items:
         if isinstance(item, Track):
             print(now_playing_line(item))
+    # Only a music video is noted, as the DJ can swap in the song.
+    if videos := [position for position, item in enumerate(items, start=1) if isinstance(item, MusicVideo)]:
+        what = "a music video" if len(videos) == 1 else f"{len(videos)} music videos"
+        print(f"{command.prog}: note: left out {what}, {items_text(videos)}", file=sys.stderr)
 
 
 def _ungroup(command: argparse.ArgumentParser, recording: int) -> None:

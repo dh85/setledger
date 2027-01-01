@@ -1,4 +1,4 @@
-"""What a set playlist holds: unavailable items, episodes, a song twice and a lead artist twice."""
+"""What a set playlist holds: unavailable items, episodes, music videos, a song twice and a lead artist twice."""
 
 import dataclasses
 from datetime import date
@@ -9,8 +9,15 @@ from support import library as _library
 
 from setledger import domain
 from setledger.domain import Recording, UnknownTrack
-from setledger.music_library import Artist, Episode, UnavailableItem
-from setledger.operations import KeepEpisode, LeadArtistTwice, ReplaceUnavailable, SongTwice, import_from_history
+from setledger.music_library import Artist, Episode, MusicVideo, UnavailableItem
+from setledger.operations import (
+    HoldsMusicVideos,
+    KeepEpisode,
+    LeadArtistTwice,
+    ReplaceUnavailable,
+    SongTwice,
+    import_from_history,
+)
 from setledger.storage import Archive
 
 
@@ -358,6 +365,42 @@ def test_a_set_playlist_with_no_unavailable_items_asks_nothing_about_them(archiv
     import_from_history(archive, _library(("DD Rock 2025.01.07", [made_up_track("Anthem")])), dj, TODAY)
 
     assert dj.asked_to_replace == []
+
+
+def test_a_set_playlist_holding_music_videos_is_left_out_and_reported_by_their_positions(archive: Archive) -> None:
+    library = _library(
+        ("DD Rock 2025.01.07", [made_up_track("Intro"), MusicVideo(), made_up_track("Song"), MusicVideo()]),
+        ("DD Rock 2025.01.14", [made_up_track("Anthem")]),
+    )
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    # Counted from 1, as the DJ sees them in the playlist.
+    assert summary.with_music_videos == (HoldsMusicVideos("DD Rock 2025.01.07", positions=(2, 4)),)
+    assert summary.performed == 1
+    assert [found.set_date for found in every_set(archive, TODAY)] == [date(2025, 1, 14)]
+
+
+def test_nothing_is_asked_about_a_set_playlist_holding_a_music_video(archive: Archive) -> None:
+    anthem = made_up_track("Anthem", "Artist A")
+    items = [anthem, MusicVideo(), UnavailableItem(), Episode("A podcast episode"), anthem]
+    dj = DJ()
+
+    import_from_history(archive, _library(("DD Rock 2025.01.07", items)), dj, TODAY)
+
+    assert (dj.asked_to_replace, dj.asked_episodes, dj.asked_songs_twice) == ([], [], [])
+
+
+def test_a_set_playlist_is_imported_once_the_dj_has_swapped_in_the_song_for_its_music_video(archive: Archive) -> None:
+    library = _library(("DD Rock 2025.01.07", [made_up_track("Intro"), MusicVideo()]))
+    import_from_history(archive, library, DJ(), TODAY)
+    library.playlist_items["playlist-DD Rock 2025.01.07"] = [made_up_track("Intro"), made_up_track("Song")]
+
+    summary = import_from_history(archive, library, DJ(), TODAY)
+
+    [found] = every_set(archive, TODAY)
+    assert [_described(track) for track in found.tracks] == ["Intro", "Song"]
+    assert (summary.performed, summary.with_music_videos) == (1, ())
 
 
 def test_two_recordings_of_one_song_in_a_performed_set_are_a_song_twice(archive: Archive) -> None:

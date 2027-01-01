@@ -17,7 +17,7 @@ from support import (
 )
 
 from setledger.cli.main import main, spotify_playlist
-from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem, UnreadableListing
+from setledger.music_library import Artist, Episode, Item, MusicVideo, Track, UnavailableItem, UnreadableListing
 
 # Any text at all: Spotify titles and local-file names aren't checked, and can hold line breaks or tags.
 names = st.text(min_size=1) | st.sampled_from(["</noparse>", "</NOPARSE >", "\n", "\r\n", "\u2028", "<b>"])
@@ -55,6 +55,20 @@ def test_track_list_leaves_out_episodes_and_unavailable_items(capsys: pytest.Cap
     assert len(printed) == 2
     assert "Intro" in printed[0]
     assert "Outro" in printed[1]
+
+
+def test_track_list_leaves_out_music_videos_and_notes_their_positions_on_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    items = [made_up_track("Intro"), MusicVideo(), made_up_track("Outro"), MusicVideo()]
+
+    main(["now-playing", "party"], library=FakeMusicLibrary({"party": items}))
+
+    printed = capsys.readouterr()
+    first, second = printed.out.splitlines()
+    assert "Intro" in first
+    assert "Outro" in second
+    assert "items 2 and 4" in printed.err
 
 
 def test_track_list_leaves_out_artists_with_no_name(capsys: pytest.CaptureFixture[str]) -> None:

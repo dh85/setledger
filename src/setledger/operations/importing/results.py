@@ -17,6 +17,15 @@ class Unreadable:
 
 
 @dataclass(frozen=True)
+class HoldsMusicVideos:
+    """A set playlist left out because it holds music videos, for the DJ to swap in the songs."""
+
+    name: str
+    positions: tuple[int, ...]
+    """The music videos' positions, counted from 1 as the DJ sees them."""
+
+
+@dataclass(frozen=True)
 class LeadArtistTwice:
     """A performed set whose playlist holds songs by one lead artist. Only a warning: it was probably a request."""
 
@@ -70,6 +79,8 @@ class ImportSummary:
     """Entries in the list of the DJ's playlists that couldn't be read, so any set playlist among them was skipped."""
     to_replace: tuple[str, ...] = ()
     """Set playlists left out for the DJ to replace their unavailable items. The next import reads them again."""
+    with_music_videos: tuple[HoldsMusicVideos, ...] = ()
+    """Set playlists left out because they hold music videos. The next import reads them again."""
     undated: int = 0
     """Playlists the DJ owns that were skipped because their names hold no date."""
     unconfirmed_theme: tuple[str, ...] = ()

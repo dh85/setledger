@@ -23,7 +23,7 @@ from support import MISSING
 
 from setledger.apple_music import HOST, AppleMusicLibrary, connect
 from setledger.json_api import JsonApi
-from setledger.music_library import Item, SourceError, Track, UnavailableItem
+from setledger.music_library import Item, MusicVideo, SourceError, Track, UnavailableItem
 
 PLAYLISTS = "/v1/me/library/playlists"
 STOREFRONT = "/v1/me/storefront"
@@ -151,6 +151,8 @@ class FakeAppleMusic:
         match item:
             case UnavailableItem():
                 return {"id": "i.gone", "type": "library-songs"}
+            case MusicVideo():
+                return changed(song_json("A music video"), "type", "library-music-videos")
             case Track():
                 names = [artist.name for artist in item.artists if artist.name is not None]
                 sent = song_json(item.title, " & ".join(names), catalogue_id=item.id)

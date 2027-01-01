@@ -16,6 +16,7 @@ from setledger.music_library import (
     Episode,
     Item,
     MusicLibrary,
+    MusicVideo,
     Playlist,
     Track,
     UnavailableItem,
@@ -201,6 +202,15 @@ def test_keeps_an_unavailable_item_at_its_position(library: Library) -> None:
 def test_keeps_an_episode_at_its_position(library: Library) -> None:
     """Apple Music playlists can't hold one."""
     items: list[Item] = [song("Intro", "Artist"), Episode("A podcast episode"), song("Outro", "Artist")]
+    library.add(playlist(1), items)
+
+    assert library.library.items("playlist1") == items
+
+
+@pytest.mark.parametrize("library", ["fake", "apple music"], indirect=True)
+def test_keeps_a_music_video_at_its_position(library: Library) -> None:
+    """Spotify playlists can't hold one."""
+    items: list[Item] = [song("Intro", "Artist"), MusicVideo(), song("Outro", "Artist")]
     library.add(playlist(1), items)
 
     assert library.library.items("playlist1") == items
