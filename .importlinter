@@ -23,7 +23,7 @@ layers =
     cli
     mcp_server
     now_playing
-    operations | spotify
+    operations | spotify | apple_music
     migrations
     storage | settings | text | json_api
     domain | music_library

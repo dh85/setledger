@@ -8,7 +8,7 @@ from collections.abc import Callable
 import httpx2
 import pytest
 
-from setledger.json_api import JsonApi, LinkRefused, NoReply, NotJson, RateLimited, ReadFailed, Refused
+from setledger.json_api import JsonApi, LinkRefused, NoReply, NotJson, ProxyUnusable, RateLimited, ReadFailed, Refused
 
 HOST = "api.example.com"
 
@@ -375,3 +375,30 @@ def test_the_connections_last_until_the_run_is_done() -> None:
         assert not connections.closed
 
     assert connections.closed
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        f"socks5://dj:{SECRET}@proxy.example.com",
+        f"foo://dj:{SECRET}@proxy.example.com",
+        f"http://proxy.example.com:{SECRET}",
+    ],
+    ids=["SOCKS", "unknown kind", "not a URL"],
+)
+def test_a_proxy_that_cant_be_used_is_reported_without_its_url(proxy: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", proxy)
+
+    with pytest.raises(ProxyUnusable) as error:
+        JsonApi(HOST)
+
+    assert str(error.value) == "the proxy setting can't be used: check HTTPS_PROXY, HTTP_PROXY and ALL_PROXY"
+    assert SECRET not in _everything_in(error.value)
+    assert "proxy.example.com" not in _everything_in(error.value)
+
+
+def test_an_http_proxy_can_be_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://dj:made-up@proxy.example.com:8080")
+
+    with JsonApi(HOST) as api:
+        assert isinstance(api, JsonApi)

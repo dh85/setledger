@@ -126,6 +126,7 @@ on_dependency_change = "rerun"
 cache_invalidation_files = [
     "tests/support.py",
     "tests/spotify_json.py",
+    "tests/apple_music_json.py",
     "tests/mutation_runs.py",
     "src/setledger/migrations/*",
     "mise.toml",
@@ -153,4 +154,4 @@ dev = [
 [tool.deptry]
 # Our own modules: the package under src/ and the helper modules the tests import from tests/.
 # deptry does not find them on its own and would report them as undeclared dependencies.
-known_first_party = ["setledger", "support", "spotify_json"]
+known_first_party = ["setledger", "support", "spotify_json", "apple_music_json"]

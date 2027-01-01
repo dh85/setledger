@@ -1,0 +1,192 @@
+"""A fake Apple Music API for HTTPX2's mock transport, and the playlists, songs and catalogue it holds. All made up."""
+
+from collections.abc import Sequence
+from copy import deepcopy
+from typing import Any
+
+import httpx2
+from support import MISSING
+
+from setledger.apple_music import HOST, AppleMusicLibrary
+from setledger.json_api import JsonApi
+from setledger.music_library import Item, Track, UnavailableItem
+
+PLAYLISTS = "/v1/me/library/playlists"
+STOREFRONT = "/v1/me/storefront"
+CATALOGUE = "/v1/catalog/gb/songs"
+DEVELOPER_TOKEN = "made-up-developer-token"
+USER_TOKEN = "made-up-user-token"
+# Apple's own, for a request that doesn't ask for more.
+PAGE_SIZE = 25
+type Json = dict[str, Any]
+
+
+def tracks_path(playlist_id: str) -> str:
+    return f"{PLAYLISTS}/{playlist_id}/tracks"
+
+
+def playlist_json(
+    playlist_id: str = "p.1",
+    name: str = "DD Rock 2026.12.22",
+    *,
+    can_edit: bool = True,
+    modified: str | None = "2026-12-23T01:02:03Z",
+) -> Json:
+    """A playlist as Apple lists it. One with no last modified date leaves it out."""
+    attributes = {"name": name, "canEdit": can_edit, "hasCatalog": False, "isPublic": False}
+    if modified is not None:
+        attributes["lastModifiedDate"] = modified
+    return {"id": playlist_id, "type": "library-playlists", "attributes": attributes}
+
+
+def song_json(
+    title: str = "Get Lucky",
+    artist: str = "Daft Punk & Pharrell Williams",
+    *,
+    catalogue_id: str | None = "1001",
+    in_catalogue: bool = True,
+) -> Json:
+    """A song in a playlist, as the DJ's library has it. One that names no catalogue ID is a local file."""
+    library_id = f"i.{title.replace(' ', '')}"
+    play = {"id": library_id, "kind": "song", "isLibrary": True}
+    if catalogue_id is not None:
+        play["catalogId"] = catalogue_id
+    found = [{"id": catalogue_id, "type": "songs"}] if catalogue_id is not None and in_catalogue else []
+    return {
+        "id": library_id,
+        "type": "library-songs",
+        "attributes": {
+            "name": title,
+            "artistName": artist,
+            "durationInMillis": 200000,
+            "releaseDate": "2001-03-12",
+            "playParams": play,
+        },
+        "relationships": {"catalog": {"data": found}},
+    }
+
+
+def catalogue_json(song_id: str = "1001", *artists: tuple[str, str], isrc: str | None = "QZES82600001") -> Json:
+    """A song as Apple's catalogue has it, by artists given as their names and IDs."""
+    attributes = {"name": "The catalogue's title", "artistName": "The catalogue's artist text"}
+    if isrc is not None:
+        attributes["isrc"] = isrc
+    linked = [{"id": artist_id, "type": "artists", "attributes": {"name": name}} for name, artist_id in artists]
+    return {
+        "id": song_id,
+        "type": "songs",
+        "attributes": attributes,
+        "relationships": {"artists": {"data": linked}},
+    }
+
+
+def changed(entry: Json, path: str, value: object = MISSING) -> Json:
+    """The entry with the field at a path changed, or left out when it's given no value. A number is a place in a list."""
+    copy = deepcopy(entry)
+    *holders, last = [int(key) if key.isdigit() else key for key in path.split(".")]
+    holder: Any = copy
+    for key in holders:
+        holder = holder[key]
+    if value is MISSING:
+        del holder[last]
+    else:
+        holder[last] = value
+    return copy
+
+
+class FakeAppleMusic:
+    """The parts of the Apple Music API that SetLedger reads, for one signed-in user in the UK.
+
+    - GET /v1/me/storefront: the user's country.
+    - GET /v1/me/library/playlists: every added playlist.
+    - GET /v1/me/library/playlists/{id}/tracks: each added playlist's tracks, and a 404 for any other playlist.
+    - GET /v1/catalog/gb/songs: the added catalogue songs, of those asked for. They come in an order of Apple's own.
+
+    As Apple documents, pages hold 25 entries unless more are asked for, 100 at most, and a link to the next page says
+    only where it starts. Apple's replies can be replaced with `answers`.
+    """
+
+    def __init__(self) -> None:
+        self.listed: list[object] = []
+        self.tracks: dict[str, list[object]] = {}
+        self.catalogue: dict[str, Json] = {}
+        self.answers: dict[str, list[object]] = {}
+        """What Apple sends for a path instead, one for each request in order: a response, an error or a reply's JSON."""
+        self.requests: list[httpx2.Request] = []
+
+    @property
+    def paths(self) -> list[str]:
+        """The path of each request made."""
+        return [request.url.path for request in self.requests]
+
+    def library(self) -> AppleMusicLibrary:
+        api = JsonApi(HOST, transport=httpx2.MockTransport(self._answer), wait=lambda _: None)
+        return AppleMusicLibrary(api, developer_token=DEVELOPER_TOKEN, user_token=USER_TOKEN)
+
+    def add(self, playlist_id: str, *tracks: object) -> None:
+        self.tracks[playlist_id] = list(tracks)
+
+    def add_items(self, playlist_id: str, items: Sequence[Item]) -> None:
+        """Give a playlist items of the music library, with the songs in the catalogue that they're of."""
+        self.add(playlist_id, *(self._track(item) for item in items))
+
+    def _track(self, item: Item) -> Json:
+        match item:
+            case UnavailableItem():
+                return {"id": "i.gone", "type": "library-songs"}
+            case Track():
+                names = [artist.name for artist in item.artists if artist.name is not None]
+                sent = song_json(item.title, " & ".join(names), catalogue_id=item.id)
+                sent["attributes"]["durationInMillis"] = item.duration_ms
+                sent["attributes"]["releaseDate"] = item.release_date
+                if item.id is not None:
+                    credited = [(artist.name or "", artist.id or "") for artist in item.artists]
+                    self.catalogue[item.id] = catalogue_json(item.id, *credited, isrc=item.isrc)
+                return sent
+            case _:
+                raise ValueError(f"Apple Music has nothing like {item}")
+
+    def _answer(self, request: httpx2.Request) -> httpx2.Response:
+        assert request.headers["Authorization"] == f"Bearer {DEVELOPER_TOKEN}"
+        assert request.headers["Music-User-Token"] == USER_TOKEN
+        self.requests.append(request)
+        path = request.url.path
+        if self.answers.get(path):
+            answer = self.answers[path].pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer if isinstance(answer, httpx2.Response) else httpx2.Response(200, json=answer)
+        if path == STOREFRONT:
+            return httpx2.Response(200, json={"data": [{"id": "gb", "type": "storefronts"}]})
+        if path == CATALOGUE:
+            return self._catalogue_songs(request)
+        if path == PLAYLISTS:
+            return _page(request, self.listed)
+        for playlist_id, tracks in self.tracks.items():
+            if path == tracks_path(playlist_id):
+                with_catalogue = request.url.params.get("include") == "catalog"
+                return _page(request, tracks if with_catalogue else [_without_relationships(track) for track in tracks])
+        return httpx2.Response(404, json={"errors": [{"status": "404"}]})
+
+    def _catalogue_songs(self, request: httpx2.Request) -> httpx2.Response:
+        asked = request.url.params["ids"].split(",")
+        assert len(asked) == len(set(asked)) <= 300
+        found = [song for song_id, song in sorted(self.catalogue.items(), reverse=True) if song_id in asked]
+        if request.url.params.get("include") != "artists":
+            found = [_without_relationships(song) for song in found]
+        return httpx2.Response(200, json={"data": found})
+
+
+def _without_relationships(entry: object) -> object:
+    return {key: value for key, value in entry.items() if key != "relationships"} if isinstance(entry, dict) else entry
+
+
+def _page(request: httpx2.Request, entries: Sequence[object]) -> httpx2.Response:
+    asked = request.url.params
+    size, offset = int(asked.get("limit", PAGE_SIZE)), int(asked.get("offset", 0))
+    assert size <= 100
+    following = offset + size
+    body: Json = {"data": list(entries[offset:following]), "meta": {"total": len(entries)}}
+    if following < len(entries):
+        body["next"] = f"{request.url.path}?offset={following}"
+    return httpx2.Response(200, json=body)

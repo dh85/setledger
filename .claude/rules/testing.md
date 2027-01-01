@@ -9,7 +9,7 @@ paths:
 Coverage, mutation testing, lint and types are enforced by the checks. These are the calls they can't make.
 
 - Change behaviour test-first (with the `mattpocock-skills:tdd` skill when installed). If that isn't feasible, say why.
-- Test through public interfaces (ADR 0001): the command line, `main(argv, library=...)` and the deprecated `spotify_playlist(argv, library=...)`; the operations in `setledger.operations`; the MCP server's tools, called in-process through the SDK's `Client`; opening the archive with `open_archive`; the music library interface; the Spotify adapter's `playlists` and `items`; the JSON API module's `JsonApi`. Never test private names.
+- Test through public interfaces (ADR 0001): the command line, `main(argv, library=...)` and the deprecated `spotify_playlist(argv, library=...)`; the operations in `setledger.operations`; the MCP server's tools, called in-process through the SDK's `Client`; opening the archive with `open_archive`; the music library interface; the Spotify and Apple Music adapters' `playlists` and `items`; the JSON API module's `JsonApi`. Never test private names.
 - Test most behaviour through the operations, with `FakeMusicLibrary` and a real archive in `tmp_path`, answering their questions directly. Keep the command-line tests to prompts, exit codes and messages, and the MCP tests to tool names, inputs, results and refusals.
 - Pick the test for the behaviour: a unit test for one rule, a property test (`hypothesis`) for what must hold for every input, a command-line test end to end.
 - A test that generates sequences of operations gets `@pytest.mark.generates_sequences`, which leaves it out of every mutation run, so that a mutant's result doesn't depend on which sequences were generated. Example tests must still catch every mutant: one that only such a test catches needs an example test, not an entry in `tests/harmless_mutants.toml`.
@@ -35,10 +35,15 @@ The tests marked `generates_sequences` are the state machine (`tests/test_state_
 - Only `src/setledger/json_api.py` imports `httpx2`, which `uv run lint-imports` checks. Its own rules, such as timeouts, retries, rate limits, refused links and what's logged, are tested once, in `tests/test_json_api.py`.
 - Test it with `httpx2.MockTransport` and a replaced `wait`, so that no test touches the network or sleeps.
 
+## Apple Music (ADR 0005)
+
+- A rule only Apple Music has goes in `tests/music_library/`, in the `test_apple_music_*.py` file for its subject.
+- Test the adapter over HTTP, with the fake in `tests/apple_music_json.py`. Use made-up data only, never a real library's.
+
 ## Spotify (ADR 0005)
 
 - Only `src/setledger/spotify.py` imports `spotipy`, which `uv run lint-imports` checks. Other code and its tests use `FakeMusicLibrary` (`tests/support.py`).
-- A rule the rest of SetLedger relies on goes in `tests/music_library/test_music_library_contract.py`, which runs against both adapters. A rule only Spotify has goes in `tests/music_library/`, in the `test_spotify_*.py` file for its subject.
+- A rule the rest of SetLedger relies on goes in `tests/music_library/test_music_library_contract.py`, which runs against every adapter. A rule for something a provider doesn't have, such as an episode in Apple Music, leaves its adapter out. A rule only Spotify has goes in `tests/music_library/`, in the `test_spotify_*.py` file for its subject.
 - Test the Spotify adapter over HTTP with `responses` and `tests/spotify_json.py`. Never mock `spotipy` objects.
 - No test touches the network, opens a browser, needs credentials or reads the real token cache.
 - `pytest-socket` blocks the network while a test runs, name lookups through `getaddrinfo` and `gethostbyname` included (`--disable-socket` in `pyproject.toml`). A test that needs a connection to its own machine, or runs an asyncio event loop, gets `pytest.mark.allow_hosts(["127.0.0.1", "::1"])` with the reason. Only `connect` is checked there: name lookups, UDP and `connect_ex` aren't blocked. Never use `enable_socket` or `socket_enabled`.
