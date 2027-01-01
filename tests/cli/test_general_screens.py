@@ -12,7 +12,6 @@ import responses
 from support import (
     DJ,
     ERROR_SCENARIOS,
-    PLAYLIST_ID,
     ErrorScenario,
     FakeMusicLibrary,
     SpotifyLogin,
@@ -83,7 +82,18 @@ def test_now_playing_line_keeps_a_title_with_line_breaks_on_one_line(capsys: pyt
 USAGE = "usage: setledger now-playing [-h] playlist\n"
 MESSAGES = {
     "no playlist argument": USAGE + "setledger now-playing: error: the following arguments are required: playlist\n",
-    "invalid playlist": USAGE + "setledger now-playing: error: not a playlist URL, URI or ID: nope\n",
+    "no playlist with that name": 'setledger now-playing: error: no playlist in your library is named "nope nope"\n',
+    "a playlist's ID": 'setledger now-playing: error: no playlist in your library is named "playlist-party"\n',
+    "a playlist's link": (
+        "setledger now-playing: error: no playlist in your library is named "
+        '"https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"\n'
+    ),
+    "two playlists with that name": (
+        'setledger now-playing: error: 2 playlists in your library are named "party", so none was read\n'
+    ),
+    "unreadable playlist with that name": (
+        'setledger now-playing: error: the playlist named "party" came in an unexpected shape: id\n'
+    ),
     "Spotify refuses": "setledger now-playing: error: Spotify returned 404: Resource not found\n",
     "Spotify refuses without a reason": "setledger now-playing: error: Spotify returned 404: Not Found\n",
     "no client ID": "setledger now-playing: error: set SPOTIPY_CLIENT_ID to your Spotify app's details\n",
@@ -116,7 +126,7 @@ def test_error_message_for_a_token_cache_that_cannot_be_made_private(
     login.cannot_make_private(token)
 
     with pytest.raises(SystemExit):
-        main(["now-playing", PLAYLIST_ID])
+        main(["now-playing", "party"])
 
     assert capsys.readouterr().err == (
         f"setledger now-playing: error: could not keep the Spotify token private: {token}: Operation not permitted\n"
@@ -133,7 +143,7 @@ def test_error_message_for_a_token_cache_folder_others_can_write_to(
     token.parent.chmod(0o777)
 
     with pytest.raises(SystemExit):
-        main(["now-playing", PLAYLIST_ID])
+        main(["now-playing", "party"])
 
     assert capsys.readouterr().err == (
         f"setledger now-playing: error: could not keep the Spotify token private: {token.parent}, writable by another user\n"
@@ -157,7 +167,7 @@ def test_error_message_for_a_token_that_is_a_link_elsewhere(
         token.hardlink_to(elsewhere)
 
     with pytest.raises(SystemExit):
-        main(["now-playing", PLAYLIST_ID])
+        main(["now-playing", "party"])
 
     assert capsys.readouterr().err == (
         f"setledger now-playing: error: could not keep the Spotify token private: {token} is a link to another file\n"
@@ -211,8 +221,7 @@ def test_help_lists_the_commands(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         "\n"
         "positional arguments:\n"
         "  {now-playing,import,ungroup,restore,mcp}\n"
-        "    now-playing         print a Spotify playlist as a track list of now-\n"
-        "                        playing lines\n"
+        "    now-playing         print a playlist as a track list of now-playing lines\n"
         "    import              import your set playlists into the archive\n"
         "    ungroup             undo a grouping, making a recording its own song\n"
         "    restore             put back a backup of the archive\n"
@@ -221,6 +230,27 @@ def test_help_lists_the_commands(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         "\n"
         "options:\n"
         "  -h, --help            show this help message and exit\n"
+    )
+
+
+def test_help_for_now_playing_says_it_takes_a_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.delenv("PYTHON_COLORS", raising=False)
+
+    with pytest.raises(SystemExit):
+        main(["now-playing", "--help"], library=FakeMusicLibrary({}))
+
+    assert capsys.readouterr().out == (
+        "usage: setledger now-playing [-h] playlist\n"
+        "\n"
+        "positional arguments:\n"
+        "  playlist    the playlist's name, exactly as it is in your library\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
     )
 
 

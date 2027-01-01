@@ -27,9 +27,9 @@ def test_reads_the_playlist_from_spotify_as_the_signed_in_user(
 ) -> None:
     login.app_details()
     cache = login.stored_token()
-    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")], name="party")
 
-    main(["now-playing", f"https://open.spotify.com/playlist/{PLAYLIST_ID}"])
+    main(["now-playing", "party"])
 
     assert cache.is_relative_to(isolated_environment)
     assert "Daft Punk — One More Time" in capsys.readouterr().out
@@ -43,9 +43,9 @@ def test_first_login_keeps_the_token_for_next_time(
     login.app_details()
     login.logs_in_with_browser(code="test-code")
     login.spotify_grants_token("new-token")
-    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")], name="party")
 
-    main(["now-playing", PLAYLIST_ID])
+    main(["now-playing", "party"])
 
     assert "client_id=test-client-id" in login.opened[0]
     assert "scope=playlist-read-private+playlist-read-collaborative" in login.opened[0]
@@ -65,9 +65,9 @@ def test_first_login_keeps_the_token_where_only_the_user_can_read_it(login: Spot
     login.app_details()
     login.logs_in_with_browser(code="test-code")
     login.spotify_grants_token("new-token")
-    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")], name="party")
 
-    main(["now-playing", PLAYLIST_ID])
+    main(["now-playing", "party"])
 
     token = platformdirs.user_cache_path("setledger") / "token.json"
     assert _mode(token) == 0o600
@@ -81,9 +81,9 @@ def test_a_token_kept_where_others_can_read_it_is_made_private(login: SpotifyLog
     token = login.stored_token()
     token.chmod(0o644)
     token.parent.chmod(0o755)
-    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")])
+    FakeSpotify().add(PLAYLIST_ID, [track("One More Time", "Daft Punk")], name="party")
 
-    main(["now-playing", PLAYLIST_ID])
+    main(["now-playing", "party"])
 
     assert _mode(token) == 0o600
     assert _mode(token.parent) == 0o700
@@ -100,7 +100,7 @@ def test_a_token_cache_that_cannot_be_made_private_is_a_source_error_naming_it(
     login.cannot_make_private(path)
 
     with pytest.raises(SystemExit) as exit_info:
-        main(["now-playing", PLAYLIST_ID])
+        main(["now-playing", "party"])
 
     assert exit_info.value.code == 1
     assert str(path) in capsys.readouterr().err
@@ -117,7 +117,7 @@ def test_a_token_cache_folder_others_can_write_to_is_a_source_error_naming_it(
     token.parent.chmod(0o777)
 
     with pytest.raises(SystemExit) as exit_info:
-        main(["now-playing", PLAYLIST_ID])
+        main(["now-playing", "party"])
 
     assert exit_info.value.code == 1
     assert str(token.parent) in capsys.readouterr().err
@@ -144,7 +144,7 @@ def test_a_token_that_is_a_link_elsewhere_is_a_source_error_and_nothing_is_writt
         token.hardlink_to(elsewhere)
 
     with pytest.raises(SystemExit) as exit_info:
-        main(["now-playing", PLAYLIST_ID])
+        main(["now-playing", "party"])
 
     assert exit_info.value.code == 1
     assert str(token) in capsys.readouterr().err

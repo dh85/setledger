@@ -33,7 +33,6 @@ from setledger.cli.main import main
 from setledger.domain import NotASet, Recording, SetName
 from setledger.music_library import (
     Artist,
-    InvalidPlaylist,
     Item,
     MusicLibrary,
     Playlist,
@@ -134,13 +133,15 @@ def set_playlist(name: str, *, owned: bool = True) -> Playlist:
 class FakeMusicLibrary:
     """Made-up playlists, as a MusicLibrary. Kept honest by tests/music_library/test_music_library_contract.py.
 
-    A playlist given when it's made is found by that name, and is in no list of playlists.
+    A playlist given when it's made, by its name, is the DJ's own.
     """
 
     def __init__(self, items: Mapping[str, Sequence[Item]] | None = None, error: BaseException | None = None) -> None:
         self.provider = "fake"
         self.listed: list[Playlist] = []
-        self.playlist_items = {playlist: list(found) for playlist, found in (items or {}).items()}
+        self.playlist_items: dict[str, list[Item]] = {}
+        for name, found in (items or {}).items():
+            self.add(set_playlist(name), list(found))
         self.error = error
         # Raised by every read of a playlist's items, but not by listing playlists.
         self.reading_error: BaseException | None = None
@@ -417,12 +418,38 @@ class ErrorScenario:
     arrange: Callable[[SpotifyLogin, pytest.MonkeyPatch], tuple[Sequence[str], MusicLibrary | None]]
 
 
+def _link(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
+    login.app_details()
+    login.stored_token()
+    _spotify_lists_the_playlist()
+    return [f"https://open.spotify.com/playlist/{PLAYLIST_ID}"], None
+
+
+def _two_playlists_with_that_name(*_: object) -> tuple[Sequence[str], MusicLibrary]:
+    library = FakeMusicLibrary({"party": [made_up_track("One More Time")]})
+    library.add(dataclasses.replace(set_playlist("party"), id="another-party"), [made_up_track("Another Song")])
+    return ["party"], library
+
+
+def _unreadable_playlist_with_that_name(*_: object) -> tuple[Sequence[str], MusicLibrary]:
+    library = FakeMusicLibrary()
+    library.unreadable_listings = [UnreadableListing(1, "party", "id")]
+    return ["party"], library
+
+
+def _spotify_lists_the_playlist() -> None:
+    """Spotify lists one playlist, named party, and the test says what it answers for its items."""
+    responses.get(PROFILE, json={"id": DJ_ID})
+    listed = {"id": PLAYLIST_ID, "name": "party", "owner": {"id": DJ_ID}, "snapshot_id": "snapshot1"}
+    responses.get(PLAYLISTS, json={"items": [listed], "next": None})
+
+
 def _no_app_detail(variable: str) -> Callable[[SpotifyLogin, pytest.MonkeyPatch], tuple[Sequence[str], None]]:
     def arrange(login: SpotifyLogin, monkeypatch: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
         login.app_details()
         login.stored_token()
         monkeypatch.delenv(variable)
-        return [PLAYLIST_ID], None
+        return ["party"], None
 
     return arrange
 
@@ -431,25 +458,27 @@ def _failed_login(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[Sequence[
     login.app_details()
     login.logs_in_with_browser(code="stale-code")
     login.spotify_refuses_login("Invalid authorization code")
-    return [PLAYLIST_ID], None
+    return ["party"], None
 
 
 def _malformed_second_page(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
     login.app_details()
     login.stored_token()
+    _spotify_lists_the_playlist()
     first = page(PLAYLIST_ID, [track(f"Song {number}", "Artist") for number in range(51)], 0)
     serve_pages(PLAYLIST_ID, first, {"items": "not a list", "next": None})
-    return [PLAYLIST_ID], None
+    return ["party"], None
 
 
 def _malformed_track_on_second_page(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
     login.app_details()
     login.stored_token()
+    _spotify_lists_the_playlist()
     first = page(PLAYLIST_ID, [track(f"Song {number}", "Artist") for number in range(51)], 0)
     serve_pages(
         PLAYLIST_ID, first, {"items": [{"item": track("Song 51", "Artist") | {"artists": "Artist"}}], "next": None}
     )
-    return [PLAYLIST_ID], None
+    return ["party"], None
 
 
 def _spotify_refuses(
@@ -458,8 +487,9 @@ def _spotify_refuses(
     def arrange(login: SpotifyLogin, _: pytest.MonkeyPatch) -> tuple[Sequence[str], None]:
         login.app_details()
         login.stored_token()
+        _spotify_lists_the_playlist()
         responses.get(f"{API}/playlists/{PLAYLIST_ID}/items", status=404, json=body)
-        return [PLAYLIST_ID], None
+        return ["party"], None
 
     return arrange
 
@@ -467,10 +497,11 @@ def _spotify_refuses(
 # Run each with `responses` active, for the login scenarios.
 ERROR_SCENARIOS = [
     ErrorScenario("no playlist argument", lambda *_: ([], FakeMusicLibrary({}))),
-    ErrorScenario(
-        "invalid playlist",
-        lambda *_: (["nope"], FakeMusicLibrary({}, error=InvalidPlaylist("not a playlist URL, URI or ID: nope"))),
-    ),
+    ErrorScenario("no playlist with that name", lambda *_: (["nope\nnope"], FakeMusicLibrary({"party": []}))),
+    ErrorScenario("a playlist's ID", lambda *_: ([set_playlist("party").id], FakeMusicLibrary({"party": []}))),
+    ErrorScenario("a playlist's link", _link),
+    ErrorScenario("two playlists with that name", _two_playlists_with_that_name),
+    ErrorScenario("unreadable playlist with that name", _unreadable_playlist_with_that_name),
     ErrorScenario("Spotify refuses", _spotify_refuses({"error": {"status": 404, "message": "Resource not found"}})),
     ErrorScenario("Spotify refuses without a reason", _spotify_refuses({"error": {"status": 404}})),
     ErrorScenario("no client ID", _no_app_detail("SPOTIPY_CLIENT_ID")),

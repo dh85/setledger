@@ -13,10 +13,11 @@ from support import (
     FakeMusicLibrary,
     SpotifyLogin,
     made_up_track,
+    set_playlist,
 )
 
 from setledger.cli.main import main, spotify_playlist
-from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem
+from setledger.music_library import Artist, Episode, Item, Track, UnavailableItem, UnreadableListing
 
 # Any text at all: Spotify titles and local-file names aren't checked, and can hold line breaks or tags.
 names = st.text(min_size=1) | st.sampled_from(["</noparse>", "</NOPARSE >", "\n", "\r\n", "\u2028", "<b>"])
@@ -78,9 +79,75 @@ def test_empty_playlist_prints_nothing(capsys: pytest.CaptureFixture[str]) -> No
     assert capsys.readouterr() == ("", "")
 
 
+@pytest.mark.parametrize("owned", [True, False], ids=["owned", "only followed"])
+def test_prints_the_playlist_with_exactly_that_name(capsys: pytest.CaptureFixture[str], owned: bool) -> None:
+    library = FakeMusicLibrary()
+    for name in ("Party", "party ", "party mix", "the party"):
+        library.add(set_playlist(name), [made_up_track("Another Song")])
+    library.add(set_playlist("party", owned=owned), [made_up_track("One More Time")])
+
+    main(["now-playing", "party"], library=library)
+
+    [line] = capsys.readouterr().out.splitlines()
+    assert "One More Time" in line
+
+
+def _refused(library: FakeMusicLibrary, capsys: pytest.CaptureFixture[str]) -> str:
+    """What now-playing says on stderr when it refuses to print a track list for the playlist named party."""
+    with pytest.raises(SystemExit) as exit_info:
+        main(["now-playing", "party"], library=library)
+
+    assert exit_info.value.code == 1
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    return printed.err
+
+
+@pytest.mark.parametrize("owned", [True, False], ids=["owned", "only followed"])
+def test_a_name_more_than_one_playlist_has_is_an_error(capsys: pytest.CaptureFixture[str], owned: bool) -> None:
+    library = FakeMusicLibrary({"party": [made_up_track("One More Time")]})
+    another = dataclasses.replace(set_playlist("party", owned=owned), id="another-party")
+    library.add(another, [made_up_track("Another Song")])
+
+    assert "2 playlists" in _refused(library, capsys)
+
+
+def test_a_playlist_listed_twice_is_still_one_playlist(capsys: pytest.CaptureFixture[str]) -> None:
+    library = FakeMusicLibrary({"party": [made_up_track("One More Time")]})
+    # As when it's changed and another is added while the list is paged through, so it moves along into the next page.
+    library.listed.append(dataclasses.replace(library.listed[0], change_marker="changed meanwhile"))
+
+    main(["now-playing", "party"], library=library)
+
+    assert len(capsys.readouterr().out.splitlines()) == 1
+
+
+@pytest.mark.parametrize("name", [None, "another"])
+def test_a_playlist_that_could_not_be_read_in_the_list_does_not_hide_another(
+    capsys: pytest.CaptureFixture[str], name: str | None
+) -> None:
+    library = FakeMusicLibrary({"party": [made_up_track("One More Time")]})
+    library.unreadable_listings = [UnreadableListing(2, name, "id")]
+
+    main(["now-playing", "party"], library=library)
+
+    assert len(capsys.readouterr().out.splitlines()) == 1
+
+
+def test_a_name_shared_with_a_playlist_that_could_not_be_read_is_an_error(capsys: pytest.CaptureFixture[str]) -> None:
+    library = FakeMusicLibrary({"party": [made_up_track("One More Time")]})
+    library.unreadable_listings = [UnreadableListing(2, "party", "id")]
+
+    assert "2 playlists" in _refused(library, capsys)
+
+
 EXIT_CODES = {
     "no playlist argument": 2,
-    "invalid playlist": 2,
+    "no playlist with that name": 1,
+    "a playlist's ID": 1,
+    "a playlist's link": 1,
+    "two playlists with that name": 1,
+    "unreadable playlist with that name": 1,
     "Spotify refuses": 1,
     "Spotify refuses without a reason": 1,
     "no client ID": 1,
