@@ -9,7 +9,7 @@ import secrets
 import stat
 import threading
 import webbrowser
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -18,8 +18,7 @@ from socketserver import ThreadingTCPServer
 
 import platformdirs
 
-from setledger.apple_music.key import DeveloperKey, check_key
-from setledger.json_api import JsonApi
+from setledger.apple_music.signed import SignedApi
 from setledger.music_library import SourceError
 
 # The address the page is served at, which nothing outside this computer can reach.
@@ -117,18 +116,27 @@ _NOT_THE_PAGE = b"""<!doctype html>
 """
 
 
-def user_token(key: DeveloperKey, api: JsonApi, *, log_in: bool, wait: Callable[[float], None], patience: float) -> str:
-    """The user token from the saved login or, unless `log_in` is False, from a new one, which is then saved."""
+def saved_login() -> str | None:
+    """The user token from the last login, or None when there's none that could be one."""
     with _keeping_it_private():
         file = _private_file()
-        saved = _user_token(file.read_bytes()) if file.exists() else None
-    if saved is not None:
-        return saved
-    if not log_in:
-        raise SourceError("there's no saved login to Apple Music: log in from the terminal first")
+        return _user_token(file.read_bytes()) if file.exists() else None
+
+
+def forget_login(user_token: str) -> None:
+    """Delete the saved login, unless another run has replaced it since with one that has its own user token."""
+    with _keeping_it_private():
+        if saved_login() == user_token:
+            _private_file().unlink()
+
+
+def new_login(api: SignedApi, patience: float) -> str:
+    """The user token from a new login in the browser, which is then saved in place of any other."""
+    with _keeping_it_private():
+        file = _private_file()
     # MusicKit would report a refused key as a "Storefront Country Code error".
-    check_key(key, api, wait)
-    token = _logged_in(key.token(), patience)
+    api.check_key()
+    token = _logged_in(api.developer_token, patience)
     with _keeping_it_private():
         _save(file, token)
     return token

@@ -28,6 +28,7 @@ from setledger.music_library import Item, SourceError, Track, UnavailableItem
 PLAYLISTS = "/v1/me/library/playlists"
 STOREFRONT = "/v1/me/storefront"
 CATALOGUE = "/v1/catalog/gb/songs"
+KEY_CHECK = "/v1/test"
 DEVELOPER_TOKEN = "made-up-developer-token"
 USER_TOKEN = "made-up-user-token"
 # Apple's own, for a request that doesn't ask for more.
@@ -134,8 +135,10 @@ class FakeAppleMusic:
         return [request.url.path for request in self.requests]
 
     def library(self) -> AppleMusicLibrary:
-        api = JsonApi(HOST, transport=httpx2.MockTransport(self._answer), wait=lambda _: None)
-        return AppleMusicLibrary(api, developer_token=DEVELOPER_TOKEN, user_token=USER_TOKEN)
+        """The library, read with tokens that Apple accepts. What SetLedger does when it doesn't is for `AppleLogin`."""
+        api = JsonApi(HOST, transport=httpx2.MockTransport(self._answer_the_user), wait=lambda _: None)
+        tokens = {"Authorization": f"Bearer {DEVELOPER_TOKEN}", "Music-User-Token": USER_TOKEN}
+        return AppleMusicLibrary(lambda link: api.read(link, tokens))
 
     def add(self, playlist_id: str, *tracks: object) -> None:
         self.tracks[playlist_id] = list(tracks)
@@ -160,9 +163,12 @@ class FakeAppleMusic:
             case _:
                 raise ValueError(f"Apple Music has nothing like {item}")
 
-    def _answer(self, request: httpx2.Request) -> httpx2.Response:
+    def _answer_the_user(self, request: httpx2.Request) -> httpx2.Response:
         assert request.headers["Authorization"] == f"Bearer {DEVELOPER_TOKEN}"
         assert request.headers["Music-User-Token"] == USER_TOKEN
+        return self.answer(request)
+
+    def answer(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         path = request.url.path
         if self.answers.get(path):
@@ -216,9 +222,11 @@ class AppleLogin:
         self.token_file = platformdirs.user_cache_path("setledger") / "apple-music-token"
         self.key_answers: list[object] = []
         """What Apple sends when the key is checked alone, in order. After them, it accepts the key."""
+        self.apple = FakeAppleMusic()
+        """What Apple sends for every other request."""
         self.requests: list[httpx2.Request] = []
         self.waits: list[float] = []
-        """The waits before trying a refused key again."""
+        """The waits before trying a refused request again."""
         self.opened: list[str] = []
         """The address of each page the browser opened."""
 
@@ -271,13 +279,20 @@ class AppleLogin:
     def _answer(self, request: httpx2.Request) -> httpx2.Response:
         assert request.url.host == HOST
         self.requests.append(request)
-        if request.url.path == "/v1/test" and self.key_answers:
+        if request.url.path != KEY_CHECK:
+            return self.apple.answer(request)
+        if self.key_answers:
             answer = self.key_answers.pop(0)
             if isinstance(answer, Exception):
                 raise answer
             assert isinstance(answer, httpx2.Response)
             return answer
         return httpx2.Response(200, json={"data": []})
+
+    @property
+    def paths(self) -> list[str]:
+        """The path of each request made, the key's checks included."""
+        return [request.url.path for request in self.requests]
 
 
 def ask(
@@ -306,9 +321,9 @@ def ask(
         connection.close()
 
 
-def log_in(url: str) -> None:
+def log_in(url: str, user_token: str = USER_TOKEN) -> None:
     """Log in on the page as the DJ does, which hands back the user token."""
     status, page = ask(url)
     assert status == 200
     assert re.search(r"authorize\(\)", page)
-    assert ask(url, "POST", USER_TOKEN.encode())[0] == 204
+    assert ask(url, "POST", user_token.encode())[0] == 204
