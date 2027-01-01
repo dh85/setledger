@@ -10,7 +10,8 @@ from http import HTTPStatus
 from urllib.parse import parse_qsl, urlencode
 
 from setledger.apple_music.key import developer_key
-from setledger.apple_music.login import user_token
+from setledger.apple_music.session import Session
+from setledger.apple_music.signed import SignedApi, source_error
 from setledger.json_api import JsonApi, LinkRefused, NotJson, ProxyUnusable, ReadFailed, Refused
 from setledger.music_library import (
     Artist,
@@ -80,8 +81,8 @@ def connect(
     """The DJ's own music library, for the length of a run, read with their own developer key and their saved login.
 
     With no login saved, they log in through the browser, unless `log_in` is False: then it's a SourceError, as is every
-    other reason there's no reading the library. `wait` is between tries of a refused key, and `patience` is how many
-    seconds they have to log in.
+    other reason there's no reading the library. `wait` is between tries of a refused request, and `patience` is how
+    many seconds they have to log in.
     """
     key = developer_key()
     try:
@@ -89,17 +90,17 @@ def connect(
     except ProxyUnusable as error:
         raise SourceError(str(error)) from error
     with api:
-        user = user_token(key, api, log_in=log_in, wait=wait, patience=patience)
-        yield AppleMusicLibrary(api, developer_token=key.token(), user_token=user)
+        session = Session(SignedApi(api, key, wait), log_in=log_in, patience=patience)
+        yield AppleMusicLibrary(session.read)
 
 
 class AppleMusicLibrary:
     provider = "apple_music"
 
-    def __init__(self, api: JsonApi, *, developer_token: str, user_token: str) -> None:
-        """Reads through `api`, which is for `HOST`. The user token says whose library it is."""
-        self._api = api
-        self._headers = {"Authorization": f"Bearer {developer_token}", "Music-User-Token": user_token}
+    def __init__(self, read: Callable[[str], object]) -> None:
+        """`read` gives the JSON at a link into `HOST`'s API, read as the DJ whose library it is, or raises a ReadFailed.
+        It raises a SourceError instead when it's no use reading any more."""
+        self._read_as_the_user = read
 
     def playlists(self) -> list[Playlist | UnreadableListing]:
         asked = {"limit": _PAGE_SIZE}
@@ -226,14 +227,13 @@ class AppleMusicLibrary:
 
     def _read(self, link: str) -> object:
         try:
-            return self._api.read(link, self._headers)
+            return self._read_as_the_user(link)
         except (LinkRefused, NotJson) as error:
             raise _AboutThePlaylist(f"Apple Music: {error}") from error
-        except Refused as error:
-            kind = _AboutThePlaylist if error.status == HTTPStatus.NOT_FOUND else SourceError
-            raise kind(f"Apple Music: {error}") from error
         except ReadFailed as error:
-            raise SourceError(f"could not reach Apple Music: {error}") from error
+            if isinstance(error, Refused) and error.status == HTTPStatus.NOT_FOUND:
+                raise _AboutThePlaylist(f"Apple Music: {error}") from error
+            raise source_error(error) from error
 
 
 def _asking(link: str, asked: Mapping[str, str]) -> str:

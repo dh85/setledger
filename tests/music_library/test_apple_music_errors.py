@@ -47,7 +47,7 @@ def test_a_problem_with_one_playlists_reply_is_about_that_playlist(
 
 
 @pytest.mark.parametrize("path", [TRACKS, CATALOGUE, STOREFRONT])
-@pytest.mark.parametrize("status", [401, 403, 429, 500])
+@pytest.mark.parametrize("status", [400, 500])
 def test_any_other_refusal_is_about_the_whole_library(path: str, status: int) -> None:
     error = _failure(path, httpx2.Response(status))
 
