@@ -1,6 +1,6 @@
 # SetLedger
 
-A DJ's archive of sets, and a planner for new ones. For now it's a command-line app that imports your set playlists from Spotify into an archive, lets you ask Claude about them, and prints a Spotify playlist as a track list of now-playing lines, in TextMeshPro rich text.
+A DJ's archive of sets, and a planner for new ones. For now it's a command-line app that imports your set playlists from Spotify into an archive, lets you ask Claude about them, and prints a playlist as a track list of now-playing lines, in TextMeshPro rich text.
 
 ## Setup
 
@@ -145,24 +145,26 @@ A change counts from your next question.
 ### The track list
 
 ```sh
-uv run setledger now-playing <playlist>
+uv run setledger now-playing "<playlist name>"
 ```
 
-`<playlist>` is a playlist URL, a `spotify:playlist:` URI or a bare ID. Put a URL in quotes in any shell: a share link like `https://open.spotify.com/playlist/<id>?si=…` has characters shells treat specially. In zsh, for example, the `?` is a wildcard, so unquoted it fails with `zsh: no matches found` before the app runs.
+Give the playlist's name exactly as it is in your library, capitals and spaces included, whether it's your own or one you only follow. Put it in quotes, as most names have spaces:
 
 ```sh
-uv run setledger now-playing 'https://open.spotify.com/playlist/<id>?si=<share-code>'
+uv run setledger now-playing "DD Rock 2026.12.22"
 ```
 
-The track list goes to stdout, one line per track in playlist order:
+If the name has a `$`, a backtick or a `!`, use single quotes instead, as shells treat those specially. If it starts with a hyphen, put `--` before it: `now-playing -- "-party"`. It doesn't take a link, a URI or an ID. If no playlist has that name, or more than one does, it says so and prints no track list.
+
+The track list goes to stdout, one line per track in playlist order, and any error to stderr:
 
 ```
 <sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • <color=#D47FAA><noparse>Daft Punk — One More Time</noparse></color>
 ```
 
-Podcast episodes and unavailable items are left out. Write the list to a file with `uv run setledger now-playing <playlist> > track-list.txt`.
+Podcast episodes and unavailable items are left out. Write the list to a file with `uv run setledger now-playing "<playlist name>" > track-list.txt`.
 
-The old command, `spotify-playlist <playlist>`, still works for now. It prints the same track list, with a note on stderr that it's deprecated, so a redirected track list stays clean.
+The old command, `spotify-playlist "<playlist name>"`, still works for now. It takes a name too, and prints the same track list, with a note on stderr that it's deprecated, so a redirected track list stays clean.
 
 ## Troubleshooting
 

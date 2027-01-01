@@ -9,7 +9,6 @@ from support import with_fields as _with
 from setledger.music_library import (
     Artist,
     Episode,
-    InvalidPlaylist,
     Item,
     SourceError,
     Track,
@@ -394,38 +393,3 @@ def test_keeps_every_artist_in_spotifys_order() -> None:
 
     assert isinstance(found, Track)
     assert [artist.name for artist in found.artists] == ["Daft Punk", "Pharrell Williams", "Nile Rodgers"]
-
-
-@pytest.mark.parametrize(
-    "playlist",
-    [
-        PLAYLIST_ID,
-        f"spotify:playlist:{PLAYLIST_ID}",
-        f"https://open.spotify.com/playlist/{PLAYLIST_ID}",
-        f"https://open.spotify.com/playlist/{PLAYLIST_ID}?si=0123456789abcdef",
-        f"https://open.spotify.com/intl-de/playlist/{PLAYLIST_ID}",
-    ],
-)
-@responses.activate
-def test_names_a_playlist_by_url_uri_or_id(playlist: str) -> None:
-    serve(track("One More Time", "Daft Punk"))
-
-    assert titles(source().items(playlist)) == ["One More Time"]
-
-
-@pytest.mark.parametrize(
-    "playlist",
-    [
-        "",
-        "not a playlist",
-        f"spotify:album:{PLAYLIST_ID}",
-        f"https://open.spotify.com/album/{PLAYLIST_ID}",
-        f"https://example.com/playlist/{PLAYLIST_ID}",
-    ],
-)
-@responses.activate
-def test_anything_else_is_an_invalid_playlist(playlist: str) -> None:
-    with pytest.raises(InvalidPlaylist, match="not a playlist URL, URI or ID"):
-        source().items(playlist)
-
-    assert len(responses.calls) == 0

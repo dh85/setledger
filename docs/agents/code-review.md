@@ -27,7 +27,7 @@ General:
 - Import rules: any change to `.importlinter` is justified. A new module's layer fits what it does, and no rule is loosened just to pass. Nothing gets round the rules with `importlib`, which Import Linter can't see.
 - Reading the archive: an operation that only reads takes an `ArchiveReader`, not an `Archive`, and so does what a read-only MCP tool is given. `ArchiveReader` holds only methods that read.
 - Types: precise types at module edges; no `Any` or casts that hide unchecked data.
-- Errors: expected failures become `SourceError` or `InvalidPlaylist`, with a one-line message and no traceback; unexpected ones aren't swallowed.
+- Errors: expected failures become `SourceError`, or another exception the commands report, with a one-line message and no traceback; unexpected ones aren't swallowed.
 - Tests: they would fail if the behaviour broke, use `GLOSSARY.md` terms, and follow `.claude/rules/testing.md`.
 - Security and dependencies: a new dependency is needed, declared directly and pinned in `uv.lock`; nothing leaks a secret.
 - Performance, where the change could make a run slow, such as extra requests per page.

@@ -17,7 +17,6 @@ from spotipy.cache_handler import CacheFileHandler
 from setledger.music_library import (
     Artist,
     Episode,
-    InvalidPlaylist,
     Item,
     Playlist,
     SourceError,
@@ -35,12 +34,6 @@ _SCOPE = "playlist-read-private playlist-read-collaborative"
 
 # The shape of an ID Spotify gives a playlist.
 _SPOTIFY_ID = re.compile(r"[0-9A-Za-z]+")
-_PLAYLIST = re.compile(
-    r"spotify:playlist:(?P<uri>[0-9A-Za-z]+)"
-    r"|https://open\.spotify\.com/(?:intl-[a-z-]+/)?playlist/(?P<url>[0-9A-Za-z]+)(?:\?.*)?"
-    r"|(?P<id>[0-9A-Za-z]+)"
-)
-
 
 # spotipy sends the token to whatever URL a page names next, so only follow one into the Spotify Web API.
 _API = "https://api.spotify.com/v1/"
@@ -217,13 +210,6 @@ def _phrase(status: int) -> str:
         return "no reason given"
 
 
-def _playlist_id(playlist: str) -> str:
-    match = _PLAYLIST.fullmatch(playlist)
-    if not match:
-        raise InvalidPlaylist(f"not a playlist URL, URI or ID: {playlist}")
-    return match["uri"] or match["url"] or match["id"]
-
-
 def connect() -> SpotifyMusicLibrary:
     """The signed-in user's music library, logging in through the browser when there's no cached token."""
     # spotipy reads the app's client ID and redirect URI from these.
@@ -284,10 +270,9 @@ class SpotifyMusicLibrary:
         return listed
 
     def items(self, playlist: str) -> list[Item]:
-        identifier = _playlist_id(playlist)
         try:
             with _reporting():
-                entries = self._entries(self._client.playlist_items(identifier), "a playlist page")
+                entries = self._entries(self._client.playlist_items(playlist), "a playlist page")
             return [_at(position, entry, _item, "playlist item {}") for position, entry in enumerate(entries, start=1)]
         except _AboutThePlaylist as error:
             raise UnreadablePlaylist(str(error)) from error.__cause__

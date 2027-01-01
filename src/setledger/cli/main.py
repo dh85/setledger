@@ -8,7 +8,7 @@ from typing import NoReturn
 
 from setledger.cli.questions import NoAnswer, TerminalAsker, choice
 from setledger.cli.reporting import reading_line, stopped_at, summary_lines
-from setledger.music_library import InvalidPlaylist, MusicLibrary, SourceError, Track
+from setledger.music_library import MusicLibrary, Playlist, SourceError, Track, UnreadableListing
 from setledger.now_playing import now_playing_line
 from setledger.operations import (
     AskingNearMisses,
@@ -21,17 +21,15 @@ from setledger.operations import (
 )
 from setledger.spotify import connect
 from setledger.storage import RecordingNotFound, StorageError, open_archive
-from setledger.text import recording_text
+from setledger.text import one_line, recording_text
 
 
 def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None) -> None:
     """The `setledger` command."""
     parser = argparse.ArgumentParser(prog="setledger")
     commands = parser.add_subparsers(dest="command", required=True)
-    now_playing = commands.add_parser(
-        "now-playing", help="print a Spotify playlist as a track list of now-playing lines"
-    )
-    now_playing.add_argument("playlist")
+    now_playing = commands.add_parser("now-playing", help="print a playlist as a track list of now-playing lines")
+    now_playing.add_argument("playlist", help="the playlist's name, exactly as it is in your library")
     commands.add_parser("import", help="import your set playlists into the archive")
     ungrouping = commands.add_parser("ungroup", help="undo a grouping, making a recording its own song")
     ungrouping.add_argument("recording", type=int, help="the recording's number, as the import's summary gives it")
@@ -56,12 +54,43 @@ def main(argv: Sequence[str] | None = None, library: MusicLibrary | None = None)
         except KeyboardInterrupt:
             commands.choices["mcp"].exit(130)
         return
+    _now_playing(now_playing, arguments.playlist, library)
+
+
+class _CannotChoosePlaylist(Exception):
+    """A name doesn't say which playlist to read: none has it, more than one does, or the one that does is unreadable."""
+
+
+def _playlist_named(name: str, listed: list[Playlist | UnreadableListing]) -> Playlist:
+    """The one playlist with exactly that name."""
+    # A playlist can be listed twice, when the list changes while it's read, so each ID counts once. An unreadable one
+    # counts too, as it may be the one the DJ means.
+    readable = {found.id: found for found in listed if isinstance(found, Playlist) and found.name == name}
+    unreadable = [found for found in listed if isinstance(found, UnreadableListing) and found.name == name]
+    named = [*readable.values(), *unreadable]
+    shown = one_line(name)
+    match named:
+        case [Playlist() as playlist]:
+            return playlist
+        case [UnreadableListing(reason=reason)]:
+            raise _CannotChoosePlaylist(f'the playlist named "{shown}" came in an unexpected shape: {one_line(reason)}')
+        case []:
+            # An unreadable one with no name may be the one the DJ means.
+            unnamed = sum(isinstance(found, UnreadableListing) and found.name is None for found in listed)
+            names = "the name of 1 playlist" if unnamed == 1 else f"the names of {unnamed} playlists"
+            but = f", but {names} couldn't be read" if unnamed else ""
+            raise _CannotChoosePlaylist(f'no playlist in your library is named "{shown}"{but}')
+        case _:
+            raise _CannotChoosePlaylist(f'{len(named)} playlists in your library are named "{shown}", so none was read')
+
+
+def _now_playing(command: argparse.ArgumentParser, name: str, library: MusicLibrary | None) -> None:
+    """`setledger now-playing <playlist>`: the track list goes to stdout and any error to stderr, to keep it clean."""
     try:
-        items = (library or connect()).items(arguments.playlist)
-    except InvalidPlaylist as error:
-        now_playing.error(str(error))
-    except SourceError as error:
-        now_playing.exit(1, f"{now_playing.prog}: error: {error}\n")
+        library = library or connect()
+        items = library.items(_playlist_named(name, library.playlists()).id)
+    except (SourceError, _CannotChoosePlaylist) as error:
+        command.exit(1, f"{command.prog}: error: {error}\n")
     # The track list leaves out episodes and unavailable items.
     for item in items:
         if isinstance(item, Track):

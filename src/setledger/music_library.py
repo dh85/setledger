@@ -92,10 +92,6 @@ class UnreadableListing:
     """What was wrong with it."""
 
 
-class InvalidPlaylist(Exception):
-    """The playlist argument isn't a playlist URL, URI or ID."""
-
-
 class SourceError(Exception):
     """The music library can't be read, for example because Spotify refused the request."""
 
@@ -118,5 +114,5 @@ class MusicLibrary(Protocol):
         ...
 
     def items(self, playlist: str) -> list[Item]:
-        """Every item in the playlist, in playlist order, so each keeps its position."""
+        """Every item in the playlist with that ID, in playlist order, so each keeps its position."""
         ...
