@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 
+import httpx2
 import pytest
 from apple_music_json import (
     CATALOGUE,
@@ -233,6 +234,10 @@ MALFORMED_ITEMS = {
         changed(song_json(), "relationships.catalog.data.0", "1001"),
         "relationships.catalog.data[0]",
     ),
+    "catalogue song that's a music video": (
+        changed(song_json(), "relationships.catalog.data.0.type", "music-videos"),
+        "relationships.catalog.data[0].type",
+    ),
     "catalogue song with no ID": (
         changed(song_json(), "relationships.catalog.data.0.id"),
         "relationships.catalog.data[0].id",
@@ -307,6 +312,14 @@ def test_a_malformed_page_of_tracks_is_an_unreadable_playlist(page: object, fiel
     apple.answers[TRACKS] = [page]
 
     assert _refusal(apple) == f"Apple Music sent a playlist page in an unexpected shape: {field}"
+
+
+def test_a_link_that_isnt_text_is_an_unreadable_playlist() -> None:
+    apple = _apple()
+    # JSON can hold half a character, which can't be sent.
+    apple.answers[TRACKS] = [httpx2.Response(200, text=f'{{"data": [], "next": "{TRACKS}?offset=\\ud800"}}')]
+
+    assert _refusal(apple) == "Apple Music sent a playlist page in an unexpected shape: next"
 
 
 def test_a_playlist_holding_a_music_video_is_unreadable_for_now() -> None:

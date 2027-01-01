@@ -184,7 +184,12 @@ class AppleMusicLibrary:
             if following in followed:
                 raise _Malformed(f"{path}next")
             followed.add(following)
-            more, following = _page(self._read(_asking(following, asked)), path)
+            try:
+                link = _asking(following, asked)
+            except UnicodeEncodeError:
+                # JSON can hold half a character, which can't be sent.
+                raise _Malformed(f"{path}next") from None
+            more, following = _page(self._read(link), path)
             entries += more
         return entries
 
@@ -352,7 +357,13 @@ def _catalogue_id(song: dict[str, object]) -> str | None:
     if not catalogue:
         return None
     entries = _list(catalogue, "data", f"{path}.data")
-    return _id(_object(entries[0], f"{path}.data[0]"), "id", f"{path}.data[0].id") if entries else None
+    if not entries:
+        return None
+    found = _object(entries[0], f"{path}.data[0]")
+    # Anything else, such as a music video, would look like a song the catalogue no longer has.
+    if found.get("type") != "songs":
+        raise _Malformed(f"{path}.data[0].type")
+    return _id(found, "id", f"{path}.data[0].id")
 
 
 def _artist(raw: object, path: str) -> Artist:
