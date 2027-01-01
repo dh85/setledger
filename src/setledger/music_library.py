@@ -74,7 +74,12 @@ class UnavailableItem:
     """An item the provider returns with no content, for example because it was removed, or one SetLedger can't play."""
 
 
-type Item = Track | Episode | UnavailableItem
+@dataclass(frozen=True)
+class MusicVideo:
+    """A music video in a playlist. SetLedger keeps nothing about it: the DJ is told its position, to swap in the song."""
+
+
+type Item = Track | Episode | UnavailableItem | MusicVideo
 
 
 @dataclass(frozen=True)

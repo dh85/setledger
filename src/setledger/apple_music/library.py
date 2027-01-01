@@ -16,6 +16,7 @@ from setledger.json_api import JsonApi, LinkRefused, NotJson, ProxyUnusable, Rea
 from setledger.music_library import (
     Artist,
     Item,
+    MusicVideo,
     Playlist,
     SourceError,
     Track,
@@ -45,10 +46,6 @@ _RELEASE_DATE = re.compile(r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?")
 
 class _Malformed(Exception):
     """A field, named by its path within what holds it, isn't what Apple sends."""
-
-
-class _MusicVideo(Exception):
-    """An item is a music video, which SetLedger can't read yet."""
 
 
 class _AboutThePlaylist(SourceError):
@@ -252,8 +249,6 @@ def _at[T](position: int, read: Callable[[], T]) -> T:
         return read()
     except _Malformed as error:
         raise _unexpected(f"playlist item {position}", error) from None
-    except _MusicVideo:
-        raise _AboutThePlaylist(f"playlist item {position} is a music video, which SetLedger can't read yet") from None
 
 
 def _object(value: object, path: str) -> dict[str, object]:
@@ -353,12 +348,12 @@ def _playlist(raw: object) -> Playlist | None:
     )
 
 
-def _library_item(raw: object) -> _LibrarySong | UnavailableItem:
+def _library_item(raw: object) -> _LibrarySong | UnavailableItem | MusicVideo:
     """What an entry in a playlist holds."""
     fields = _object(raw, "item")
     kind = _string(fields, "type", "type")
     if kind == "library-music-videos":
-        raise _MusicVideo
+        return MusicVideo()
     if kind != "library-songs":
         raise _Malformed("type")
     attributes = _details(fields, "attributes", "attributes")

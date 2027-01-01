@@ -158,7 +158,7 @@ _Avoid_: Source, platform, integration
 A playlist in the DJ's own library at the provider, found by its exact name. Two can have the same name.
 
 **Item**:
-One entry in a playlist, in playlist order: a track, an episode or an unavailable item.
+One entry in a playlist, in playlist order: a track, an episode, an unavailable item or a music video.
 _Avoid_: Entry, song
 
 **Track**:
@@ -172,6 +172,9 @@ A podcast episode in a playlist. Episodes are left out of the track list. On imp
 
 **Unavailable item**:
 An item the provider returns without a title, so there's nothing to show for it. A track the provider's catalogue no longer has, but whose title is still known, isn't one. Left out of the track list. On import, the DJ is asked whether they'll replace it in the playlist: if so, the set waits for the next import; if not, its position is kept in the archive as an unknown track, and the import reports it.
+
+**Music video**:
+A music video in a playlist, in place of a song. Left out of the track list, with a note giving its position. On import, a set playlist that holds one is left out, and the summary gives each one's position, for the DJ to swap in the song before the next import.
 
 **Artists**:
 Every named artist credited on a track, in the provider's order, joined with `, `. A local file's artist can have no name, and is left out.

@@ -16,7 +16,7 @@ from setledger.operations import (
     ThemeSpelling,
     VenueSpelling,
 )
-from setledger.text import one_line, recording_text
+from setledger.text import items_text, one_line, recording_text
 
 
 class NoAnswer(Exception):
@@ -80,7 +80,7 @@ class TerminalAsker:
     def can_replace_unavailable(self, question: ReplaceUnavailable) -> bool:
         are, them = ("aren't", "them") if len(question.positions) > 1 else ("isn't", "it")
         return _yes(
-            f'"{one_line(question.name)}": {_items(question.positions)} {are} available on Spotify. '
+            f'"{one_line(question.name)}": {items_text(question.positions)} {are} available on Spotify. '
             f"Will you replace {them} before the next import? [y/n] "
         )
 
@@ -93,7 +93,7 @@ class TerminalAsker:
     def resolve_song_twice(self, question: SongTwice) -> frozenset[int] | None:
         artists = ", ".join(one_line(artist) for artist in question.artists)
         song = f"{artists} — {one_line(question.title)}" if artists else one_line(question.title)
-        items = _items(question.positions)
+        items = items_text(question.positions)
         played = choice(
             f'"{one_line(question.name)}" holds "{song}" at {items}. Was it played each time? [y/n/later] ',
             _YES_NO_LATER,
@@ -118,12 +118,6 @@ class TerminalAsker:
             choice(f'  "{recording_text(pair.first)}" and "{recording_text(pair.second)}"? [y/n/later] ', _YES_NO_LATER)
             for pair in question.pairs
         )
-
-
-def _items(positions: tuple[int, ...]) -> str:
-    """Items' positions as the DJ reads them: "item 2", or "items 1, 3 and 5"."""
-    *before, last = [str(position) for position in positions]
-    return f"items {', '.join(before)} and {last}" if before else f"item {last}"
 
 
 def _numbered(choices: list[str]) -> int | None:

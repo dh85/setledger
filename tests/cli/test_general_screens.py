@@ -22,6 +22,7 @@ from support import (
 )
 
 from setledger.cli.main import main, spotify_playlist
+from setledger.music_library import MusicVideo
 from setledger.operations import (
     DateRangeReversed,
     SetNotFound,
@@ -77,6 +78,19 @@ def test_now_playing_line_keeps_a_title_with_line_breaks_on_one_line(capsys: pyt
         '<sprite name="musical-notes_1F3B6"> <color=#FACC15><b>NOW PLAYING</b></color> • '
         "<color=#D47FAA><noparse>Artist — Real Song Forged  Line Next End</noparse></color>\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("videos", "note"),
+    [(1, "left out a music video, item 2\n"), (2, "left out 2 music videos, items 2 and 3\n")],
+    ids=["one", "several"],
+)
+def test_now_playing_note_about_music_videos(capsys: pytest.CaptureFixture[str], videos: int, note: str) -> None:
+    items = [made_up_track("Intro"), *[MusicVideo()] * videos]
+
+    main(["now-playing", "party"], library=FakeMusicLibrary({"party": items}))
+
+    assert capsys.readouterr().err == f"setledger now-playing: note: {note}"
 
 
 USAGE = "usage: setledger now-playing [-h] playlist\n"

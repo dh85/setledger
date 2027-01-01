@@ -17,7 +17,15 @@ from support import (
 )
 
 from setledger.cli.main import main
-from setledger.music_library import Artist, Episode, SourceError, UnavailableItem, UnreadableListing, UnreadablePlaylist
+from setledger.music_library import (
+    Artist,
+    Episode,
+    MusicVideo,
+    SourceError,
+    UnavailableItem,
+    UnreadableListing,
+    UnreadablePlaylist,
+)
 from setledger.storage import open_archive
 
 
@@ -673,6 +681,40 @@ def test_import_summary_for_several_set_playlists_left_to_replace(
         "Left out 2 set playlists for you to replace their unavailable items, to import next time:\n"
         '  "DD Rock 2020.01.07"\n'
         '  "DD Rock 2020.01.14"\n'
+    )
+
+
+def test_import_summary_for_a_set_playlist_holding_a_music_video(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [made_up_track("Intro"), MusicVideo()])
+    library.add(set_playlist("DD Rock 2020.01.14"), [made_up_track("Anthem")])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Imported 1 performed set and 0 planned sets.\n"
+        "Left out 1 set playlist holding music videos. Swap in the song for each before the next import:\n"
+        '  "DD Rock 2020.01.07": item 2\n'
+    )
+
+
+def test_import_summary_for_several_set_playlists_holding_music_videos(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = FakeMusicLibrary()
+    library.add(set_playlist("DD Rock 2020.01.07"), [MusicVideo(), made_up_track("Intro"), MusicVideo(), MusicVideo()])
+    library.add(set_playlist("DD Rock 2020.01.14"), [MusicVideo()])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    main(["import"], library=library)
+
+    assert capsys.readouterr().out.endswith(
+        "Left out 2 set playlists holding music videos. Swap in the song for each before the next import:\n"
+        '  "DD Rock 2020.01.07": items 1, 3 and 4\n'
+        '  "DD Rock 2020.01.14": item 1\n'
     )
 
 

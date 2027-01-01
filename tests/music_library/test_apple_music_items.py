@@ -15,7 +15,7 @@ from apple_music_json import (
     tracks_path,
 )
 
-from setledger.music_library import Artist, Item, SourceError, Track, UnavailableItem, UnreadablePlaylist
+from setledger.music_library import Artist, Item, MusicVideo, SourceError, Track, UnavailableItem, UnreadablePlaylist
 
 TRACKS = tracks_path("p.1")
 GET_LUCKY = catalogue_json("1001", ("Daft Punk", "artist1"), ("Pharrell Williams", "artist2"), isrc="USQX91300108")
@@ -322,10 +322,21 @@ def test_a_link_that_isnt_text_is_an_unreadable_playlist() -> None:
     assert _refusal(apple) == "Apple Music sent a playlist page in an unexpected shape: next"
 
 
-def test_a_playlist_holding_a_music_video_is_unreadable_for_now() -> None:
-    video = changed(song_json(), "type", "library-music-videos")
+@pytest.mark.parametrize(
+    "video",
+    [
+        changed(song_json(), "type", "library-music-videos"),
+        {"id": "i.Video", "type": "library-music-videos"},
+        {"id": "i.Video", "type": "library-music-videos", "attributes": 7, "relationships": 7},
+    ],
+    ids=["like a song", "no details", "unexpected details"],
+)
+def test_a_music_video_is_told_by_its_type_alone(video: Json) -> None:
+    """Nobody has seen what else Apple sends for one."""
+    apple = _apple(video)
 
-    assert _refusal(_apple(song_json(), video)) == ("playlist item 2 is a music video, which SetLedger can't read yet")
+    assert apple.library().items("p.1") == [MusicVideo()]
+    assert apple.paths == [TRACKS]
 
 
 @pytest.mark.parametrize(

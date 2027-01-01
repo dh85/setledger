@@ -6,12 +6,21 @@ from datetime import date
 
 from setledger import domain
 from setledger.domain import SetName, Status, status_on
-from setledger.music_library import Episode, MusicLibrary, Playlist, UnavailableItem, UnreadablePlaylist
+from setledger.music_library import (
+    Episode,
+    Item,
+    MusicLibrary,
+    MusicVideo,
+    Playlist,
+    UnavailableItem,
+    UnreadablePlaylist,
+)
 from setledger.operations.grouping import NearMiss, NearMissQueue
 from setledger.operations.importing.questions import Asker, KeepEpisode, NearMisses, ReplaceUnavailable, SongTwice
 from setledger.operations.importing.results import (
     AskingNearMisses,
     Grouped,
+    HoldsMusicVideos,
     ImportSummary,
     LeadArtistTwice,
     Reading,
@@ -82,6 +91,7 @@ class _ImportRun:
         self._unreadable: list[Unreadable] = []
         self._with_unknown_tracks: list[str] = []
         self._to_replace: list[str] = []
+        self._with_music_videos: list[HoldsMusicVideos] = []
         self._left_out_as_mistakes: list[Playlist] = []
         self._songs_twice_for_later: list[Playlist] = []
         self._lead_artists_twice: list[LeadArtistTwice] = []
@@ -100,7 +110,11 @@ class _ImportRun:
         except UnreadablePlaylist as error:
             self._unreadable.append(Unreadable(playlist.name, str(error)))
             return
-        positions = tuple(position for position, item in enumerate(items, start=1) if isinstance(item, UnavailableItem))
+        # Nothing is asked about a set that waits for the DJ to swap in a song, as it's read again next time.
+        if videos := _positions(items, MusicVideo):
+            self._with_music_videos.append(HoldsMusicVideos(playlist.name, videos))
+            return
+        positions = _positions(items, UnavailableItem)
         # An imported playlist isn't read again, so a set the DJ will mend waits until it's mended.
         if positions and self._ask.can_replace_unavailable(ReplaceUnavailable(playlist.name, positions)):
             self._to_replace.append(playlist.name)
@@ -164,6 +178,7 @@ class _ImportRun:
             unreadable=tuple(self._unreadable),
             with_unknown_tracks=tuple(self._with_unknown_tracks),
             to_replace=tuple(self._to_replace),
+            with_music_videos=tuple(self._with_music_videos),
             left_out_as_mistakes=_names(self._left_out_as_mistakes),
             songs_twice_for_later=_names(self._songs_twice_for_later),
             lead_artists_twice=tuple(sorted(self._lead_artists_twice, key=lambda found: found.name)),
@@ -240,6 +255,11 @@ class _SongReport:
                 if songs[found.recording.id] != songs[found.from_recording.id]
             }.values()
         )
+
+
+def _positions(items: Sequence[Item], kind: type[Item]) -> tuple[int, ...]:
+    """Where the items of that kind are, counted from 1 as the DJ sees them."""
+    return tuple(position for position, item in enumerate(items, start=1) if isinstance(item, kind))
 
 
 def _mistaken_repeats(

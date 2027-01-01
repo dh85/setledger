@@ -1,7 +1,7 @@
 """What the terminal says about an import: its progress, its summary and where it stopped. It only builds the text."""
 
 from setledger.operations import AskingNearMisses, ImportSummary, Reading
-from setledger.text import one_line, recording_text
+from setledger.text import items_text, one_line, recording_text
 
 
 def _sets(count: int, kind: str) -> str:
@@ -42,6 +42,14 @@ def summary_lines(summary: ImportSummary) -> list[str]:
             f"{'its' if len(summary.to_replace) == 1 else 'their'} unavailable items, to import next time:"
         )
         lines.extend(f'  "{one_line(name)}"' for name in summary.to_replace)
+    if summary.with_music_videos:
+        lines.append(
+            f"Left out {_playlists(len(summary.with_music_videos))} holding music videos. "
+            "Swap in the song for each before the next import:"
+        )
+        lines.extend(
+            f'  "{one_line(found.name)}": {items_text(found.positions)}' for found in summary.with_music_videos
+        )
     if summary.left_out_as_mistakes:
         lines.append(
             f"Imported {_playlists(len(summary.left_out_as_mistakes))} without the items you said were mistakes, "

@@ -41,7 +41,7 @@ This project:
 - **API errors**: `SpotifyException`, `SpotifyOauthError` and `requests` errors each map to a `SourceError` with a useful reason, whatever the shape of Spotify's error body.
 - **Rate limits and retries**: spotipy retries on its own and honours `Retry-After`, which can wait silently for a long time (#52). A change must not add an unbounded or silent wait, and any retry it adds is bounded.
 - **Timeouts**: Web API requests use spotipy's 5-second timeout; a change keeps it, and gives any new request one. Login's token requests have none yet (#58).
-- **Playlist order and integrity**: the track list keeps playlist order across pages, keeps duplicates, drops only episodes and unavailable items, and loses nothing at a page boundary.
+- **Playlist order and integrity**: the track list keeps playlist order across pages, keeps duplicates, drops only episodes, unavailable items and music videos, and loses nothing at a page boundary.
 - **Test isolation**: no test touches the network, opens a browser, needs credentials or reads the real token cache. Each test passes in parallel and in random order.
 - **Platforms**: paths go through `pathlib` and `platformdirs`; checks that need POSIX modes are skipped on Windows only where Windows protects the file another way; text files are read and written with an explicit encoding.
 

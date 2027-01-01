@@ -31,6 +31,7 @@ from setledger.operations.importing.questions import (
 from setledger.operations.importing.results import (
     AskingNearMisses,
     Grouped,
+    HoldsMusicVideos,
     ImportSummary,
     LeadArtistTwice,
     Reading,
@@ -74,6 +75,7 @@ __all__ = [
     "FoundSong",
     "FoundSongs",
     "Grouped",
+    "HoldsMusicVideos",
     "ImportSummary",
     "ImpossibleFilter",
     "KeepEpisode",
