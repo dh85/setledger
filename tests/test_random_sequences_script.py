@@ -65,7 +65,7 @@ def run(folder: Path, tests: str, *options: str) -> subprocess.CompletedProcess[
         (folder / name).mkdir(exist_ok=True)
     shutil.copy(SCRIPT, folder / "scripts")
     shutil.copy(ROOT / "pyproject.toml", folder)
-    for name in ("conftest.py", "support.py", "spotify_json.py", "mutation_runs.py"):
+    for name in ("conftest.py", "support.py", "spotify_json.py", "apple_music_json.py", "mutation_runs.py"):
         shutil.copy(ROOT / "tests" / name, folder / "tests")
     (folder / "tests" / "test_made_up.py").write_text(tests, encoding="utf-8")
     # Without what the test run around this one set for its own processes.

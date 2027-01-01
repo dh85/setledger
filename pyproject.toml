@@ -12,6 +12,7 @@ dependencies = [
     "httpx2>=2.18.4",
     "mcp>=2.4.1",
     "platformdirs>=4.16.0",
+    "pyjwt[crypto]>=2.15.1",
     "requests>=2.34.2",
     "spotipy>=2.26.0",
     "sqlalchemy>=2.1.10",
@@ -137,6 +138,7 @@ use_git_change_detection = false
 
 [dependency-groups]
 dev = [
+    "cryptography>=51.0.1",
     "deptry==0.25.1",
     "hypothesis>=6.177.4",
     "import-linter==2.18",

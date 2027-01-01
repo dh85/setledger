@@ -6,6 +6,7 @@ from pathlib import Path
 
 import platformdirs
 import pytest
+from apple_music_json import AppleLogin
 from hypothesis import settings
 from support import SpotifyLogin
 
@@ -20,8 +21,8 @@ settings.register_profile("new-cases", settings.get_profile("ci"), derandomize=F
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Keep every test away from real Spotify credentials, the real token cache and archive, and the browser."""
-    for variable in [name for name in os.environ if name.startswith("SPOTIPY_")]:
+    """Keep every test away from real credentials, the real token caches and archive, and the browser."""
+    for variable in [name for name in os.environ if name.startswith(("SPOTIPY_", "APPLE_"))]:
         monkeypatch.delenv(variable)
     # On Windows, platformdirs asks the shell for the cache folder and ignores LOCALAPPDATA; only its override counts.
     for variable in (
@@ -51,6 +52,11 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pat
 @pytest.fixture
 def login(monkeypatch: pytest.MonkeyPatch) -> SpotifyLogin:
     return SpotifyLogin(monkeypatch)
+
+
+@pytest.fixture
+def apple_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AppleLogin:
+    return AppleLogin(monkeypatch, tmp_path)
 
 
 @pytest.fixture(scope="session")

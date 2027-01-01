@@ -1,13 +1,17 @@
 """The music library that reads playlists from the Apple Music API."""
 
+import contextlib
 import re
-from collections.abc import Callable, Mapping
+import time
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from http import HTTPStatus
 from urllib.parse import parse_qsl, urlencode
 
-from setledger.json_api import JsonApi, LinkRefused, NotJson, ReadFailed, Refused
+from setledger.apple_music.key import developer_key
+from setledger.apple_music.login import user_token
+from setledger.json_api import JsonApi, LinkRefused, NotJson, ProxyUnusable, ReadFailed, Refused
 from setledger.music_library import (
     Artist,
     Item,
@@ -20,6 +24,9 @@ from setledger.music_library import (
 )
 
 HOST = "api.music.apple.com"
+
+# How long the DJ has to log in, in seconds.
+_PATIENCE = 5 * 60
 
 # The most entries Apple puts in a page.
 _PAGE_SIZE = "100"
@@ -60,6 +67,30 @@ class _LibrarySong:
     in_catalogue: bool
     duration_ms: int | None
     release_date: str | None
+
+
+@contextlib.contextmanager
+def connect(
+    *,
+    log_in: bool,
+    make_api: Callable[[str], JsonApi] = JsonApi,
+    wait: Callable[[float], None] = time.sleep,
+    patience: float = _PATIENCE,
+) -> Generator[AppleMusicLibrary]:
+    """The DJ's own music library, for the length of a run, read with their own developer key and their saved login.
+
+    With no login saved, they log in through the browser, unless `log_in` is False: then it's a SourceError, as is every
+    other reason there's no reading the library. `wait` is between tries of a refused key, and `patience` is how many
+    seconds they have to log in.
+    """
+    key = developer_key()
+    try:
+        api = make_api(HOST)
+    except ProxyUnusable as error:
+        raise SourceError(str(error)) from error
+    with api:
+        user = user_token(key, api, log_in=log_in, wait=wait, patience=patience)
+        yield AppleMusicLibrary(api, developer_token=key.token(), user_token=user)
 
 
 class AppleMusicLibrary:
