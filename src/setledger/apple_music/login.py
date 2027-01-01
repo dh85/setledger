@@ -240,8 +240,11 @@ class _LoginServer(ThreadingTCPServer):
                 thread.join()
 
     def open_page(self) -> None:
-        if not webbrowser.open(f"{self.origin}{self.path}"):
-            self.finished.set()
+        # A BROWSER setting it can't make sense of raises one of many errors. Any means that no browser opened.
+        with suppress(Exception):
+            if webbrowser.open(f"{self.origin}{self.path}"):
+                return
+        self.finished.set()
 
     def handle_error(self, request: object, client_address: object) -> None:
         """Say nothing when a connection fails: the default prints a traceback, and the DJ can just try again."""
@@ -271,8 +274,10 @@ class _LoginRequest(BaseHTTPRequestHandler):
             return
         # Kept before the reply, as the browser can close once it has that. SetLedger can stop once the login is finished.
         self.server.user_token = token
-        self._reply(HTTPStatus.NO_CONTENT)
-        self.server.finished.set()
+        try:
+            self._reply(HTTPStatus.NO_CONTENT)
+        finally:
+            self.server.finished.set()
 
     def _is_for_this_login(self) -> bool:
         """Whether it has the login's secret, and names the address being served rather than another that leads here."""

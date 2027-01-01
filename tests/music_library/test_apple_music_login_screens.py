@@ -31,10 +31,6 @@ def _no_browser(login: AppleLogin) -> None:
     login.browser(lambda _: None, opens=False)
 
 
-def _never_finished(login: AppleLogin) -> None:
-    login.browser(lambda _: None)
-
-
 @pytest.mark.parametrize(
     ("arrange", "said"),
     [
@@ -57,13 +53,20 @@ def _never_finished(login: AppleLogin) -> None:
             lambda login: login.cannot_serve(),
             "could not serve the Apple Music login page on 127.0.0.1: Operation not permitted",
         ),
-        (_never_finished, "the Apple Music login wasn't finished in time: run the command again to log in"),
     ],
 )
 def test_why_a_login_failed(apple_login: AppleLogin, arrange: Callable[[AppleLogin], None], said: str) -> None:
     apple_login.key_settings()
     arrange(apple_login)
 
+    assert apple_login.failure() == said
+
+
+def test_a_login_thats_never_finished(apple_login: AppleLogin) -> None:
+    apple_login.key_settings()
+    apple_login.browser(lambda _: None)
+
+    said = "the Apple Music login wasn't finished in time: run the command again to log in"
     assert apple_login.failure(patience=0.2) == said
 
 

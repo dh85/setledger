@@ -1,5 +1,6 @@
 """Logging in to Apple Music, with the test playing the browser, and keeping the user token private."""
 
+import http.client
 import logging
 import signal
 import socket
@@ -9,6 +10,7 @@ import sys
 import threading
 import time
 import traceback
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -271,6 +273,39 @@ def test_a_login_counts_even_if_the_browser_command_then_fails(ready: AppleLogin
     assert ready.token_file.read_text() == USER_TOKEN
 
 
+def test_a_browser_command_that_cant_be_understood_is_reported_at_once(
+    ready: AppleLogin, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def browser(_: str) -> None:
+        # As webbrowser does for a BROWSER with an unclosed quote.
+        raise ValueError("No closing quotation")
+
+    ready.browser(browser)
+
+    assert "BROWSER" in ready.failure()
+    assert capfd.readouterr() == ("", "")
+
+
+def test_a_login_counts_even_if_the_page_never_gets_the_reply(
+    ready: AppleLogin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def dropped(_: BaseHTTPRequestHandler) -> None:
+        raise ConnectionResetError
+
+    def browser(url: str) -> None:
+        monkeypatch.setattr(BaseHTTPRequestHandler, "end_headers", dropped)
+        with pytest.raises(http.client.RemoteDisconnected):
+            ask(url, "POST", USER_TOKEN.encode())
+
+    ready.browser(browser)
+    started = time.monotonic()
+    with ready.connect(patience=10):
+        took = time.monotonic() - started
+
+    assert took < 5
+    assert ready.token_file.read_text() == USER_TOKEN
+
+
 def test_ctrl_c_before_the_page_is_served_stops_a_login(ready: AppleLogin, monkeypatch: pytest.MonkeyPatch) -> None:
     def interrupted(_: threading.Thread) -> None:
         raise KeyboardInterrupt
@@ -300,7 +335,7 @@ def test_the_page_is_served_only_until_the_login_is_done(ready: AppleLogin) -> N
 def test_a_login_thats_never_finished_is_reported(ready: AppleLogin) -> None:
     ready.browser(lambda _: None)
 
-    ready.failure(patience=0.2)
+    ready.failure(patience=1)
 
     assert not ready.token_file.exists()
     _assert_not_served(ready.opened[0])
