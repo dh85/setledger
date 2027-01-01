@@ -7,6 +7,7 @@ from typing import Protocol
 import pytest
 import responses
 import spotipy
+from apple_music_json import FakeAppleMusic, playlist_json
 from spotify_json import FakeSpotify, item_json
 from support import DJ_ID, FakeMusicLibrary, made_up_track
 
@@ -22,8 +23,13 @@ from setledger.music_library import (
 )
 from setledger.spotify import SpotifyMusicLibrary
 
-# Longer than Spotify's pages of 50, to read across pages.
-MANY = 60
+# Longer than Apple Music's pages of 100, and Spotify's of 50, to read across pages.
+MANY = 110
+
+
+def song(title: str, *artists: str) -> Track:
+    """A made-up track, with an ID in the form that Apple Music's catalogue and Spotify both use."""
+    return dataclasses.replace(made_up_track(title, *artists), id=title.replace(" ", ""))
 
 
 def playlist(number: int, *, owned: bool = True) -> Playlist:
@@ -69,10 +75,27 @@ class SpotifyUnderTest:
         )
 
 
-@pytest.fixture(params=["fake", "spotify"])
+class AppleMusicUnderTest:
+    """Apple Music over HTTP, with the fake Apple Music API."""
+
+    def __init__(self) -> None:
+        self.apple = FakeAppleMusic()
+        self.library = self.apple.library()
+
+    def add(self, playlist: Playlist, items: list[Item]) -> None:
+        self.apple.listed.append(
+            playlist_json(playlist.id, playlist.name, can_edit=playlist.owned, modified=playlist.change_marker)
+        )
+        self.apple.add_items(playlist.id, items)
+
+
+@pytest.fixture(params=["fake", "spotify", "apple music"])
 def library(request: pytest.FixtureRequest) -> Iterator[Library]:
     if request.param == "fake":
         yield FakeUnderTest()
+        return
+    if request.param == "apple music":
+        yield AppleMusicUnderTest()
         return
     responses.start()
     try:
@@ -115,7 +138,7 @@ def test_lists_no_playlists_when_the_dj_has_none(library: Library) -> None:
 
 
 def test_reads_a_playlists_items_in_playlist_order_across_pages(library: Library) -> None:
-    items: list[Item] = [made_up_track(f"Song {number}", f"Artist {number}") for number in range(MANY)]
+    items: list[Item] = [song(f"Song {number}", f"Artist {number}") for number in range(MANY)]
     library.add(playlist(1), items)
 
     assert library.library.items("playlist1") == items
@@ -131,18 +154,32 @@ def test_reads_every_detail_of_a_track(library: Library) -> None:
         release_date="2013-05-17",
         local=False,
     )
+    library.add(playlist(1), [get_lucky])
+
+    assert library.library.items("playlist1") == [get_lucky]
+
+
+@pytest.mark.parametrize("artist", ["My Band", None], ids=["named artist", "artist with no name"])
+def test_reads_every_detail_of_a_local_file(library: Library, artist: str | None) -> None:
     demo = Track(
         title="Demo Take 3",
-        artists=(Artist("My Band", None), Artist(None, None)),
+        artists=(Artist(artist, None),),
         id=None,
         isrc=None,
         duration_ms=181000,
         release_date=None,
         local=True,
     )
-    library.add(playlist(1), [get_lucky, demo])
+    library.add(playlist(1), [demo])
 
-    assert library.library.items("playlist1") == [get_lucky, demo]
+    assert library.library.items("playlist1") == [demo]
+
+
+def test_keeps_a_song_that_is_in_a_playlist_twice(library: Library) -> None:
+    items: list[Item] = [song("Anthem", "Artist A"), song("Ballad", "Artist A"), song("Anthem", "Artist A")]
+    library.add(playlist(1), items)
+
+    assert library.library.items("playlist1") == items
 
 
 @pytest.mark.parametrize(("identifier", "isrc"), [("recording1", None), (None, "USQX91300108")], ids=["ID", "ISRC"])
@@ -153,8 +190,17 @@ def test_a_local_file_cannot_have_an_id_or_an_isrc(identifier: str | None, isrc:
         dataclasses.replace(streamed, local=True)
 
 
-def test_keeps_an_unavailable_item_and_an_episode_at_their_positions(library: Library) -> None:
-    items = [made_up_track("Intro", "Artist"), UnavailableItem(), Episode("A podcast episode"), made_up_track("Outro")]
+def test_keeps_an_unavailable_item_at_its_position(library: Library) -> None:
+    items: list[Item] = [song("Intro", "Artist"), UnavailableItem(), song("Outro", "Artist")]
+    library.add(playlist(1), items)
+
+    assert library.library.items("playlist1") == items
+
+
+@pytest.mark.parametrize("library", ["fake", "spotify"], indirect=True)
+def test_keeps_an_episode_at_its_position(library: Library) -> None:
+    """Apple Music playlists can't hold one."""
+    items: list[Item] = [song("Intro", "Artist"), Episode("A podcast episode"), song("Outro", "Artist")]
     library.add(playlist(1), items)
 
     assert library.library.items("playlist1") == items

@@ -1,5 +1,6 @@
 """Reads JSON from one provider's API over HTTPS. The only module that imports httpx2, and it knows no provider."""
 
+import contextlib
 import logging
 import re
 import time
@@ -34,7 +35,11 @@ _HTTP_DATE = "%a, %d %b %Y %H:%M:%S GMT"
 
 
 class ReadFailed(Exception):
-    """A read failed. The message never holds a header, a query string or a body, so it's safe to show."""
+    """A read failed, or none can be made. The message never holds a header, a query string or a body, so it's safe to show."""
+
+
+class ProxyUnusable(ReadFailed):
+    """The proxy the system is set to use can't be, so there's no reading anything. Raised on making a JsonApi."""
 
 
 class LinkRefused(ReadFailed):
@@ -92,7 +97,7 @@ class JsonApi:
         self._root = httpx2.URL(f"https://{host}/")
         self._wait = wait
         self._clock = clock
-        self._client = httpx2.Client(transport=transport, timeout=_TIMEOUT)
+        self._client = _client(transport)
 
     def __enter__(self) -> Self:
         return self
@@ -142,6 +147,15 @@ class JsonApi:
         except httpx2.RequestError, UnicodeEncodeError:
             # A header that isn't ASCII can't be sent, and the error for it holds the header's value.
             return _Failure.UNUSABLE
+
+
+def _client(transport: httpx2.BaseTransport | None) -> httpx2.Client:
+    # HTTPX2 reads the system's proxy settings here. Each of these is a proxy it can't use: a SOCKS one, a kind it
+    # doesn't know, or one that isn't a URL.
+    with contextlib.suppress(ImportError, ValueError, httpx2.InvalidURL):
+        return httpx2.Client(transport=transport, timeout=_TIMEOUT)
+    # Raised out here so that it doesn't carry HTTPX2's error, which can hold the proxy's URL, and so its password.
+    raise ProxyUnusable("the proxy setting can't be used: check HTTPS_PROXY, HTTP_PROXY and ALL_PROXY")
 
 
 def _path(url: httpx2.URL) -> str:

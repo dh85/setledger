@@ -18,7 +18,8 @@ Sources:
 - **Library songs** have a title, one `artistName`, a length and sometimes a release date, but no ISRC. Their `catalog` relationship leads to the catalogue song, if there is one.
 - **Catalogue songs** can have an ISRC, and have an `artists` relationship. Up to 300 can be asked for by ID at once. One ISRC can be several catalogue songs. Every catalogue request names a storefront, the user's country, which `/v1/me/storefront` gives.
 - **IDs:** a library ID isn't the catalogue ID, and it changes when an item is removed and added again.
-- **Paging:** `next` is a path within the API, not a full URL.
+- **Artists of a catalogue song:** `include=artists` gives 10 at most, and a `next` link when there are more.
+- **Paging:** `next` is a path within the API, not a full URL. In Apple's examples it says only where the page starts (`offset`), not the `limit` or `include` first asked for.
 - **Limits:** too many requests is a 429. Apple gives no figures, and doesn't mention `Retry-After`.
 - **Changing playlists:** creating one, and adding tracks to its end. No endpoint is documented to rename, reorder, remove from or delete one.
 - **HTTPX2** has a synchronous client, a 5-second default timeout and a mock transport for tests. It retries only failures to connect. It doesn't follow redirects unless told to.
