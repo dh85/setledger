@@ -79,6 +79,13 @@ type = protected
 protected_modules = httpx2
 allowed_importers = setledger.json_api
 
+# The DJ's developer key stays in the one module that signs with it. Tokens can be read with no key, but nothing else needs to.
+[importlinter:contract:key-library]
+name = Only the Apple Music adapter imports PyJWT
+type = protected
+protected_modules = jwt
+allowed_importers = setledger.apple_music.key
+
 # How the archive is stored is storage's business.
 [importlinter:contract:database-libraries]
 name = Only storage and migrations import the database's libraries

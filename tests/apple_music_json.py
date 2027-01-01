@@ -1,15 +1,29 @@
-"""A fake Apple Music API for HTTPX2's mock transport, and the playlists, songs and catalogue it holds. All made up."""
+"""A fake Apple Music API for HTTPX2's mock transport, and the playlists, songs and catalogue it holds. All made up.
 
-from collections.abc import Sequence
+Also the DJ logging in to it: their developer key, and their browser."""
+
+import errno
+import http.client
+import re
+import socketserver
+import webbrowser
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
+import platformdirs
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 from support import MISSING
 
-from setledger.apple_music import HOST, AppleMusicLibrary
+from setledger.apple_music import HOST, AppleMusicLibrary, connect
 from setledger.json_api import JsonApi
-from setledger.music_library import Item, Track, UnavailableItem
+from setledger.music_library import Item, SourceError, Track, UnavailableItem
 
 PLAYLISTS = "/v1/me/library/playlists"
 STOREFRONT = "/v1/me/storefront"
@@ -190,3 +204,111 @@ def _page(request: httpx2.Request, entries: Sequence[object]) -> httpx2.Response
     if following < len(entries):
         body["next"] = f"{request.url.path}?offset={following}"
     return httpx2.Response(200, json=body)
+
+
+class AppleLogin:
+    """The DJ's Apple developer key and saved login, their browser, and what Apple answers while they log in."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+        self._monkeypatch = monkeypatch
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.key_file = folder / "AuthKey_KEY1234567.p8"
+        self.token_file = platformdirs.user_cache_path("setledger") / "apple-music-token"
+        self.key_answers: list[object] = []
+        """What Apple sends when the key is checked alone, in order. After them, it accepts the key."""
+        self.requests: list[httpx2.Request] = []
+        self.waits: list[float] = []
+        """The waits before trying a refused key again."""
+        self.opened: list[str] = []
+        """The address of each page the browser opened."""
+
+    def key_settings(self) -> None:
+        """The DJ has a key, and has set the three settings that name it."""
+        self.key_file.write_bytes(self.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+        self._monkeypatch.setenv("APPLE_TEAM_ID", "TEAM123456")
+        self._monkeypatch.setenv("APPLE_KEY_ID", "KEY1234567")
+        self._monkeypatch.setenv("APPLE_KEY_FILE", str(self.key_file))
+
+    def saved(self, token: bytes = USER_TOKEN.encode()) -> Path:
+        """The DJ logged in before, and that user token was saved."""
+        self.token_file.parent.mkdir(parents=True, exist_ok=True)
+        self.token_file.write_bytes(token)
+        return self.token_file
+
+    def browser(self, does: Callable[[str], object], *, opens: bool = True) -> None:
+        """What the browser, or anything else on the computer, does once SetLedger opens its page's address."""
+
+        # SetLedger opens it in a thread of its own, so nothing it does may outlast what the test waits for.
+        def open_page(url: str) -> bool:
+            self.opened.append(url)
+            does(url)
+            return opens
+
+        self._monkeypatch.setattr(webbrowser, "open", open_page)
+
+    def cannot_serve(self) -> None:
+        """No page can be served on this computer, as in a sandbox that forbids listening."""
+
+        def refuse(_: socketserver.TCPServer) -> None:
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        self._monkeypatch.setattr(socketserver.TCPServer, "server_bind", refuse)
+
+    def connect(self, *, log_in: bool = True, patience: float = 2) -> AbstractContextManager[AppleMusicLibrary]:
+        return connect(
+            log_in=log_in,
+            make_api=lambda host: JsonApi(host, transport=httpx2.MockTransport(self._answer), wait=lambda _: None),
+            wait=self.waits.append,
+            patience=patience,
+        )
+
+    def failure(self, *, log_in: bool = True, patience: float = 2) -> str:
+        """The message of the source error that connecting fails with."""
+        with pytest.raises(SourceError) as error, self.connect(log_in=log_in, patience=patience):
+            pass
+        return str(error.value)
+
+    def _answer(self, request: httpx2.Request) -> httpx2.Response:
+        assert request.url.host == HOST
+        self.requests.append(request)
+        if request.url.path == "/v1/test" and self.key_answers:
+            answer = self.key_answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            assert isinstance(answer, httpx2.Response)
+            return answer
+        return httpx2.Response(200, json={"data": []})
+
+
+def ask(
+    url: str, method: str = "GET", body: bytes | None = None, headers: Mapping[str, str | None] | None = None
+) -> tuple[int, str]:
+    """Send a request to SetLedger's login page, and give the reply's status and text.
+
+    It names the page's own address as its host, and as its origin when it posts, as a browser does. `headers` replaces
+    those, and None leaves one out.
+    """
+    address = urlsplit(url)
+    assert address.hostname == "127.0.0.1"
+    sent: dict[str, str | None] = {"Host": address.netloc}
+    if method == "POST":
+        sent |= {"Origin": f"http://{address.netloc}", "Content-Length": str(len(body or b""))}
+    connection = http.client.HTTPConnection(address.netloc, timeout=10)
+    try:
+        connection.putrequest(method, address.path, skip_host=True, skip_accept_encoding=True)
+        for name, value in {**sent, **(headers or {})}.items():
+            if value is not None:
+                connection.putheader(name, value)
+        connection.endheaders(body)
+        reply = connection.getresponse()
+        return reply.status, reply.read().decode()
+    finally:
+        connection.close()
+
+
+def log_in(url: str) -> None:
+    """Log in on the page as the DJ does, which hands back the user token."""
+    status, page = ask(url)
+    assert status == 200
+    assert re.search(r"authorize\(\)", page)
+    assert ask(url, "POST", USER_TOKEN.encode())[0] == 204

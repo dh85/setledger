@@ -9,7 +9,7 @@ paths:
 Coverage, mutation testing, lint and types are enforced by the checks. These are the calls they can't make.
 
 - Change behaviour test-first (with the `mattpocock-skills:tdd` skill when installed). If that isn't feasible, say why.
-- Test through public interfaces (ADR 0001): the command line, `main(argv, library=...)` and the deprecated `spotify_playlist(argv, library=...)`; the operations in `setledger.operations`; the MCP server's tools, called in-process through the SDK's `Client`; opening the archive with `open_archive`; the music library interface; the Spotify and Apple Music adapters' `playlists` and `items`; the JSON API module's `JsonApi`. Never test private names.
+- Test through public interfaces (ADR 0001): the command line, `main(argv, library=...)` and the deprecated `spotify_playlist(argv, library=...)`; the operations in `setledger.operations`; the MCP server's tools, called in-process through the SDK's `Client`; opening the archive with `open_archive`; the music library interface; the Spotify and Apple Music adapters' `playlists` and `items`, and the Apple Music adapter's `connect`; the JSON API module's `JsonApi`. Never test private names.
 - Test most behaviour through the operations, with `FakeMusicLibrary` and a real archive in `tmp_path`, answering their questions directly. Keep the command-line tests to prompts, exit codes and messages, and the MCP tests to tool names, inputs, results and refusals.
 - Pick the test for the behaviour: a unit test for one rule, a property test (`hypothesis`) for what must hold for every input, a command-line test end to end.
 - A test that generates sequences of operations gets `@pytest.mark.generates_sequences`, which leaves it out of every mutation run, so that a mutant's result doesn't depend on which sequences were generated. Example tests must still catch every mutant: one that only such a test catches needs an example test, not an entry in `tests/harmless_mutants.toml`.
@@ -39,6 +39,7 @@ The tests marked `generates_sequences` are the state machine (`tests/test_state_
 
 - A rule only Apple Music has goes in `tests/music_library/`, in the `test_apple_music_*.py` file for its subject.
 - Test the adapter over HTTP, with the fake in `tests/apple_music_json.py`. Use made-up data only, never a real library's.
+- Test the key and the login through `connect`, with the `apple_login` fixture, which makes up a key and plays the browser. The page's own JavaScript isn't tested, as MusicKit JS can't run here: the maintainer tries it by hand.
 
 ## Spotify (ADR 0005)
 
