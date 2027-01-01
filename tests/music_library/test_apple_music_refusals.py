@@ -2,12 +2,15 @@
 
 import io
 import logging
+import re
 import sys
+import time
 import traceback
 from datetime import date
 from urllib.parse import urlsplit
 
 import httpx2
+import jwt
 import pytest
 from apple_music_json import (
     CATALOGUE,
@@ -16,6 +19,7 @@ from apple_music_json import (
     STOREFRONT,
     USER_TOKEN,
     AppleLogin,
+    ask,
     catalogue_json,
     log_in,
     playlist_json,
@@ -211,6 +215,34 @@ def test_a_login_after_a_403_has_the_same_time_limit(ready: AppleLogin) -> None:
 
     with ready.connect(patience=0.2) as library, pytest.raises(SourceError, match="in time"):
         library.playlists()
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])  # The login page is served on this machine.
+def test_a_login_late_in_a_run_has_a_developer_token_that_lasts(
+    ready: AppleLogin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready.apple.answers[PLAYLISTS] = [FORBIDDEN]
+    pages: list[str] = []
+
+    def browser(url: str) -> None:
+        pages.append(ask(url)[1])
+        log_in(url)
+
+    ready.browser(browser)
+    with ready.connect() as library:
+        # Just before the run's own developer token expires.
+        late = time.time() + 59 * 60
+        monkeypatch.setattr(time, "time", lambda: late)
+        library.playlists()
+
+    found = re.search(r'developerToken: "([^"]+)"', pages[0])
+    assert found is not None
+    claims = jwt.decode(
+        found[1], ready.key.public_key(), algorithms=["ES256"], options={"verify_exp": False, "verify_iat": False}
+    )
+    assert claims["exp"] == int(late) + 60 * 60
+    # The reads after it have the new one too.
+    assert ready.requests[-1].headers["Authorization"] == f"Bearer {found[1]}"
 
 
 def _rate_limited(wait: int | None) -> httpx2.Response:

@@ -136,7 +136,8 @@ def new_login(api: SignedApi, patience: float) -> str:
         file = _private_file()
     # MusicKit would report a refused key as a "Storefront Country Code error".
     api.check_key()
-    token = _logged_in(api.developer_token, patience)
+    # A new one, as the run's own can be about to expire.
+    token = _logged_in(api.new_token(), patience)
     with _keeping_it_private():
         _save(file, token)
     return token

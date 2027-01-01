@@ -19,7 +19,12 @@ class SignedApi:
         self._api = api
         self._key = key
         self._wait = wait
-        self.developer_token = key.token()
+        self._developer_token = key.token()
+
+    def new_token(self) -> str:
+        """A newly signed developer token, which later requests have too."""
+        self._developer_token = self._key.token()
+        return self._developer_token
 
     def read(self, link: str, headers: Mapping[str, str] | None = None) -> object:
         """What JsonApi.read gives. A 401 is raised only once new tries, each with a new token, have got one too."""
@@ -30,7 +35,7 @@ class SignedApi:
                 if error.status != HTTPStatus.UNAUTHORIZED:
                     raise
             self._wait(pause)
-            self.developer_token = self._key.token()
+            self.new_token()
         return self._read_once(link, headers)
 
     def check_key(self) -> None:
@@ -48,7 +53,7 @@ class SignedApi:
             raise source_error(error) from error
 
     def _read_once(self, link: str, headers: Mapping[str, str] | None) -> object:
-        return self._api.read(link, {"Authorization": f"Bearer {self.developer_token}", **(headers or {})})
+        return self._api.read(link, {"Authorization": f"Bearer {self._developer_token}", **(headers or {})})
 
 
 def source_error(error: ReadFailed) -> SourceError:
