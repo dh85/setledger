@@ -203,6 +203,22 @@ def test_what_cant_be_a_user_token_is_refused_and_the_dj_can_try_again(
     assert ready.token_file.read_text() == USER_TOKEN
 
 
+def test_the_page_is_told_that_the_login_was_accepted(ready: AppleLogin) -> None:
+    replies: list[tuple[int, str]] = []
+    threads: list[threading.Thread] = []
+
+    def browser(url: str) -> None:
+        threads.append(threading.current_thread())
+        replies.append(ask(url, "POST", USER_TOKEN.encode()))
+
+    ready.browser(browser)
+    with ready.connect():
+        pass
+    threads[0].join()
+
+    assert replies == [(204, "")]
+
+
 def test_the_longest_user_token_is_accepted(ready: AppleLogin) -> None:
     ready.browser(lambda url: ask(url, "POST", b"x" * 4096))
 
