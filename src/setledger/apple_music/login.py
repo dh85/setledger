@@ -235,7 +235,8 @@ class _LoginServer(ThreadingTCPServer):
             yield
         finally:
             stopped.set()
-            if thread.is_alive():
+            # It can't be waited for when Ctrl-C came before it started.
+            with suppress(RuntimeError):
                 thread.join()
 
     def open_page(self) -> None:
