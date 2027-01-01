@@ -171,16 +171,18 @@ def _save(file: Path, token: str) -> None:
     """Save the token, in a file that's private from the start and takes the old one's place only once it's whole."""
     new = file.with_suffix(".new")
     new.unlink(missing_ok=True)
-    new.touch(0o600, exist_ok=False)
-    new.write_text(token, encoding="ascii")
+    new.touch(0o600)
+    new.write_bytes(token.encode())
     new.replace(file)
 
 
 def _logged_in(developer_token: str, patience: float) -> str:
     """The user token from a new login in the browser. The page is served only until this returns or raises."""
     with _LoginServer(_PAGE.replace("DEVELOPER_TOKEN", developer_token).encode()) as server:
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
         try:
+            # Started in here so that Ctrl-C always stops it: SetLedger couldn't end while it ran.
+            serving.start()
             if not webbrowser.open(f"{server.origin}{server.path}"):
                 raise SourceError(
                     "couldn't open a browser to log in to Apple Music: "
@@ -203,7 +205,7 @@ class _LoginServer(ThreadingTCPServer):
         self.page = page
         self.host = f"{_LOCAL}:{self.server_address[1]}"
         self.origin = f"http://{self.host}"
-        self.path = f"/{secrets.token_urlsafe(32)}"
+        self.path = f"/{secrets.token_urlsafe()}"
         self.user_tokens: SimpleQueue[str] = SimpleQueue()
 
     def handle_error(self, request: object, client_address: object) -> None:
@@ -227,8 +229,8 @@ class _LoginRequest(BaseHTTPRequestHandler):
         if not self._is_for_this_login() or self.headers["Origin"] != self.server.origin:
             self._reply(HTTPStatus.FORBIDDEN)
             return
-        length = self.headers["Content-Length"] or ""
-        token = _user_token(self.rfile.read(int(length))) if _LENGTH.fullmatch(length) else None
+        length = _LENGTH.fullmatch(str(self.headers["Content-Length"]))
+        token = _user_token(self.rfile.read(int(length[0]))) if length else None
         if token is None:
             self._reply(HTTPStatus.BAD_REQUEST)
             return

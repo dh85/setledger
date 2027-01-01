@@ -243,7 +243,7 @@ class AppleLogin:
 
         self._monkeypatch.setattr(webbrowser, "open", open_page)
 
-    def connect(self, *, log_in: bool = True, patience: float = 30) -> AbstractContextManager[AppleMusicLibrary]:
+    def connect(self, *, log_in: bool = True, patience: float = 2) -> AbstractContextManager[AppleMusicLibrary]:
         return connect(
             log_in=log_in,
             make_api=lambda host: JsonApi(host, transport=httpx2.MockTransport(self._answer), wait=lambda _: None),
@@ -251,7 +251,7 @@ class AppleLogin:
             patience=patience,
         )
 
-    def failure(self, *, log_in: bool = True, patience: float = 30) -> str:
+    def failure(self, *, log_in: bool = True, patience: float = 2) -> str:
         """The message of the source error that connecting fails with."""
         with pytest.raises(SourceError) as error, self.connect(log_in=log_in, patience=patience):
             pass

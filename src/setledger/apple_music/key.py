@@ -38,10 +38,10 @@ class DeveloperKey:
 
 def developer_key() -> DeveloperKey:
     """The key that the DJ's settings name."""
-    team_id, key_id, file = (os.environ.get(setting, "") for setting in _SETTINGS)
-    missing = [setting for setting, value in zip(_SETTINGS, (team_id, key_id, file), strict=True) if not value]
+    missing = [setting for setting in _SETTINGS if not os.environ.get(setting)]
     if missing:
         raise SourceError(f"set {', '.join(missing)} to your Apple developer key's details")
+    team_id, key_id, file = (os.environ[setting] for setting in _SETTINGS)
     try:
         pem = Path(file).read_bytes()
     except OSError as error:
